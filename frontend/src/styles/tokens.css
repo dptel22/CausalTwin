@@ -1,0 +1,99 @@
+:root {
+  color-scheme: dark;
+  --space-3xs: 2px;
+  --space-2xs: 4px;
+  --space-xs: 8px;
+  --space-sm: 12px;
+  --space-md: 16px;
+  --space-lg: 24px;
+  --space-xl: 40px;
+  --space-2xl: 64px;
+  --space-3xl: 96px;
+  --space-4xl: 144px;
+
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-md: 1rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.35rem;
+  --text-2xl: 1.62rem;
+  --text-3xl: 1.95rem;
+  --text-display-s: 1.35rem;
+  --text-display: 1.95rem;
+  --text-section: 1.2rem;
+  --text-title: 1rem;
+  --text-lead: 1.05rem;
+
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-micro: 120ms;
+  --dur-short: 220ms;
+  --dur-long: 420ms;
+
+  --color-error: oklch(72% 0.15 27);
+  --color-success: oklch(76% 0.13 150);
+
+  --container: 1440px;
+  --gutter: 32px;
+  --gap-columns: 24px;
+  --section-gap-s: 64px;
+  --section-gap: 96px;
+  --section-gap-l: 120px;
+
+  --z-base: 1;
+  --z-raised: 10;
+  --z-dropdown: 100;
+  --z-sticky: 200;
+  --z-sticky-nav: 300;
+  --z-modal: 400;
+  --z-toast: 500;
+  --z-tooltip: 600;
+
+  --color-paper: oklch(9% 0.008 75);
+  --color-paper-2: oklch(12.5% 0.009 75);
+  --color-paper-3: oklch(6.5% 0.007 75);
+  --color-ink: oklch(94% 0.010 80);
+  --color-ink-2: oklch(84% 0.011 80);
+  --color-muted: oklch(68% 0.012 80);
+  --color-muted-2: oklch(50% 0.010 80);
+  --color-rule: oklch(25% 0.010 78);
+  --color-rule-2: oklch(16% 0.009 78);
+  --color-accent: oklch(72% 0.17 45);
+  --color-accent-ink: oklch(10% 0.02 45);
+  --color-accent-2: oklch(74% 0.12 250);
+  --color-focus: oklch(78% 0.15 45);
+
+  --color-accent-soft: color-mix(in oklab, var(--color-accent) 16%, var(--color-paper-2));
+  --color-accent-2-soft: color-mix(in oklab, var(--color-accent-2) 14%, var(--color-paper-2));
+  --color-error-soft: color-mix(in oklab, var(--color-error) 16%, var(--color-paper-2));
+  --color-success-soft: color-mix(in oklab, var(--color-success) 16%, var(--color-paper-2));
+  --color-dock-glass: color-mix(in oklab, var(--color-paper-2) 82%, transparent);
+  --color-safe-band: color-mix(in oklab, var(--color-accent-2) 22%, var(--color-paper-3));
+  --color-trap-bg: repeating-linear-gradient(
+    -45deg,
+    var(--color-paper-3),
+    var(--color-paper-3) 6px,
+    var(--color-rule-2) 6px,
+    var(--color-rule-2) 12px
+  );
+  --color-danger-hatch: repeating-linear-gradient(
+    -45deg,
+    color-mix(in oklab, var(--color-accent) 26%, transparent),
+    color-mix(in oklab, var(--color-accent) 26%, transparent) 4px,
+    transparent 4px,
+    transparent 8px
+  );
+  --color-backdrop: color-mix(in oklab, var(--color-paper-3) 82%, transparent);
+
+  --font-display: "Switzer", ui-sans-serif, system-ui, sans-serif;
+  --font-body: var(--font-display);
+  --font-outlier: "Geist Mono", ui-monospace, monospace;
+
+  --radius-card: 0;
+  --radius-pill: 0;
+  --rule-hair: 1px;
+  --shadow-card: none;
+  --tracking-display: -0.04em;
+  --display-weight: 500;
+}

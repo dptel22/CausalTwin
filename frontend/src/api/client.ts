@@ -1,0 +1,304 @@
+import type {
+  AnalyzeRequest,
+  CopilotChatRequest,
+  CopilotChatResponse,
+  CounterfactualResult,
+  DeleteFactoryResponse,
+  EvalSummaryResponse,
+  FactoryAnalysisReport,
+  FactoryListResponse,
+  FactoryManifest,
+  FactoryTemplateResponse,
+  HealthResponse,
+  ImportFactoryResponse,
+  ImportPreviewResponse,
+  PidImportResponse,
+  SopUploadResponse,
+  TelemetryTick,
+  WhatIfRequest,
+  WorkOrderExportRequest,
+  WorkOrderExportResponse,
+} from "./types";
+
+const SESSION_KEY = "causaltwin_session_id";
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
+
+export class ApiError extends Error {
+  status: number;
+  detail: string;
+  guidance: string;
+
+  constructor(status: number, detail: string, guidance: string) {
+    super(detail);
+    this.name = "ApiError";
+    this.status = status;
+    this.detail = detail;
+    this.guidance = guidance;
+  }
+}
+
+function guidanceForStatus(status: number, detail: string): string {
+  switch (status) {
+    case 400:
+      return `Check file format, encoding, or tick bounds (${detail}).`;
+    case 403:
+      return "Bundled preset factories cannot be deleted.";
+    case 404:
+      return `Resource or endpoint was not found (${detail}). Confirm the backend server is up to date.`;
+    case 413:
+      return "Reduce file size (<= 15 MB CSV/SOP, <= 10 MB image) and keep CSVs within 50,000 rows and 64 columns.";
+    case 422:
+      return `Validation failed: ${detail}. Ensure >= 25 rows, >= 2 numeric columns, and valid asset targets.`;
+    default:
+      if (status >= 500) {
+        return "Backend returned a server error. Verify the FastAPI server logs and retry.";
+      }
+      return "Check your connection to the CausalTwin backend and retry.";
+  }
+}
+
+export function getSessionId(): string {
+  let sid = "";
+  try {
+    sid = sessionStorage.getItem(SESSION_KEY) || "";
+    if (!sid) {
+      sid =
+        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+          ? crypto.randomUUID()
+          : `ct-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      sessionStorage.setItem(SESSION_KEY, sid);
+    }
+  } catch {
+    sid = sid || `ct-${Date.now()}`;
+  }
+  return sid;
+}
+
+function saveSessionId(sid: string | null) {
+  if (!sid) return;
+  try {
+    sessionStorage.setItem(SESSION_KEY, sid);
+  } catch {
+    // Ignore storage restrictions
+  }
+}
+
+async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const sid = getSessionId();
+  const headers = new Headers(init.headers);
+  headers.set("X-Session-ID", sid);
+  if (init.body && !(init.body instanceof FormData) && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, { ...init, headers });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "Network request failed";
+    throw new ApiError(0, msg, "Start the FastAPI backend on port 8000 and retry.");
+  }
+
+  saveSessionId(res.headers.get("X-Session-ID"));
+
+  if (!res.ok) {
+    let detail = res.statusText || `HTTP ${res.status}`;
+    try {
+      const payload = (await res.json()) as { detail?: unknown };
+      if (typeof payload.detail === "string") {
+        detail = payload.detail;
+      } else if (payload.detail !== undefined) {
+        detail = JSON.stringify(payload.detail);
+      }
+    } catch {
+      // keep statusText
+    }
+    throw new ApiError(res.status, detail, guidanceForStatus(res.status, detail));
+  }
+
+  return (await res.json()) as T;
+}
+
+export function getHealth(): Promise<HealthResponse> {
+  return apiFetch<HealthResponse>("/api/health");
+}
+
+export function listFactories(): Promise<FactoryListResponse> {
+  return apiFetch<FactoryListResponse>("/api/factories");
+}
+
+export function getFactoryTemplate(): Promise<FactoryTemplateResponse> {
+  return apiFetch<FactoryTemplateResponse>("/api/factories/template");
+}
+
+export function getFactoryManifest(factoryId: string): Promise<FactoryManifest> {
+  return apiFetch<FactoryManifest>(`/api/factories/${encodeURIComponent(factoryId)}/manifest`);
+}
+
+export function getFactoryTick(
+  factoryId: string,
+  params: { tick?: number; step?: number } = {}
+): Promise<TelemetryTick> {
+  const qs = new URLSearchParams();
+  if (params.tick !== undefined) qs.set("tick", String(params.tick));
+  if (params.step !== undefined) qs.set("step", String(params.step));
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return apiFetch<TelemetryTick>(`/api/factories/${encodeURIComponent(factoryId)}/tick${suffix}`);
+}
+
+export interface StreamTicksOptions {
+  factoryId: string;
+  startTick: number;
+  maxTicks?: number;
+  intervalMs?: number;
+  onTick: (tick: TelemetryTick) => void;
+  onDone: () => void;
+  onError: (msg: string) => void;
+}
+
+export function streamFactoryTicks(opts: StreamTicksOptions): () => void {
+  const sid = getSessionId();
+  const maxTicks = opts.maxTicks ?? 40;
+  const intervalMs = opts.intervalMs ?? 250;
+  const qs = new URLSearchParams({
+    session_id: sid,
+    start_tick: String(opts.startTick),
+    max_ticks: String(maxTicks),
+    interval_ms: String(intervalMs),
+  });
+  const url = `${API_BASE}/api/stream/${encodeURIComponent(opts.factoryId)}?${qs.toString()}`;
+  const es = new EventSource(url);
+
+  let count = 0;
+  let closed = false;
+
+  const stop = () => {
+    if (closed) return;
+    closed = true;
+    es.close();
+  };
+
+  es.addEventListener("done", () => {
+    stop();
+    opts.onDone();
+  });
+
+  es.onmessage = (ev: MessageEvent<string>) => {
+    if (closed) return;
+    try {
+      const tick = JSON.parse(ev.data) as TelemetryTick;
+      count += 1;
+      opts.onTick(tick);
+      if (count >= maxTicks || tick.tick_index >= tick.total_ticks - 1) {
+        stop();
+        opts.onDone();
+      }
+    } catch {
+      stop();
+      opts.onError("Malformed telemetry tick from stream.");
+    }
+  };
+
+  es.onerror = () => {
+    if (closed) return;
+    stop();
+    opts.onError("Live telemetry stream interrupted.");
+  };
+
+  return stop;
+}
+
+export interface ImportFactoryParams {
+  factoryName: string;
+  telemetryCsv: File;
+  manifestJson?: File | Blob | null;
+  sopFile?: File | null;
+  preview?: boolean;
+}
+
+export function importFactory(
+  params: ImportFactoryParams
+): Promise<ImportFactoryResponse | ImportPreviewResponse> {
+  const form = new FormData();
+  form.append("factory_name", params.factoryName);
+  form.append("telemetry_csv", params.telemetryCsv);
+  if (params.manifestJson) {
+    form.append("manifest_json", params.manifestJson, "factory.json");
+  }
+  if (params.sopFile) {
+    form.append("sop_file", params.sopFile);
+  }
+  const preview = Boolean(params.preview);
+  return apiFetch<ImportFactoryResponse | ImportPreviewResponse>(
+    `/api/factories/import?preview=${preview ? "true" : "false"}`,
+    { method: "POST", body: form }
+  );
+}
+
+export function deleteFactory(factoryId: string): Promise<DeleteFactoryResponse> {
+  return apiFetch<DeleteFactoryResponse>(`/api/factories/${encodeURIComponent(factoryId)}`, {
+    method: "DELETE",
+  });
+}
+
+export interface ImportPidParams {
+  factoryName: string;
+  pidImage: File;
+  telemetryCsv: File;
+  sopFile?: File | null;
+  commit?: boolean;
+}
+
+export function importPidFactory(params: ImportPidParams): Promise<PidImportResponse> {
+  const form = new FormData();
+  form.append("factory_name", params.factoryName);
+  form.append("pid_image", params.pidImage);
+  form.append("telemetry_csv", params.telemetryCsv);
+  if (params.sopFile) {
+    form.append("sop_file", params.sopFile);
+  }
+  form.append("commit", params.commit ? "true" : "false");
+  return apiFetch<PidImportResponse>("/api/factories/import-pid", {
+    method: "POST",
+    body: form,
+  });
+}
+
+export function uploadSopDoc(factoryId: string, sopFile: File): Promise<SopUploadResponse> {
+  const form = new FormData();
+  form.append("factory_id", factoryId);
+  form.append("sop_file", sopFile);
+  return apiFetch<SopUploadResponse>("/api/docs/upload", { method: "POST", body: form });
+}
+
+export function analyzeFactory(req: AnalyzeRequest): Promise<FactoryAnalysisReport> {
+  return apiFetch<FactoryAnalysisReport>("/api/analyze", {
+    method: "POST",
+    body: JSON.stringify(req),
+  });
+}
+
+export function simulateWhatIf(req: WhatIfRequest): Promise<CounterfactualResult> {
+  return apiFetch<CounterfactualResult>("/api/what-if", {
+    method: "POST",
+    body: JSON.stringify(req),
+  });
+}
+
+export function sendCopilotChat(req: CopilotChatRequest): Promise<CopilotChatResponse> {
+  return apiFetch<CopilotChatResponse>("/api/copilot/chat", {
+    method: "POST",
+    body: JSON.stringify(req),
+  });
+}
+
+export function exportWorkOrder(req: WorkOrderExportRequest): Promise<WorkOrderExportResponse> {
+  return apiFetch<WorkOrderExportResponse>("/api/export/work-order", {
+    method: "POST",
+    body: JSON.stringify({ ...req, format: req.format ?? "json" }),
+  });
+}
+
+export function getEvalSummary(): Promise<EvalSummaryResponse> {
+  return apiFetch<EvalSummaryResponse>("/api/eval/summary");
+}

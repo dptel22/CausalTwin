@@ -1,0 +1,423 @@
+export type DomainActionType =
+  | "SOFTWARE_PLC_CONTROL"
+  | "HARDWARE_MAINTENANCE"
+  | "PROCESS_OPTIMIZATION"
+  | "OBSERVABLE_ONLY"
+  | "SYMPTOM_TRAP"
+  | "TARGET_METRIC";
+
+export type EdgeStatus = "VERIFIED_CAUSAL" | "AMBIGUOUS_MEC" | "PRUNED_SPURIOUS";
+
+export type DispatchActionKind =
+  | "SOFTWARE_PATCH"
+  | "HARDWARE_WORK_ORDER"
+  | "PROCESS_ADJUSTMENT"
+  | "SUPPRESSED_SYMPTOM";
+
+export interface AssetBounds {
+  min: number;
+  max: number;
+  danger_above: number | null;
+  danger_below: number | null;
+}
+
+export interface AssetSpec {
+  id: string;
+  label: string;
+  csv_column: string;
+  asset_type: string;
+  domain_type: DomainActionType;
+  stage: string;
+  unit: string;
+  bounds: AssetBounds;
+  nominal_value: number;
+  position_3d: [number, number, number];
+}
+
+export interface FactoryManifest {
+  factory_id: string;
+  factory_name: string;
+  description: string;
+  target_metric: string;
+  yield_metric: string | null;
+  sampling_interval_sec: number;
+  assets: AssetSpec[];
+  pipes: [string, string][];
+  sop_docs: string[];
+  is_auto_inferred: boolean;
+}
+
+export interface HealthResponse {
+  status: string;
+  version: string;
+  process_rss_mb: number;
+  active_sessions: number;
+  bundled_factories: string[];
+}
+
+export interface FactoryListItem {
+  factory_id: string;
+  factory_name: string;
+  description: string;
+  asset_count: number;
+  target_metric: string;
+  is_custom?: boolean;
+}
+
+export interface FactoryListResponse {
+  session_id: string;
+  factories: FactoryListItem[];
+}
+
+export interface FactoryTemplateResponse {
+  manifest_template: FactoryManifest;
+  sample_csv: string;
+  instructions?: string;
+}
+
+export interface TelemetryTick {
+  factory_id: string;
+  tick_index: number;
+  total_ticks: number;
+  timestamp: string;
+  values: Record<string, number>;
+  z_scores: Record<string, number>;
+  anomalous_assets: string[];
+  is_fault_active: boolean;
+  failure_risk: number;
+}
+
+export interface AnalyzeRequest {
+  factory_id: string;
+  tick_index?: number | null;
+  window_size?: number;
+}
+
+export interface WhatIfRequest {
+  factory_id: string;
+  tick_index?: number | null;
+  window_size?: number;
+  interventions: Record<string, number>;
+}
+
+export interface CausalEdge {
+  source: string;
+  target: string;
+  weight: number;
+  lag: number;
+  p_value: number;
+  status: EdgeStatus;
+  plain_explanation: string;
+}
+
+export interface RootCauseItem {
+  asset_id: string;
+  label: string;
+  domain_type: DomainActionType;
+  stage: string;
+  current_value: number;
+  nominal_value: number;
+  z_score: number;
+  attribution_share: number;
+  predicted_risk_if_fixed_alone: number;
+  plain_reason: string;
+}
+
+export interface RagCitation {
+  doc_name: string;
+  section: string;
+  page_number: number;
+  score: number;
+  excerpt: string;
+}
+
+export interface AgentDispatchAction {
+  worker_name: string;
+  action_kind: DispatchActionKind;
+  asset_id: string;
+  label: string;
+  stage: string;
+  priority: string;
+  recommended_value: number | null;
+  delta_value: number | null;
+  pct_change: number | null;
+  summary: string;
+  plc_payload: Record<string, unknown> | null;
+  assignee_role: string | null;
+  safety_warnings: string[];
+  citations: RagCitation[];
+}
+
+export interface CorrelationFoilReport {
+  top_correlated_asset: string;
+  top_correlated_label: string;
+  pearson_correlation: number;
+  treeshap_score: number;
+  proposed_delta: number;
+  predicted_risk_after_foil: number;
+  causal_relief_delta: number;
+  explanation: string;
+}
+
+export interface CounterfactualResult {
+  interventions: Record<string, number>;
+  baseline_risk: number;
+  predicted_risk: number;
+  risk_reduction: number;
+  baseline_yield: number | null;
+  predicted_yield: number | null;
+  predicted_state: Record<string, number>;
+  safety_violations: string[];
+}
+
+export interface ScmMechanismSpec {
+  gamma: number;
+  is_logit: boolean;
+  weights: Record<string, number>;
+}
+
+export interface ScmSnapshot {
+  topo_order: string[];
+  factual_values: Record<string, number>;
+  mechanisms: Record<string, ScmMechanismSpec>;
+}
+
+export interface FactoryAnalysisReport {
+  factory_id: string;
+  tick_index: number;
+  factual_failure_risk: number;
+  factual_yield: number | null;
+  causal_graph: CausalEdge[];
+  root_causes: RootCauseItem[];
+  correlation_foil: CorrelationFoilReport;
+  dispatch_actions: AgentDispatchAction[];
+  joint_predicted_risk: number;
+  joint_predicted_yield: number | null;
+  joint_risk_reduction: number;
+  scm_snapshot: ScmSnapshot;
+  node_latencies_ms: Record<string, number>;
+  total_latency_ms: number;
+  executive_summary: string;
+}
+
+export interface TokenUsageRecord {
+  provider: "meta_llama_api" | "local_qlora_gguf" | "deterministic_fallback";
+  model: string;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  ttft_ms: number;
+  total_latency_ms: number;
+  tokens_per_sec: number;
+  estimated_cost_usd: number;
+  fallback_used: boolean;
+}
+
+export interface ImportAssumptionsReport {
+  row_count: number;
+  raw_column_count: number;
+  selected_asset_ids: string[];
+  dropped_columns: string[];
+  target_source: "real_column" | "causal_tcn" | "heuristic_zscore";
+  target_column_name: string;
+  bounds_inferred_from_percentile: boolean;
+  warnings: string[];
+}
+
+export interface ImportFactoryResponse {
+  session_id: string;
+  factory_id: string;
+  manifest: FactoryManifest;
+  total_ticks: number;
+  sop_chunks_indexed: number;
+  assumptions?: ImportAssumptionsReport;
+  preview_only?: boolean;
+}
+
+export interface ImportPreviewResponse {
+  session_id: string;
+  preview_only: true;
+  factory_id: string;
+  manifest: FactoryManifest;
+  total_ticks: number;
+  sop_chunks_indexed: number;
+  assumptions: ImportAssumptionsReport;
+}
+
+export interface DeleteFactoryResponse {
+  session_id: string;
+  deleted: boolean;
+  factory_id: string;
+}
+
+export interface SopUploadResponse {
+  session_id: string;
+  factory_id: string;
+  filename: string;
+  chunks_indexed: number;
+}
+
+export interface PidImportResponse {
+  session_id: string;
+  committed: boolean;
+  factory_id: string;
+  draft_manifest: FactoryManifest;
+  total_ticks: number;
+  sop_chunks_indexed: number;
+  extracted_pipes: [string, string][];
+  column_mapping_confidence: Record<string, number>;
+  vision_model_used: string;
+  cache_hit: boolean;
+  fallback_used: boolean;
+  token_usage: TokenUsageRecord | null;
+  assumptions: ImportAssumptionsReport;
+}
+
+export interface CopilotChatRequest {
+  factory_id: string;
+  tick_index?: number | null;
+  window_size?: number;
+  message: string;
+  model_preference?: "auto" | "cloud_meta" | "local_gguf" | "deterministic";
+}
+
+export interface CopilotChatResponse {
+  intent: "APPLY_JOINT_FIX" | "EXPLAIN_TRAP" | "SAFETY_REFUSAL" | "INSPECT_SOP" | "GENERAL_QA";
+  answer: string;
+  actions: AgentDispatchAction[];
+  suppressed_explanation: string;
+  safety_override_rejected: boolean;
+  citations: RagCitation[];
+  firewall_verified: boolean;
+  firewall_corrected: boolean;
+  token_usage: TokenUsageRecord;
+}
+
+export interface WorkOrderExportRequest {
+  factory_id: string;
+  tick_index?: number | null;
+  window_size?: number;
+  format?: "json" | "markdown";
+}
+
+export interface CmmsWorkOrderItem {
+  work_order_item_id: string;
+  asset_id: string;
+  label: string;
+  stage: string;
+  priority: string;
+  assignee_role: string;
+  summary: string;
+  safety_warnings: string[];
+  citations: RagCitation[];
+}
+
+export interface PlcChangeRequestItem {
+  asset_id: string;
+  label: string;
+  current_value: number;
+  recommended_value: number;
+  delta_value: number;
+  pct_change: number;
+  unit: string;
+  plc_payload: Record<string, unknown>;
+  safety_bounds_verified: boolean;
+}
+
+export interface WorkOrderExportResponse {
+  work_order_id: string;
+  generated_at_iso: string;
+  factory_name: string;
+  predicted_risk_before: number;
+  predicted_risk_after: number;
+  cmms_payload: {
+    external_system_compat: ["SAP_PM", "IBM_MAXIMO"];
+    priority: string;
+    work_orders: CmmsWorkOrderItem[];
+    plc_change_requests: PlcChangeRequestItem[];
+  };
+  loto_checklist: string[];
+  markdown_ticket: string;
+}
+
+export interface EvalMetricRecord {
+  factory_id: string;
+  schema_valid: boolean;
+  root_cause_recall: number;
+  spurious_trap_suppressed: boolean;
+  foil_causal_relief: number;
+  joint_risk_before: number;
+  joint_risk_after: number;
+  safety_bounds_respected: boolean;
+  rag_citation_count: number;
+  scm_snapshot_max_abs_err: number;
+  latency_ms: number;
+  shd?: number | null;
+  edge_f1?: number | null;
+  token_usage?: TokenUsageRecord | null;
+}
+
+export interface CausalTcnBenchmarkRow {
+  method: "heuristic_mad_zscore" | "rolling_xgboost" | "causal_tcn_onnx";
+  pr_auc: number | null;
+  window_f1: number | null;
+  roc_auc: number | null;
+  ece_calibrated: number | null;
+  healthy_far: number | null;
+  inference_ms: number | null;
+  model_size_kb: number | null;
+}
+
+export interface CopilotAblationRow {
+  variant: "base_llama32_3b" | "qlora_distilled_llama32_3b" | "cloud_meta_api";
+  json_validity_pct: number | null;
+  slsqp_faithfulness_pct: number | null;
+  loto_refusal_pct: number | null;
+  citation_grounding_pct: number | null;
+  judge_groundedness_mean: number | null;
+  mean_ttft_ms: number | null;
+  tokens_per_sec: number | null;
+}
+
+export interface PidVisionBenchmark {
+  model: string;
+  first_pass_validity_pct: number | null;
+  post_repair_validity_pct: number | null;
+  csv_column_grounding_pct: number | null;
+  pipe_edge_f1: number | null;
+}
+
+export interface RagBenchmarkRow {
+  mode: "bm25_tfidf" | "auto_fastembed_onnx";
+  hit_at_1: number | null;
+  hit_at_3: number | null;
+  mrr_at_3: number | null;
+  page_exact_match_pct: number | null;
+  cross_tenant_leak_rate: number | null;
+  mean_query_latency_ms: number | null;
+}
+
+export interface EvalSummaryResponse {
+  eval_scorecard: {
+    records: EvalMetricRecord[];
+    schema_pass_rate: number;
+    mean_root_cause_recall: number;
+    mean_latency_ms: number;
+    process_rss_mb: number;
+  } | null;
+  model_benchmarks: {
+    causal_tcn_skab: CausalTcnBenchmarkRow[];
+    copilot_ablation: CopilotAblationRow[];
+    pid_vision: PidVisionBenchmark | null;
+  };
+  rag_benchmarks: RagBenchmarkRow[];
+  session_token_totals: {
+    requests: number;
+    prompt_tokens: number;
+    completion_tokens: number;
+    total_tokens: number;
+    estimated_cost_usd: number;
+  };
+  measured_at_iso: string | null;
+  rag_mode_active: string;
+}
