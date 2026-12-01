@@ -65,7 +65,8 @@ flowchart TB
 | **M3 — Hybrid RAG & LangGraph** | Page-aware `pypdf`/Markdown ingestion, `BM25` + `FastEmbed`/TF-IDF RRF + Cross-Encoder reranking, `LangGraph` `Send()` parallel dispatch | **Complete** | [backend/rag/hybrid_rag.py](backend/rag/hybrid_rag.py), [backend/agent/workflow.py](backend/agent/workflow.py) |
 | **M4 — FastAPI, Eval & Docker** | Session-isolated API (`X-Session-ID` `TTLCache`), SSE live stream, `/api/what-if` self-healing SCM cache, deterministic eval harness, non-root `Dockerfile` | **Complete** | [backend/main.py](backend/main.py), [backend/eval/harness.py](backend/eval/harness.py), [Dockerfile](Dockerfile) |
 | **M5 — Spatial Isometric Frontend** | Interactive 30-deg isometric factory floor, `<0.2 ms` client `ScmSnapshot` sliders with safety red-zones, docked `causaltwin-copilot` terminal, CSV import modal | **Next** | Planned under `frontend/` (see [docs/ROADMAP.md](docs/ROADMAP.md)) |
-| **M6 — Deployment & Demo** | Full-stack containerization, concurrent session load check, end-to-end live demonstration | **Planned** | See [docs/ROADMAP.md](docs/ROADMAP.md) |
+| **M5B — Custom Model Training & QLoRA** | PyTorch `CausalTCN` trained across all 35 `waico/SKAB` experiments + QLoRA fine-tuned `Qwen3` grounded copilot (`Unsloth + TRL`) + token-metering telemetry | **Next** | See [docs/MODEL_TRAINING_PLAN.md](docs/MODEL_TRAINING_PLAN.md) |
+| **M6 — Deployment & Demo** | Full-stack containerization, concurrent session load check, SNH'26 submission deck & 3-min demo | **Planned** | See [docs/ROADMAP.md](docs/ROADMAP.md) & [docs/SUBMISSION_DECK_GUIDE.md](docs/SUBMISSION_DECK_GUIDE.md) |
 
 ---
 
@@ -116,4 +117,6 @@ docker run -p 8000:8000 -e CAUSALTWIN_RAG_MODE=auto causaltwin-backend
 - **[AGENTS.md](AGENTS.md)** — Onboarding guide for AI coding agents: exact workspace commands, architecture invariants, safety rules, and M5 frontend handoff boundaries.
 - **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** — Deep technical design of the causal discovery/recourse backend, LangGraph `Send()` orchestration, Hybrid RAG pipeline, and the planned 30-degree Isometric UI + Recovery Terminal.
 - **[docs/API_REFERENCE.md](docs/API_REFERENCE.md)** — Exact contract for all 10 FastAPI REST/SSE endpoints, session headers, Pydantic schemas, and the reference TypeScript `ScmSnapshot` evaluator.
-- **[docs/ROADMAP.md](docs/ROADMAP.md)** — Grounded checklist of completed backend capabilities and exact next build tasks for Milestone 5 (`frontend/`) and Milestone 6 (Deployment & Demo).
+- **[docs/ROADMAP.md](docs/ROADMAP.md)** — Grounded checklist of completed backend capabilities and exact next build tasks for Milestone 5 (`frontend/`), Milestone 5B (Model Training & QLoRA), and Milestone 6 (Deployment & Demo).
+- **[docs/MODEL_TRAINING_PLAN.md](docs/MODEL_TRAINING_PLAN.md)** — Detailed blueprint for training PyTorch `CausalTCN` on all 35 real `waico/SKAB` experiments, QLoRA fine-tuning (`Qwen3-1.7B`/`4B` via Unsloth & TRL) within RTX 4050 6 GB / Colab T4 VRAM budgets, and token metering.
+- **[docs/SUBMISSION_DECK_GUIDE.md](docs/SUBMISSION_DECK_GUIDE.md)** — Slide-by-slide mapping to the official SNH'26 PPT structure and 10-item AI Track checklist.

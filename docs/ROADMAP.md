@@ -1,6 +1,6 @@
 # CausalTwin Build Roadmap (SNH'26)
 
-This roadmap tracks verified completed milestones (`M0–M4`) and the exact remaining build items (`M5–M6`).
+This roadmap tracks verified completed milestones (`M0–M4`) and the exact remaining build items (`M5`, `M5B`, `M6`).
 
 ---
 
@@ -40,11 +40,26 @@ Build a decoupled React + TypeScript application under `frontend/` that talks di
 
 ---
 
+## Next Up: Milestone 5B — Custom Model Training, QLoRA Fine-Tuning & Token-Metered Copilot
+
+Full design specification in [docs/MODEL_TRAINING_PLAN.md](MODEL_TRAINING_PLAN.md):
+
+- [ ] **5B.1 Full SKAB Corpus Ingestion & PyTorch `CausalTCN` Training (`scripts/train_causal_tcn.py`)**
+  - Download all 35 real experiment CSVs from `waico/SKAB` (`valve1/`, `valve2/`, `other/`, `anomaly-free/`), split strictly at experiment boundaries, train the 3-stage dilated 1D `CausalTCN` risk encoder on the local RTX 4050 GPU (`< 0.8 GB` VRAM, `< 2 min`), record held-out F1/PR-AUC, and export `< 250 KB` ONNX weights for unlabeled CSV ingestion.
+- [ ] **5B.2 Grounded SFT Dataset Generation (`scripts/build_sft_dataset.py`)**
+  - Build and Pydantic-validate 500 JSONL instruction pairs (`400 train / 50 val / 50 test`) combining CausalTwin DAG/`SLSQP` JSON + top-3 `HybridRagEngine` chunks, healthy negative controls, and danger-limit refusal prompts.
+- [ ] **5B.3 Unsloth/TRL QLoRA Fine-Tuning & Base-vs-FT Evaluation (`scripts/train_copilot_qlora.py`, `scripts/eval_finetuned_copilot.py`)**
+  - Fine-tune `Qwen3-1.7B` locally on RTX 4050 6 GB (or `Qwen3-4B-Instruct-2507` on Colab T4 16 GB) using 4-bit NF4 QLoRA (`r=16`, response-only loss masking), export `Q4_K_M` GGUF + HF LoRA adapter, and log real base-vs-fine-tuned JSON validity, numerical faithfulness, LOTO recall, citation accuracy, training time, and VRAM peak.
+- [ ] **5B.4 Token-Metered Copilot Integration (`backend/eval/harness.py`, `backend/main.py`)**
+  - Add `/api/copilot/chat` wired to the fine-tuned local/GGUF model under the deterministic math firewall, record exact `prompt_tokens` / `completion_tokens` / `ttft_ms` across the 3 benchmark scenarios in `run_eval_harness.py`, and finalize [docs/SUBMISSION_DECK_GUIDE.md](SUBMISSION_DECK_GUIDE.md).
+
+---
+
 ## Next Up: Milestone 6 — Full-Stack Packaging, Verification & Demo
 
 - [ ] **6.1 Static Asset Serving / Multi-Stage Container**
   - Build `frontend/dist` and either serve via reverse proxy / Vite container or mount static build cleanly alongside `uvicorn --workers 1`, verifying total container RAM stays comfortably within cloud limits.
 - [ ] **6.2 End-to-End Multi-Session Verification**
   - Verify live fault playback, `/api/analyze`, `<0.2 ms` slider parity with `/api/what-if`, custom CSV + SOP upload isolation across two browser tabs, and `scripts.run_eval_harness` passing after final edits.
-- [ ] **6.3 3-Minute Demo Recording**
-  - Show `multistage_line` concurrent fault cascade -> `XGBoost + TreeSHAP` trap failing -> `CausalTwin` joint `SLSQP` + parallel `LangGraph` + cited `LOTO` SOP drop risk from `96.5%` to `5.0%` -> switch to real `skab_water_loop` physical telemetry -> live raw CSV import.
+- [ ] **6.3 3-Minute Demo & SNH'26 Deck Recording**
+  - Follow the 5-section deck + 10-item AI checklist in [docs/SUBMISSION_DECK_GUIDE.md](SUBMISSION_DECK_GUIDE.md) and demonstrate `multistage_line` (`96.5% -> 5.0%`), `XGBoost + TreeSHAP` foil failure, real `skab_water_loop` telemetry, custom CSV upload, and live `60 FPS` danger-zone sliders.

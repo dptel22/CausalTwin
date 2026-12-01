@@ -15,7 +15,9 @@ causaltwin/
 ├── docs/
 │   ├── ARCHITECTURE.md               # Module graph, sequence flow & planned frontend architecture
 │   ├── API_REFERENCE.md              # FastAPI REST/SSE contracts & TS ScmSnapshot client spec
-│   └── ROADMAP.md                    # Completed milestones (M0-M4) & planned tasks (M5-M6)
+│   ├── MODEL_TRAINING_PLAN.md        # Track A CausalTCN + Track B QLoRA fine-tuning & token-metering plan
+│   ├── ROADMAP.md                    # Completed milestones (M0-M4) & planned tasks (M5, M5B, M6)
+│   └── SUBMISSION_DECK_GUIDE.md      # Official SNH'26 5-section PPT format & 10-item AI Track checklist
 ├── backend/
 │   ├── config.py                     # Settings (BaseSettings): TTLCache, lag/alpha defaults, FastEmbed models
 │   ├── main.py                       # FastAPI app (10 endpoints), X-Session-ID TTLCache, SSE stream
