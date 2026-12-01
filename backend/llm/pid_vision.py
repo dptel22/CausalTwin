@@ -25,8 +25,33 @@ _ALLOWED_IMAGE_MIMES = {"image/png", "image/jpeg", "image/jpg", "image/webp"}
 _PID_SCHEMA = {
     "type": "object",
     "properties": {
-        "assets": {"type": "array"},
-        "pipes": {"type": "array"},
+        "assets": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "csv_column": {"type": "string"},
+                    "label": {"type": "string"},
+                    "asset_type": {"type": "string"},
+                    "domain_type": {
+                        "type": "string",
+                        "enum": [
+                            "SOFTWARE_PLC_CONTROL",
+                            "HARDWARE_MAINTENANCE",
+                            "PROCESS_OPTIMIZATION",
+                            "OBSERVABLE_ONLY",
+                        ],
+                    },
+                    "stage": {"type": "string", "enum": ["start", "middle", "end", "output"]},
+                    "unit": {"type": "string"},
+                },
+                "required": ["csv_column"],
+            },
+        },
+        "pipes": {
+            "type": "array",
+            "items": {"type": "array", "items": {"type": "string"}},
+        },
         "column_mapping_confidence": {"type": "object"},
     },
     "required": ["assets", "pipes"],
@@ -121,10 +146,15 @@ def _merge_vision_manifest(
 
     pipes: list[tuple[str, str]] = []
     for edge in raw.get("pipes", []):
-        if isinstance(edge, (list, tuple)) and len(edge) == 2:
-            src, dst = str(edge[0]), str(edge[1])
-            if src in valid_ids and dst in valid_ids and src != dst:
-                pipes.append((src, dst))
+        if isinstance(edge, (list, tuple)) and len(edge) >= 2:
+            src, dst = str(edge[0]).strip(), str(edge[1]).strip()
+        elif isinstance(edge, dict):
+            src = str(edge.get("source") or edge.get("from") or edge.get("src") or "").strip()
+            dst = str(edge.get("target") or edge.get("to") or edge.get("dst") or "").strip()
+        else:
+            continue
+        if src in valid_ids and dst in valid_ids and src != dst and (src, dst) not in pipes:
+            pipes.append((src, dst))
 
     manifest = FactoryManifest(
         factory_id=baseline.factory_id,
@@ -245,8 +275,9 @@ def import_pid_factory(
         {
             "role": "system",
             "content": (
-                "Map nodes and pipes visible in this P&ID image strictly onto the exact CSV column names provided. "
-                "Every asset.csv_column MUST exactly equal one string in csv_columns."
+                "Map ALL sensor nodes and ALL directed arrows/pipes visible in this P&ID image strictly onto the exact "
+                "csv_columns provided. Every asset.csv_column and every pipe [source_csv_column, target_csv_column] "
+                "MUST use exact strings from csv_columns. Follow every arrow from source box to target box."
             ),
         },
         {
@@ -271,7 +302,7 @@ def import_pid_factory(
             messages=messages,
             model=settings.causaltwin_vision_model,
             json_schema=_PID_SCHEMA,
-            timeout_sec=25.0,
+            timeout_sec=45.0,
         )
         last_usage = usage
         if parsed is None:

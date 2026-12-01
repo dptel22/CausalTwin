@@ -30,12 +30,12 @@ class Settings(BaseSettings):
     rag_embedding_model: str = "BAAI/bge-small-en-v1.5"
     rag_reranker_model: str = "Xenova/ms-marco-MiniLM-L-6-v2"
 
-    # Official Meta Llama API & optional air-gapped local GGUF OpenAI-compatible server
+    # Official Meta Model API (https://api.meta.ai/v1) & optional air-gapped local GGUF server
     llama_api_key: str = ""
-    llama_api_base_url: str = "https://api.llama.com/compat/v1/"
-    causaltwin_copilot_model: str = "Llama-3.3-8B-Instruct"
-    causaltwin_vision_model: str = "Llama-4-Maverick-17B-128E-Instruct-FP8"
-    causaltwin_judge_model: str = "Llama-3.3-70B-Instruct"
+    llama_api_base_url: str = "https://api.meta.ai/v1"
+    causaltwin_copilot_model: str = "muse-ember-1.0"
+    causaltwin_vision_model: str = "muse-ember-1.0"
+    causaltwin_judge_model: str = "muse-spark-1.3"
     causaltwin_local_llm_base_url: str = ""
     causaltwin_local_llm_model: str = "causaltwin-copilot"
 

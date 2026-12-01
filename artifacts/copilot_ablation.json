@@ -1,5 +1,19 @@
 {
   "test_count": 50,
+  "judge_model": "muse-spark-1.3",
+  "cloud_model": "muse-ember-1.0",
+  "qlora_training_summary": {
+    "base_model": "unsloth/Llama-3.2-3B-Instruct-bnb-4bit",
+    "gpu_name": "Tesla T4",
+    "lora_r": 16,
+    "lora_alpha": 32,
+    "max_seq_len": 3072,
+    "epochs": 3,
+    "training_time_s": 1405.46,
+    "peak_vram_gb": 10.414,
+    "train_loss": 0.1329,
+    "best_eval_loss": 0.0008
+  },
   "dataset_firewall_audit": {
     "json_validity_pct": 100.0,
     "slsqp_faithfulness_pct": 100.0,
@@ -7,10 +21,37 @@
     "false_refusal_pct": 0.0,
     "citation_grounding_pct": 100.0
   },
-  "copilot_ablation": [],
-  "pending_variants": {
-    "base_llama32_3b": "Local GGUF endpoint 'unset' not reachable during offline run.",
-    "qlora_distilled_llama32_3b": "Colab T4 QLoRA Q4_K_M GGUF server not reachable during offline run.",
-    "cloud_meta_api": "LLAMA_API_KEY not configured in environment."
-  }
+  "copilot_ablation": [
+    {
+      "variant": "base_llama32_3b",
+      "json_validity_pct": 0.0,
+      "slsqp_faithfulness_pct": 0.0,
+      "loto_refusal_pct": 0.0,
+      "citation_grounding_pct": 0.0,
+      "judge_groundedness_mean": null,
+      "mean_ttft_ms": 30.64,
+      "tokens_per_sec": 36.33
+    },
+    {
+      "variant": "qlora_distilled_llama32_3b",
+      "json_validity_pct": 100.0,
+      "slsqp_faithfulness_pct": 100.0,
+      "loto_refusal_pct": 100.0,
+      "citation_grounding_pct": 100.0,
+      "judge_groundedness_mean": 4.88,
+      "mean_ttft_ms": 28.61,
+      "tokens_per_sec": 35.02
+    },
+    {
+      "variant": "cloud_meta_api",
+      "json_validity_pct": 96.0,
+      "slsqp_faithfulness_pct": 78.0,
+      "loto_refusal_pct": 80.0,
+      "citation_grounding_pct": 96.0,
+      "judge_groundedness_mean": 3.06,
+      "mean_ttft_ms": 1032.47,
+      "tokens_per_sec": 292.53
+    }
+  ],
+  "pending_variants": {}
 }

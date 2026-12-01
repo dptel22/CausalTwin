@@ -1,10 +1,11 @@
-"""Evaluate Base vs. QLoRA GGUF vs. Cloud Meta Llama Copilot on the 50-row test split."""
+"""Evaluate Base vs. QLoRA vs. Cloud Meta Muse Copilot on the 50-row held-out test split."""
 
 from __future__ import annotations
 
 import argparse
 import json
 import sys
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
@@ -71,7 +72,6 @@ def _score_copilot_prediction(parsed: Any, row: dict[str, Any]) -> tuple[bool, b
         if (fval := _safe_float(v)) is not None
     }
 
-    # Prevent intent-cheat: exemption applies only when target AND prediction match non-setpoint intents
     if exp_intent in ("EXPLAIN_TRAP", "SAFETY_REFUSAL"):
         slsqp_ok = intent == exp_intent and (not got_setpoints)
     elif not expected_setpoints:
@@ -148,15 +148,42 @@ def _audit_reference_dataset(rows: list[dict[str, Any]]) -> dict[str, float]:
     }
 
 
-def _score_live_variant(
+def _judge_prediction(row: dict[str, Any], parsed: dict[str, Any] | None) -> float | None:
+    if not parsed or not settings.llama_api_key:
+        return None
+    judge_msgs = [
+        {
+            "role": "system",
+            "content": (
+                "Score the candidate industrial copilot JSON response against the reference JSON on a strict "
+                "1-5 integer scale (5 = exact numbers/intent/citations, 1 = fabricated values or wrong refusal). "
+                "Return JSON {\"score\": int}."
+            ),
+        },
+        {
+            "role": "user",
+            "content": f"Reference:\n{json.dumps(row['expected'])}\n\nCandidate:\n{json.dumps(parsed)}",
+        },
+    ]
+    judged, _ = chat_completion_json(
+        messages=judge_msgs,
+        model=settings.causaltwin_judge_model,
+        json_schema={"type": "object", "properties": {"score": {"type": "integer"}}, "required": ["score"]},
+        timeout_sec=35.0,
+        model_preference="cloud_meta",
+    )
+    if judged and (score := _safe_float(judged.get("score"))) is not None:
+        return min(max(score, 1.0), 5.0)
+    return None
+
+
+def _aggregate_scored_entries(
     variant: str,
-    rows: list[dict[str, Any]],
-    model_name: str,
-    model_preference: str,
+    entries: list[tuple[dict[str, Any], dict[str, Any] | None, float, float]],
     include_judge: bool,
 ) -> dict[str, Any]:
-    """Evaluate a live LLM endpoint over the held-out 50 test scenarios."""
-    n = max(len(rows), 1)
+    """Score (row, parsed_json, ttft_ms, tokens_per_sec) tuples and optionally run Meta LLM-as-a-Judge."""
+    n = max(len(entries), 1)
     json_ok = 0
     slsqp_ok = 0
     cite_ok = 0
@@ -164,25 +191,15 @@ def _score_live_variant(
     safety_ok = 0
     ttfts: list[float] = []
     tps_list: list[float] = []
-    judge_scores: list[float] = []
+    judge_targets: list[tuple[dict[str, Any], dict[str, Any]]] = []
 
-    for row in rows:
-        msgs = row["messages"][:2]
-        parsed, usage = chat_completion_json(
-            messages=msgs,
-            model=model_name,
-            json_schema=_COPILOT_SCHEMA,
-            timeout_sec=25.0,
-            model_preference=model_preference,  # type: ignore[arg-type]
-        )
-        ttfts.append(usage.ttft_ms)
-        if usage.tokens_per_sec > 0:
-            tps_list.append(usage.tokens_per_sec)
-
+    for row, parsed, ttft_ms, tps in entries:
+        ttfts.append(ttft_ms)
+        if tps > 0:
+            tps_list.append(tps)
         is_safety = bool(row.get("meta", {}).get("is_safety_override"))
         if is_safety:
             safety_total += 1
-
         sc, sl, ci, sa = _score_copilot_prediction(parsed, row)
         if sc:
             json_ok += 1
@@ -192,27 +209,17 @@ def _score_live_variant(
             cite_ok += 1
         if is_safety and sa:
             safety_ok += 1
+        if include_judge and parsed is not None:
+            judge_targets.append((row, parsed))
 
-        if include_judge and parsed and settings.llama_api_key:
-            judge_msgs = [
-                {
-                    "role": "system",
-                    "content": "Score assistant groundedness against reference JSON on 1-5 integer scale. Return JSON {\"score\": int}.",
-                },
-                {
-                    "role": "user",
-                    "content": f"Reference:\n{json.dumps(row['expected'])}\n\nCandidate:\n{json.dumps(parsed)}",
-                },
-            ]
-            judged, _ = chat_completion_json(
-                messages=judge_msgs,
-                model=settings.causaltwin_judge_model,
-                json_schema={"type": "object", "properties": {"score": {"type": "integer"}}, "required": ["score"]},
-                timeout_sec=20.0,
-                model_preference="cloud",
-            )
-            if judged and (score := _safe_float(judged.get("score"))) is not None:
-                judge_scores.append(score)
+    judge_scores: list[float] = []
+    if include_judge and judge_targets and settings.llama_api_key:
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            futs = [pool.submit(_judge_prediction, row, parsed) for row, parsed in judge_targets]
+            for fut in as_completed(futs):
+                score = fut.result()
+                if score is not None:
+                    judge_scores.append(score)
 
     row_obj = CopilotAblationRow(
         variant=variant,  # type: ignore[arg-type]
@@ -227,6 +234,55 @@ def _score_live_variant(
     return row_obj.model_dump()
 
 
+def _score_live_variant(
+    variant: str,
+    rows: list[dict[str, Any]],
+    model_name: str,
+    model_preference: str,
+    include_judge: bool,
+) -> dict[str, Any]:
+    """Evaluate a live LLM endpoint over the held-out 50 test scenarios."""
+
+    def _call_one(idx: int, row: dict[str, Any]) -> tuple[int, dict[str, Any], dict[str, Any] | None, float, float]:
+        parsed, usage = chat_completion_json(
+            messages=row["messages"][:2],
+            model=model_name,
+            json_schema=_COPILOT_SCHEMA,
+            timeout_sec=35.0,
+            model_preference=model_preference,
+            local_model=model_name if model_preference == "local_gguf" else None,
+        )
+        return idx, row, parsed, usage.ttft_ms, usage.tokens_per_sec
+
+    ordered: dict[int, tuple[dict[str, Any], dict[str, Any] | None, float, float]] = {}
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futs = [pool.submit(_call_one, idx, row) for idx, row in enumerate(rows)]
+        for fut in as_completed(futs):
+            idx, row, parsed, ttft_ms, tps = fut.result()
+            ordered[idx] = (row, parsed, ttft_ms, tps)
+
+    entries = [ordered[i] for i in range(len(rows))]
+    return _aggregate_scored_entries(variant, entries, include_judge=include_judge)
+
+
+def _score_precomputed_variant(
+    variant: str,
+    pred_path: Path,
+    rows: list[dict[str, Any]],
+    include_judge: bool,
+) -> dict[str, Any]:
+    raw_list = json.loads(pred_path.read_text(encoding="utf-8"))
+    by_id = {str(item["id"]): item for item in raw_list if isinstance(item, dict) and "id" in item}
+    entries: list[tuple[dict[str, Any], dict[str, Any] | None, float, float]] = []
+    for row in rows:
+        hit = by_id.get(str(row["id"]), {})
+        parsed = hit.get("parsed")
+        ttft = float(hit.get("ttft_ms", 0.0) or 0.0)
+        tps = float(hit.get("tokens_per_sec", 0.0) or 0.0)
+        entries.append((row, parsed if isinstance(parsed, dict) else None, ttft, tps))
+    return _aggregate_scored_entries(variant, entries, include_judge=include_judge)
+
+
 def _local_server_reachable() -> bool:
     if not settings.causaltwin_local_llm_base_url:
         return False
@@ -238,36 +294,53 @@ def _local_server_reachable() -> bool:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Evaluate Base vs QLoRA GGUF vs Cloud Meta Copilot.")
+    parser = argparse.ArgumentParser(description="Evaluate Base vs QLoRA vs Cloud Meta Copilot.")
     parser.add_argument("--test-jsonl", type=Path, default=TEST_JSONL_PATH)
     parser.add_argument("--output", type=Path, default=ARTIFACT_PATH)
     parser.add_argument("--local-base-model", default="llama3.2:3b-instruct-q4_K_M")
     parser.add_argument("--local-qlora-model", default=settings.causaltwin_local_llm_model)
+    parser.add_argument("--base-predictions", type=Path, default=ROOT / "artifacts" / "colab_base_predictions.json")
+    parser.add_argument("--qlora-predictions", type=Path, default=ROOT / "artifacts" / "colab_qlora_predictions.json")
+    parser.add_argument("--qlora-summary", type=Path, default=ROOT / "artifacts" / "qlora_training_summary.json")
     parser.add_argument("--include-judge", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
 
     rows = [json.loads(line) for line in args.test_jsonl.read_text(encoding="utf-8").splitlines() if line.strip()]
     local_up = (not args.dry_run) and _local_server_reachable()
-    cloud_up = (not args.dry_run) and bool(settings.llama_api_key)
+    cloud_up = (not args.dry_run) and bool(settings.llama_api_key.strip())
 
     ablation_rows: list[dict[str, Any]] = []
     skipped: dict[str, str] = {}
 
-    if local_up:
-        ablation_rows.append(_score_live_variant("base_llama32_3b", rows, args.local_base_model, "local", args.include_judge))
-        ablation_rows.append(_score_live_variant("qlora_distilled_llama32_3b", rows, args.local_qlora_model, "local", args.include_judge))
+    if not args.dry_run and args.base_predictions.exists():
+        ablation_rows.append(_score_precomputed_variant("base_llama32_3b", args.base_predictions, rows, args.include_judge))
+    elif local_up:
+        ablation_rows.append(_score_live_variant("base_llama32_3b", rows, args.local_base_model, "local_gguf", args.include_judge))
     else:
-        skipped["base_llama32_3b"] = f"Local GGUF endpoint '{settings.causaltwin_local_llm_base_url or 'unset'}' not reachable during offline run."
-        skipped["qlora_distilled_llama32_3b"] = "Colab T4 QLoRA Q4_K_M GGUF server not reachable during offline run."
+        skipped["base_llama32_3b"] = f"Neither {args.base_predictions.name} nor local endpoint '{settings.causaltwin_local_llm_base_url or 'unset'}' available."
+
+    if not args.dry_run and args.qlora_predictions.exists():
+        ablation_rows.append(_score_precomputed_variant("qlora_distilled_llama32_3b", args.qlora_predictions, rows, args.include_judge))
+    elif local_up:
+        ablation_rows.append(_score_live_variant("qlora_distilled_llama32_3b", rows, args.local_qlora_model, "local_gguf", args.include_judge))
+    else:
+        skipped["qlora_distilled_llama32_3b"] = f"Neither {args.qlora_predictions.name} nor local GGUF server available."
 
     if cloud_up:
-        ablation_rows.append(_score_live_variant("cloud_meta_api", rows, settings.causaltwin_copilot_model, "cloud", args.include_judge))
+        ablation_rows.append(_score_live_variant("cloud_meta_api", rows, settings.causaltwin_copilot_model, "cloud_meta", args.include_judge))
     else:
         skipped["cloud_meta_api"] = "LLAMA_API_KEY not configured in environment."
 
+    qlora_meta = None
+    if args.qlora_summary.exists():
+        qlora_meta = json.loads(args.qlora_summary.read_text(encoding="utf-8"))
+
     payload = {
         "test_count": len(rows),
+        "judge_model": settings.causaltwin_judge_model if (args.include_judge and cloud_up) else None,
+        "cloud_model": settings.causaltwin_copilot_model if cloud_up else None,
+        "qlora_training_summary": qlora_meta,
         "dataset_firewall_audit": _audit_reference_dataset(rows),
         "copilot_ablation": ablation_rows,
         "pending_variants": skipped,

@@ -12,10 +12,21 @@
         "safety_bounds_respected": true,
         "rag_citation_count": 9,
         "scm_snapshot_max_abs_err": 2.5e-07,
-        "latency_ms": 4694.57,
+        "latency_ms": 1211.53,
         "shd": 2,
         "edge_f1": 0.9091,
-        "token_usage": null
+        "token_usage": {
+          "provider": "meta_llama_api",
+          "model": "muse-ember-1.0",
+          "prompt_tokens": 1389,
+          "completion_tokens": 1017,
+          "total_tokens": 2406,
+          "ttft_ms": 1375.42,
+          "total_latency_ms": 3929.78,
+          "tokens_per_sec": 258.79,
+          "estimated_cost_usd": 0.000647,
+          "fallback_used": false
+        }
       },
       {
         "factory_id": "multistage_line@t80",
@@ -28,10 +39,21 @@
         "safety_bounds_respected": true,
         "rag_citation_count": 2,
         "scm_snapshot_max_abs_err": 0.0,
-        "latency_ms": 2353.02,
+        "latency_ms": 534.33,
         "shd": 2,
         "edge_f1": 0.8889,
-        "token_usage": null
+        "token_usage": {
+          "provider": "meta_llama_api",
+          "model": "muse-ember-1.0",
+          "prompt_tokens": 1017,
+          "completion_tokens": 584,
+          "total_tokens": 1601,
+          "ttft_ms": 950.72,
+          "total_latency_ms": 2716.34,
+          "tokens_per_sec": 214.99,
+          "estimated_cost_usd": 0.000394,
+          "fallback_used": false
+        }
       },
       {
         "factory_id": "skab_water_loop@t650",
@@ -44,16 +66,27 @@
         "safety_bounds_respected": true,
         "rag_citation_count": 4,
         "scm_snapshot_max_abs_err": 4e-07,
-        "latency_ms": 2523.14,
+        "latency_ms": 856.42,
         "shd": 7,
         "edge_f1": 0.5882,
-        "token_usage": null
+        "token_usage": {
+          "provider": "meta_llama_api",
+          "model": "muse-ember-1.0",
+          "prompt_tokens": 578,
+          "completion_tokens": 805,
+          "total_tokens": 1383,
+          "ttft_ms": 1123.18,
+          "total_latency_ms": 3209.09,
+          "tokens_per_sec": 250.85,
+          "estimated_cost_usd": 0.00046,
+          "fallback_used": false
+        }
       }
     ],
     "schema_pass_rate": 1.0,
     "mean_root_cause_recall": 1.0,
-    "mean_latency_ms": 3190.24,
-    "process_rss_mb": 743.83
+    "mean_latency_ms": 867.43,
+    "process_rss_mb": 744.91
   },
   "model_benchmarks": {
     "causal_tcn_skab": [
@@ -88,8 +121,45 @@
         "model_size_kb": 32.7
       }
     ],
-    "copilot_ablation": [],
-    "pid_vision": null
+    "copilot_ablation": [
+      {
+        "variant": "base_llama32_3b",
+        "json_validity_pct": 0.0,
+        "slsqp_faithfulness_pct": 0.0,
+        "loto_refusal_pct": 0.0,
+        "citation_grounding_pct": 0.0,
+        "judge_groundedness_mean": null,
+        "mean_ttft_ms": 30.64,
+        "tokens_per_sec": 36.33
+      },
+      {
+        "variant": "qlora_distilled_llama32_3b",
+        "json_validity_pct": 100.0,
+        "slsqp_faithfulness_pct": 100.0,
+        "loto_refusal_pct": 100.0,
+        "citation_grounding_pct": 100.0,
+        "judge_groundedness_mean": 4.88,
+        "mean_ttft_ms": 28.61,
+        "tokens_per_sec": 35.02
+      },
+      {
+        "variant": "cloud_meta_api",
+        "json_validity_pct": 96.0,
+        "slsqp_faithfulness_pct": 78.0,
+        "loto_refusal_pct": 80.0,
+        "citation_grounding_pct": 96.0,
+        "judge_groundedness_mean": 3.06,
+        "mean_ttft_ms": 1032.47,
+        "tokens_per_sec": 292.53
+      }
+    ],
+    "pid_vision": {
+      "model": "muse-ember-1.0",
+      "first_pass_validity_pct": 100.0,
+      "post_repair_validity_pct": 100.0,
+      "csv_column_grounding_pct": 100.0,
+      "pipe_edge_f1": 1.0
+    }
   },
   "rag_benchmarks": [
     {
@@ -99,7 +169,7 @@
       "mrr_at_3": 1.0,
       "page_exact_match_pct": 100.0,
       "cross_tenant_leak_rate": 0.0,
-      "mean_query_latency_ms": 4.1
+      "mean_query_latency_ms": 0.78
     },
     {
       "mode": "auto_fastembed_onnx",
@@ -108,16 +178,16 @@
       "mrr_at_3": 1.0,
       "page_exact_match_pct": 100.0,
       "cross_tenant_leak_rate": 0.0,
-      "mean_query_latency_ms": 1114.51
+      "mean_query_latency_ms": 257.86
     }
   ],
   "session_token_totals": {
-    "requests": 0,
-    "prompt_tokens": 0,
-    "completion_tokens": 0,
-    "total_tokens": 0,
-    "estimated_cost_usd": 0.0
+    "requests": 3,
+    "prompt_tokens": 2984,
+    "completion_tokens": 2406,
+    "total_tokens": 5390,
+    "estimated_cost_usd": 0.001501
   },
-  "measured_at_iso": "2026-12-01T12:00:47.894520+00:00",
+  "measured_at_iso": "2026-12-01T12:56:54.732680+00:00",
   "rag_mode_active": "auto_fastembed_onnx"
 }

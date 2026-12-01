@@ -267,7 +267,7 @@ def answer_copilot_query(
         messages=messages,
         model=settings.causaltwin_copilot_model,
         json_schema=_COPILOT_SCHEMA,
-        timeout_sec=15.0,
+        timeout_sec=30.0,
         model_preference=req.model_preference,
     )
 

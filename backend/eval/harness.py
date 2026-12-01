@@ -26,9 +26,11 @@ from backend.models.schemas import (
     EvalSummaryResponse,
     FactoryAnalysisReport,
     ModelBenchmarksBundle,
+    PidVisionBenchmark,
     RagBenchmarkRow,
     ScmSnapshot,
     SessionTokenTotals,
+    TokenUsageRecord,
 )
 from backend.rag import HybridRagEngine, get_rag_engine
 
@@ -280,6 +282,7 @@ def build_eval_summary_artifact(
     include_neural: bool = False,
     tcn_benchmark_path: Path | None = None,
     copilot_ablation_path: Path | None = None,
+    live_meta_path: Path | None = None,
 ) -> EvalSummaryResponse:
     """Build the unified EvalSummaryResponse artifact served by GET /api/eval/summary."""
     eval_engine = HybridRagEngine(
@@ -295,17 +298,36 @@ def build_eval_summary_artifact(
 
     tcn_path = tcn_benchmark_path or (settings.base_dir / "artifacts" / "causal_tcn_benchmark.json")
     copilot_path = copilot_ablation_path or (settings.base_dir / "artifacts" / "copilot_ablation.json")
+    meta_path = live_meta_path or (settings.base_dir / "artifacts" / "live_meta_benchmarks.json")
     tcn_rows = _read_optional_rows(tcn_path, "causal_tcn_vs_baselines", CausalTcnBenchmarkRow)
     copilot_rows = _read_optional_rows(copilot_path, "copilot_ablation", CopilotAblationRow)
+
+    pid_vision: PidVisionBenchmark | None = None
+    session_totals = SessionTokenTotals()
+    if meta_path.exists():
+        try:
+            meta_payload = json.loads(meta_path.read_text(encoding="utf-8"))
+            if meta_payload.get("pid_vision"):
+                pid_vision = PidVisionBenchmark.model_validate(meta_payload["pid_vision"])
+            if meta_payload.get("session_token_totals"):
+                session_totals = SessionTokenTotals.model_validate(meta_payload["session_token_totals"])
+            sc_map = meta_payload.get("scenario_token_records") or {}
+            for rec in scorecard.records:
+                tok_raw = (sc_map.get(rec.factory_id) or {}).get("token_usage")
+                if tok_raw:
+                    rec.token_usage = TokenUsageRecord.model_validate(tok_raw)
+        except Exception:
+            pass
 
     return EvalSummaryResponse(
         eval_scorecard=scorecard,
         model_benchmarks=ModelBenchmarksBundle(
             causal_tcn_skab=tcn_rows,
             copilot_ablation=copilot_rows,
+            pid_vision=pid_vision,
         ),
         rag_benchmarks=rag_rows,
-        session_token_totals=SessionTokenTotals(),
+        session_token_totals=session_totals,
         measured_at_iso=datetime.now(timezone.utc).isoformat(),
         rag_mode_active="auto_fastembed_onnx" if any(r.mode == "auto_fastembed_onnx" for r in rag_rows) else "bm25_tfidf",
     )

@@ -41,7 +41,7 @@ Every stateful endpoint isolates factories, replay ticks, fitted SCM caches, tok
 | Method | Path | Purpose | Key Params / Body | Errors |
 | :--- | :--- | :--- | :--- | :--- |
 | `DELETE` | `/api/factories/{factory_id}` | Remove an already-committed custom factory & its SCM/SOP state from the caller's session | Path `factory_id`, Header `X-Session-ID` | `400`, `403`, `404` |
-| `POST` | `/api/factories/import-pid` | Multimodal P&ID image + CSV header grounding via Meta `Llama-4-Maverick-17B-128E-Instruct-FP8` | Multipart: `pid_image` (`<=10 MB` PNG/JPG/WebP), `telemetry_csv` (`<=15 MB`, `<=50k/64`), optional `sop_file`, Form `factory_name` (`"Custom Factory"`), `commit` (`bool`, default `false`) | `400`, `413`, `422` |
+| `POST` | `/api/factories/import-pid` | Multimodal P&ID image + CSV header grounding via Meta `muse-ember-1.0` | Multipart: `pid_image` (`<=10 MB` PNG/JPG/WebP), `telemetry_csv` (`<=15 MB`, `<=50k/64`), optional `sop_file`, Form `factory_name` (`"Custom Factory"`), `commit` (`bool`, default `false`) | `400`, `413`, `422` |
 | `POST` | `/api/copilot/chat` | Single-turn grounded Q&A & dispatch explanation under Deterministic Math Firewall | JSON `CopilotChatRequest` | `400`, `404`, `422` |
 | `POST` | `/api/export/work-order` | 1-click CMMS JSON (`WorkOrderExportResponse`) or `text/markdown` ticket download | JSON `WorkOrderExportRequest` | `400`, `404`, `422` |
 | `GET` | `/api/eval/summary` | Serve verified `artifacts/eval_scorecard.json`, model/RAG benchmarks & session token totals (`X-Session-ID` optional; omitting returns zeroed totals without creating a session) | Header `X-Session-ID` (optional) | `200` |
@@ -72,7 +72,7 @@ Every stateful endpoint isolates factories, replay ticks, fitted SCM caches, tok
 - **`target_column_name` Rule:** Set to the matched CSV column name when `target_source == "real_column"`, or `"failure_risk"` when `target_source` is `"causal_tcn"` or `"heuristic_zscore"`.
 
 ### 3.3 Multimodal P&ID Vision Import (`POST /api/factories/import-pid`, `[M4B.2]`)
-- **Stateless Draft Mode (`commit=false`, default):** Parses CSV headers + min/max/median stats, checks SHA-256 cache (`SHA-256(pid_image_bytes + sorted_csv_headers)` under `backend/datasets/pid_cache/`), runs `Llama-4-Maverick-17B-128E-Instruct-FP8` with `1` auto-repair retry and CSV-only fallback if offline, and skips indexing `sop_file` (`sop_chunks_indexed: 0`, `committed: false`).
+- **Stateless Draft Mode (`commit=false`, default):** Parses CSV headers + min/max/median stats, checks SHA-256 cache (`SHA-256(pid_image_bytes + sorted_csv_headers)` under `backend/datasets/pid_cache/`), runs `muse-ember-1.0` with `1` auto-repair retry and CSV-only fallback if offline, and skips indexing `sop_file` (`sop_chunks_indexed: 0`, `committed: false`).
 - **Edit-Then-Commit Workflow:** To let the user inspect/edit asset roles and bounds inside `draft_manifest` before committing, Frontend displays `PidImportResponse`, allows edits to `draft_manifest`, and submits the final `manifest_json` + original `telemetry_csv` + optional `sop_file` to **`POST /api/factories/import?preview=false`**. (Setting `commit=true` on `/import-pid` directly commits the AI draft as-is without manual edits.)
 
 ### 3.4 Copilot Chat Under Math Firewall (`POST /api/copilot/chat`, `[M4B.2]`)

@@ -19,6 +19,11 @@ FORBIDDEN_META_PARAMS = frozenset({"n", "modalities", "audio", "verbosity", "web
 _RETRYABLE_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
 
 _MODEL_PRICING_PER_1M: dict[str, tuple[float, float]] = {
+    "muse-ember": (0.10, 0.50),
+    "muse-spark-1.3-contributor": (0.10, 0.20),
+    "muse-spark-1.2-contributor": (0.10, 0.20),
+    "muse-spark": (1.25, 4.25),
+    "muse-wonder": (4.00, 20.00),
     "llama-3.3-8b": (0.15, 0.40),
     "llama-3.2-3b": (0.06, 0.12),
     "llama-3.3-70b": (0.60, 1.80),
@@ -119,6 +124,8 @@ def chat_completion_json(
         "messages": messages,
         "temperature": temperature,
     }
+    if provider == "meta_llama_api" and "muse-" in target_model.lower():
+        payload["reasoning_effort"] = "low"
     if json_schema is not None:
         payload["response_format"] = {
             "type": "json_schema",

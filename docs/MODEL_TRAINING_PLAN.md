@@ -20,8 +20,8 @@ CausalTwin separates **causal math & optimization** from **learned perception an
 
 Measured local workstation GPU via `nvidia-smi`:
 - **Local GPU:** `NVIDIA GeForce RTX 4050 Laptop GPU` (`6141 MiB` total VRAM, `~5498 MiB` free idle VRAM, Driver `616.92`).
-- **Cloud Training GPU (Zero Cost):** `Google Colab Tesla T4` (`16 GB` Linux VRAM) via `colab-proxy-mcp` for `QLoRA` fine-tuning (avoids Windows `unsloth`/`triton` instability inside 6 GB VRAM).
-- **Cloud Inference / Vision / Judge Provider:** Official **Meta Llama API** (`base_url = https://api.llama.com/compat/v1/`, `LLAMA_API_KEY`, est. `< $5` total spend out of `$147` available credits).
+- **Cloud Training GPU (Zero Cost):** `Google Colab Tesla T4` (`14.56 GB` usable Linux VRAM) via `colab` CLI (`colab-cli`) for `QLoRA` fine-tuning (`10.414 GB` peak VRAM, `1405.46 s` = `23.42 min` measured).
+- **Cloud Inference / Vision / Judge Provider:** Official **Meta Model API** (`base_url = https://api.meta.ai/v1`, `LLAMA_API_KEY`): **`muse-ember-1.0`** (`$0.10/$0.50` per 1M, Multimodal `P&ID` Vision + Copilot) and **`muse-spark-1.3`** (`$1.25/$4.25` per 1M, LLM-as-a-Judge).
 
 | Component / Track | Model & Provider / Library | Precision & Config | Target Hardware / Budget | Target Export / Serving |
 | :--- | :--- | :--- | :--- | :--- |

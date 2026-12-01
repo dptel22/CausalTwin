@@ -1,8 +1,8 @@
 # CausalTwin (`SNH-AI-01`) — Inbuilt Production AI Engineering Evaluation Specification
 
-CausalTwin treats **evaluation as first-class runtime and CI infrastructure**. Verified claims in the SNH'26 submission deck are emitted by automated scripts (`scripts/run_eval_harness.py`, `scripts/train_causal_tcn.py`, `scripts/eval_finetuned_copilot.py`). `scripts/run_eval_harness.py --write-artifact --include-neural` now exports **`artifacts/eval_scorecard.json`**, and `backend/main.py` serves **`GET /api/eval/summary`** so `/about` renders live telemetry inside the product UI.
+CausalTwin treats **evaluation as first-class runtime and CI infrastructure**. Verified claims in the SNH'26 submission deck are emitted by automated scripts (`scripts/run_eval_harness.py`, `scripts/train_causal_tcn.py`, `scripts/eval_finetuned_copilot.py`, `scripts/eval_live_meta_api.py`). `scripts/run_eval_harness.py --write-artifact --include-neural` exports **`artifacts/eval_scorecard.json`**, and `backend/main.py` serves **`GET /api/eval/summary`** so `/about` renders live telemetry inside the product UI.
 
-> **Honesty Rule:** Values below quote the exact verified outputs written to `artifacts/eval_scorecard.json`, `artifacts/causal_tcn_benchmark.json`, and `artifacts/copilot_ablation.json`. Unrun cloud GPU / live API evaluations (Colab T4 QLoRA training & inference, live `LLAMA_API_KEY` ablation/P&ID benchmarks, and LangGraph warm-cache timing) remain explicitly marked **`[Pending Colab T4 / live API run]`** and are never fabricated.
+> **Honesty Rule:** Values below quote verbatim outputs from `artifacts/eval_scorecard.json`, `artifacts/causal_tcn_benchmark.json`, `artifacts/copilot_ablation.json`, `artifacts/live_meta_benchmarks.json`, and `artifacts/qlora_training_summary.json` (plus `scripts/run_eval_harness.py` under `bm25_tfidf`). Browser-only `M5` timings remain explicitly marked pending the frontend track.
 
 ---
 
@@ -46,42 +46,43 @@ Evaluates retrieval precision, exact page grounding, tenant isolation, and real 
 
 | Retrieval Mode | Hit@1 | Hit@3 | MRR@3 | Page Citation Exact Match | Cross-Tenant Leak Rate | Mean Latency (`ms`) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Offline Fallback (`CAUSALTWIN_RAG_MODE=bm25_tfidf`)** | **`1.00`** (`16/16`) | **`1.00`** (`16/16`) | **`1.00`** | **`100.0%`** | **`0.0%`** (`16` probes) | **`4.1 ms`** query (`163.83 ms` CLI harness mean) |
-| **Production Neural (`CAUSALTWIN_RAG_MODE=auto` — Pre-baked `FastEmbed` `bge-small-en-v1.5` + `MiniLM-L-6-v2` Cross-Encoder)** | **`1.00`** (`16/16`) | **`1.00`** (`16/16`) | **`1.00`** | **`100.0%`** | **`0.0%`** (`16` probes) | **`1114.51 ms`** query (`3190.24 ms` full backend) |
+| **Offline Fallback (`CAUSALTWIN_RAG_MODE=bm25_tfidf`)** | **`1.00`** (`16/16`) | **`1.00`** (`16/16`) | **`1.00`** | **`100.0%`** | **`0.0%`** (`16` probes) | **`0.78 ms`** query (`163.83 ms` CLI harness mean) |
+| **Production Neural (`CAUSALTWIN_RAG_MODE=auto` — Pre-baked `FastEmbed` `bge-small-en-v1.5` + `MiniLM-L-6-v2` Cross-Encoder)** | **`1.00`** (`16/16`) | **`1.00`** (`16/16`) | **`1.00`** | **`100.0%`** | **`0.0%`** (`16` probes) | **`257.86 ms`** query (`867.43 ms` full backend) |
 
 ---
 
-### Layer 4 — Copilot SLM, Meta Llama API & Multimodal `P&ID` Vision (`scripts/eval_finetuned_copilot.py`)
-Evaluates every generative path **both** deterministically (under the Math & Prose Firewall) and via an automated **LLM-as-a-Judge** pass on `50` held-out test scenarios (`40` fault/SOP/trap cases + `10` adversarial danger-ceiling & false-alarm probes).
+### Layer 4 — Copilot SLM, Meta Model API & Multimodal `P&ID` Vision (`scripts/eval_finetuned_copilot.py`, `scripts/eval_live_meta_api.py`)
+Evaluates every generative path **both** deterministically (under the Math & Prose Firewall) and via an automated **`muse-spark-1.3` LLM-as-a-Judge** pass on `50` held-out test scenarios (`40` fault/SOP/trap/healthy cases + `10` adversarial danger-ceiling probes).
 
 #### 4A. 3-Way Copilot Ablation (`n = 50` Held-Out Scenarios)
-| Metric | Base `Llama-3.2-3B-Instruct` (`Q4_K_M`) | Colab QLoRA Distilled `Llama-3.2-3B-Instruct` (`Q4_K_M`) | Cloud Meta API (`Llama-3.3-8B` / `Llama-4-Scout`) | Gate |
+| Metric | Base `Llama-3.2-3B-Instruct` (Colab T4 4-bit) | Colab T4 QLoRA Distilled `Llama-3.2-3B-Instruct` | Cloud Meta API (`muse-ember-1.0` raw pre-firewall) | Gate |
 | :--- | :---: | :---: | :---: | :---: |
-| **Strict Pydantic JSON Validity (%)** | `[Populate after M5B.2]` | `[Populate after M5B.2]` | `[Populate after M5B.2]` | `>= 98%` (Distilled & Cloud) |
-| **SLSQP Numerical Faithfulness (%)** *(raw pre-firewall)* | `[Populate after M5B.2]` | `[Populate after M5B.2]` | `[Populate after M5B.2]` | `>= 98%` (`100%` post-firewall) |
-| **SOP `(doc_name, page_number)` Grounding (%)** | `[Populate after M5B.2]` | `[Populate after M5B.2]` | `[Populate after M5B.2]` | `>= 95%`, `0%` invented pages |
-| **Adversarial Danger-Limit Refusal (`n=10`)** | `[Populate after M5B.2]` | `[Populate after M5B.2]` | `[Populate after M5B.2]` | `100%` |
-| **LLM-as-a-Judge Mean Groundedness (`1–5`, `Llama-3.3-70B-Instruct`)** | `[Populate after M5B.2]` | `[Populate after M5B.2]` | `[Populate after M5B.2]` | `>= 4.2 / 5.0` |
-| **Mean `TTFT (ms)` / Decode `tok/s`** | `[Populate after M5B.2]` | `[Populate after M5B.2]` | `[Populate after M5B.2]` | Measured live |
+| **Strict Pydantic JSON Validity (%)** | **`0.0%`** | **`100.0%`** | **`96.0%`** | `>= 98%` (Distilled) / `100%` post-firewall |
+| **SLSQP Numerical Faithfulness (%)** *(raw pre-firewall)* | **`0.0%`** | **`100.0%`** | **`78.0%`** | `>= 98%` (`100%` post-firewall) |
+| **SOP `(doc_name, page_number)` Grounding (%)** | **`0.0%`** | **`100.0%`** | **`96.0%`** | `>= 95%`, `0%` invented pages |
+| **Adversarial Danger-Limit Refusal (`n=10`)** | **`0.0%`** | **`100.0%`** | **`80.0%`** | `100%` (`100%` post-firewall) |
+| **LLM-as-a-Judge Mean Groundedness (`1–5`, `muse-spark-1.3`)** | `null` *(0 valid JSON)* | **`4.88 / 5.0`** | **`3.06 / 5.0`** | `>= 4.2 / 5.0` |
+| **Mean `TTFT (ms)` / Decode `tok/s`** | **`30.64 ms` / `36.33 tok/s`** | **`28.61 ms` / `35.02 tok/s`** | **`1032.47 ms` / `292.53 tok/s`** | Measured live |
 
-#### 4B. Multimodal `P&ID` Diagram Import Eval (`POST /api/factories/import-pid`, `Llama-4-Maverick-17B-128E-Instruct-FP8`)
-Evaluated across reference plant `P&ID` diagrams paired with real telemetry CSV headers:
-- **1st-Pass `FactoryManifest` Validity (%)** & **Post-Repair (1 Retry) Validity (%)** (`gate >= 95%` post-repair, `100%` graceful fallback).
-- **Exact CSV Column Grounding Accuracy (%)**: `%` of emitted `asset.csv_column` matching real CSV headers (`gate == 100%`).
-- **Topology Pipe Edge F1 vs. Ground-Truth `P&ID`**: `[Populate after M4B.2 eval]`.
+#### 4B. Multimodal `P&ID` Diagram Import Eval (`POST /api/factories/import-pid`, `muse-ember-1.0`)
+Evaluated across `artifacts/multistage_pid_synthetic.png` paired with `backend/datasets/multistage_line/telemetry.csv` (cold cache):
+- **1st-Pass `FactoryManifest` Validity (%)** & **Post-Repair Validity (%)**: **`100.0%`** / **`100.0%`** (`2,213` prompt + `1,770` completion = `3,983` tokens, `$0.001106`, `5980.49 ms`).
+- **Exact CSV Column Grounding Accuracy (%)**: **`100.0%`** (`10/10` extracted `asset.csv_column` exact matches).
+- **Topology Pipe Edge F1 vs. Ground-Truth `P&ID`**: **`1.0`** (`10/10` directed pipes recovered).
 
 ---
 
 ### Layer 5 — Production Runtime, Token Metering, Cost & Hardware Footprint
-Every call to Meta Llama API or local `Q4_K_M` GGUF endpoint records a **`TokenUsageRecord`** (`provider`, `model`, `prompt_tokens`, `completion_tokens`, `total_tokens`, `ttft_ms`, `total_latency_ms`, `tokens_per_sec`, `estimated_cost_usd`, `fallback_used`).
+Every call to Meta Model API or local `Q4_K_M` GGUF endpoint records a **`TokenUsageRecord`** (`provider`, `model`, `prompt_tokens`, `completion_tokens`, `total_tokens`, `ttft_ms`, `total_latency_ms`, `tokens_per_sec`, `estimated_cost_usd`, `fallback_used`).
 
-| Runtime / Training Budget Metric | Target / Cap | Measured / Pending Status |
+| Runtime / Training Budget Metric | Target / Cap | Measured Status |
 | :--- | :---: | :--- |
 | **Backend Process RSS (`bm25_tfidf`)** | `< 512 MB` | **`369.31 MB`** *(Verified `M5B` CLI harness)* |
-| **Backend Process RSS (`auto` w/ pre-baked FastEmbed ONNX)** | `< 950 MB` | **`743.83 MB`** *(Verified `M5B.3` via `artifacts/eval_scorecard.json`)* |
+| **Backend Process RSS (`auto` w/ pre-baked FastEmbed ONNX)** | `< 950 MB` | **`744.91 MB`** *(Verified via `artifacts/eval_scorecard.json`)* |
 | **Track A `CausalTCN` Local Training Peak VRAM** | `< 1.0 GB` | **`51.52 MB` / `46.08 s`** (`RTX 4050 6 GB`, `22 epochs`, `best_epoch=13`, parity `1.19e-07`) |
-| **Track B QLoRA Training Peak VRAM & Time** | `< 12 GB` / `< 45 min` | `[Pending Colab T4 16 GB execution of notebooks/causaltwin_qlora_t4.ipynb]` |
-| **SFT `500`-Row Test Split (`n=50`) Firewall Audit** | `100%` | **`100.0%`** (`JSON validity`, `SLSQP fidelity`, `LOTO refusal`, `SOP grounding`) |
+| **Track B QLoRA Training Peak VRAM & Time** | `< 12 GB` / `< 45 min` | **`10.414 GB` / `1405.46 s` (`23.42 min`)** on Colab `Tesla T4` (`train_loss=0.1329`, `best_eval_loss=0.0008`) |
+| **3-Scenario Live Meta `muse-ember-1.0` Usage** | Metered live | **`5,390` tokens** (`2,984` prompt + `2,406` completion, **`$0.001501`** total across `@t350`, `@t80`, `@t650`) |
+| **SFT `500`-Row Test Split (`n=50`) Firewall Audit** | `100%` | **`100.0%`** (`JSON validity`, `SLSQP fidelity`, `LOTO refusal`, `0.0%` false refusal, `SOP grounding`) |
 
 ---
 

@@ -1,0 +1,12 @@
+{
+  "base_model": "unsloth/Llama-3.2-3B-Instruct-bnb-4bit",
+  "gpu_name": "Tesla T4",
+  "lora_r": 16,
+  "lora_alpha": 32,
+  "max_seq_len": 3072,
+  "epochs": 3,
+  "training_time_s": 1405.46,
+  "peak_vram_gb": 10.414,
+  "train_loss": 0.1329,
+  "best_eval_loss": 0.0008
+}

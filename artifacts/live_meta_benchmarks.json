@@ -1,0 +1,86 @@
+{
+  "scenario_token_records": {
+    "multistage_line@t350": {
+      "intent": "APPLY_JOINT_FIX",
+      "firewall_verified": true,
+      "firewall_corrected": true,
+      "token_usage": {
+        "provider": "meta_llama_api",
+        "model": "muse-ember-1.0",
+        "prompt_tokens": 1389,
+        "completion_tokens": 1017,
+        "total_tokens": 2406,
+        "ttft_ms": 1375.42,
+        "total_latency_ms": 3929.78,
+        "tokens_per_sec": 258.79,
+        "estimated_cost_usd": 0.000647,
+        "fallback_used": false
+      }
+    },
+    "multistage_line@t80": {
+      "intent": "GENERAL_QA",
+      "firewall_verified": true,
+      "firewall_corrected": false,
+      "token_usage": {
+        "provider": "meta_llama_api",
+        "model": "muse-ember-1.0",
+        "prompt_tokens": 1017,
+        "completion_tokens": 584,
+        "total_tokens": 1601,
+        "ttft_ms": 950.72,
+        "total_latency_ms": 2716.34,
+        "tokens_per_sec": 214.99,
+        "estimated_cost_usd": 0.000394,
+        "fallback_used": false
+      }
+    },
+    "skab_water_loop@t650": {
+      "intent": "EXPLAIN_TRAP",
+      "firewall_verified": true,
+      "firewall_corrected": false,
+      "token_usage": {
+        "provider": "meta_llama_api",
+        "model": "muse-ember-1.0",
+        "prompt_tokens": 578,
+        "completion_tokens": 805,
+        "total_tokens": 1383,
+        "ttft_ms": 1123.18,
+        "total_latency_ms": 3209.09,
+        "tokens_per_sec": 250.85,
+        "estimated_cost_usd": 0.00046,
+        "fallback_used": false
+      }
+    }
+  },
+  "session_token_totals": {
+    "requests": 3,
+    "prompt_tokens": 2984,
+    "completion_tokens": 2406,
+    "total_tokens": 5390,
+    "estimated_cost_usd": 0.001501
+  },
+  "pid_vision": {
+    "model": "muse-ember-1.0",
+    "first_pass_validity_pct": 100.0,
+    "post_repair_validity_pct": 100.0,
+    "csv_column_grounding_pct": 100.0,
+    "pipe_edge_f1": 1.0
+  },
+  "pid_vision_details": {
+    "fallback_used": false,
+    "extracted_assets_count": 10,
+    "extracted_pipes_count": 10,
+    "token_usage": {
+      "provider": "meta_llama_api",
+      "model": "muse-ember-1.0",
+      "prompt_tokens": 2213,
+      "completion_tokens": 1770,
+      "total_tokens": 3983,
+      "ttft_ms": 2093.17,
+      "total_latency_ms": 5980.49,
+      "tokens_per_sec": 295.96,
+      "estimated_cost_usd": 0.001106,
+      "fallback_used": false
+    }
+  }
+}
