@@ -3,76 +3,267 @@
 Base URL (local development): `http://127.0.0.1:8000`
 Interactive Swagger UI: `http://127.0.0.1:8000/docs`
 
+> **Parallel Agent Contract:** Existing `M0–M4` endpoints are live today in `backend/main.py`. Endpoints tagged **`[M4B/M5B Contract]`** below are locked schemas that Backend Agent implements in Milestone 4B/5B while Frontend Agent builds typed clients and components against them in parallel. Neither agent may rename fields here without updating this file first.
+> **Frontend Proxy Rule:** During local development, `frontend/vite.config.ts` proxies `/api/*` to `http://127.0.0.1:8000` (with optional `VITE_API_BASE_URL` override, default `""` so same-origin `/api/...` works identically under Vite dev, `vite preview`, and single-container serving without CORS issues).
+
 ---
 
-## 1. Session Isolation Header (`X-Session-ID`)
+## 1. Session Isolation Header (`X-Session-ID`), SSE Framing & CORS
 
-Every stateful endpoint isolates factories, replay ticks, fitted SCM caches, and uploaded SOP chunks per browser session via the `X-Session-ID` header (`TTLCache`, max 32 sessions, 15-minute idle TTL):
-- **Client sends:** `X-Session-ID: <uuid>` (generate once in `sessionStorage` on page load). If omitted, the server generates a new UUID and echoes `X-Session-ID` in the response headers.
-- **Note on Uvicorn workers:** Keep `--workers 1` while `SESSION_STORE` is process-local.
+Every stateful endpoint isolates factories, replay ticks, fitted SCM caches, token meters, and uploaded SOP chunks per browser tab via `X-Session-ID` (`TTLCache`, max 32 sessions, 15-minute idle TTL):
+- **Standard REST calls:** Client sends `X-Session-ID: <uuid>` (generated once in `sessionStorage` on page load). If omitted, the server generates a new UUID and echoes `X-Session-ID` in the response headers.
+- **`EventSource` (`GET /api/stream/{factory_id}`):** Because native browser `EventSource` cannot attach custom HTTP headers, **always pass `?session_id=<uuid>`** alongside `start_tick`, `max_ticks`, and `interval_ms`. Resolution priority on `/api/stream/{factory_id}` (`[M4B.1]`): `X-Session-ID` header → `session_id` query param → generate new UUID.
+- **SSE Frame & Termination Contract:**
+  - Server emits standard unnamed `message` frames: `data: <TelemetryTick JSON>\n\n` (parsed via `EventSource.onmessage`).
+  - Once `max_ticks` or `total_ticks - 1` is reached, `[M4B.1]` emits a terminal frame: `event: done\ndata: {"reason":"completed"}\n\n`.
+  - **Client termination rule:** Frontend attaches `es.addEventListener("done", () => es.close())` AND calls `es.close()` when received count reaches `max_ticks` or `tick.tick_index >= tick.total_ticks - 1` so `EventSource` never auto-reconnects into a loop.
+- **CORS (`[M4B.1]`):** Allowed methods include `GET`, `POST`, `DELETE`, `OPTIONS`. Keep Uvicorn `--workers 1` while `SESSION_STORE` is process-local.
 
 ---
 
 ## 2. REST & SSE Endpoints (`backend/main.py`)
 
+### 2.1 Implemented Endpoints (`M0–M4`)
 | Method | Path | Purpose | Key Params / Body | Errors |
 | :--- | :--- | :--- | :--- | :--- |
 | `GET` | `/api/health` | Runtime health, process RSS MB, active session count, bundled IDs | None | `200` |
-| `GET` | `/api/factories` | List bundled factories + any custom factories imported in this session | Header `X-Session-ID` | `200` |
+| `GET` | `/api/factories` | List bundled factories + any custom factories committed in this session | Header `X-Session-ID` | `200` |
 | `GET` | `/api/factories/template` | Starter `manifest_template` JSON + `sample_csv` for onboarding | None | `200` |
-| `GET` | `/api/factories/{factory_id}/manifest` | Return full `FactoryManifest` (assets, units, bounds, `position_3d`, `pipes`) | Path `factory_id` | `400`, `404` |
+| `GET` | `/api/factories/{factory_id}/manifest` | Return full `FactoryManifest` | Path `factory_id` | `400`, `404` |
 | `GET` | `/api/factories/{factory_id}/tick` | Seek or step replay cursor; returns `TelemetryTick` | Query `tick` (`ge=0`) or `step` (`0..50`) | `400`, `404` |
-| `GET` | `/api/stream/{factory_id}` | Server-Sent Events (`text/event-stream`) emitting `TelemetryTick` JSON without mutating cursor | Query `start_tick`, `max_ticks` (`1..200`), `interval_ms` (`20..5000`) | `400`, `404` |
-| `POST` | `/api/factories/import` | Multipart upload of `telemetry_csv` + optional `manifest_json` + optional `sop_file` (PDF/MD) | Form `factory_name`; Files (`<=15 MB` CSV/SOP, `<=1 MB` JSON) | `400`, `413` |
+| `GET` | `/api/stream/{factory_id}` | Server-Sent Events (`text/event-stream`) emitting `TelemetryTick` JSON without mutating cursor | Query `session_id` (`[M4B]`), `start_tick`, `max_ticks` (`1..200`), `interval_ms` (`20..5000`) | `400`, `404` |
+| `POST` | `/api/factories/import` | Multipart upload of `telemetry_csv` + optional `manifest_json` + optional `sop_file` (PDF/MD) | Query `preview` (`bool`, default `false`, `[M4B]`); Form `factory_name`; Files (`<=15 MB` CSV/SOP, `<=1 MB` JSON; `<=50,000` rows, `<=64` cols) | `400`, `413`, `422` |
 | `POST` | `/api/docs/upload` | Upload/replace a PDF or Markdown SOP manual scoped to `(session_id, factory_id)` | Form `factory_id`; File `sop_file` (`<=15 MB`) | `400`, `404`, `413` |
 | `POST` | `/api/analyze` | Run full LangGraph `Send()` causal discovery, TreeSHAP foil, SLSQP & Hybrid RAG dispatch | JSON `AnalyzeRequest` | `400`, `404`, `422` |
 | `POST` | `/api/what-if` | Server-verified counterfactual pass using cached or self-healing fitted SCM | JSON `WhatIfRequest` | `400`, `404`, `422` |
 
-### Request Payloads
-- **`AnalyzeRequest`:**
-  ```json
-  {
-    "factory_id": "multistage_line",
-    "tick_index": 350,
-    "window_size": 260
-  }
-  ```
-- **`WhatIfRequest`:**
-  ```json
-  {
-    "factory_id": "multistage_line",
-    "tick_index": 350,
-    "window_size": 260,
-    "interventions": {
-      "Inlet_PID_Setpoint": 50.0,
-      "Pump_Bearing_Wear": 0.2,
-      "Curing_Oven_Feed_Rate": 100.0
-    }
-  }
-  ```
-  *Validation rule:* Intervening on unknown asset IDs, non-finite numbers, or output metrics (`target_metric` / `yield_metric`) returns HTTP `422`.
+### 2.2 New M4B/M5B Endpoints (`[M4B/M5B Contract]`)
+| Method | Path | Purpose | Key Params / Body | Errors |
+| :--- | :--- | :--- | :--- | :--- |
+| `DELETE` | `/api/factories/{factory_id}` | Remove an already-committed custom factory & its SCM/SOP state from the caller's session | Path `factory_id`, Header `X-Session-ID` | `400`, `403`, `404` |
+| `POST` | `/api/factories/import-pid` | Multimodal P&ID image + CSV header grounding via Meta `Llama-4-Maverick-17B-128E-Instruct-FP8` | Multipart: `pid_image` (`<=10 MB` PNG/JPG/WebP), `telemetry_csv` (`<=15 MB`, `<=50k/64`), optional `sop_file`, Form `factory_name` (`"Custom Factory"`), `commit` (`bool`, default `false`) | `400`, `413`, `422` |
+| `POST` | `/api/copilot/chat` | Single-turn grounded Q&A & dispatch explanation under Deterministic Math Firewall | JSON `CopilotChatRequest` | `400`, `404`, `422` |
+| `POST` | `/api/export/work-order` | 1-click CMMS JSON (`WorkOrderExportResponse`) or `text/markdown` ticket download | JSON `WorkOrderExportRequest` | `400`, `404`, `422` |
+| `GET` | `/api/eval/summary` | Serve verified `artifacts/eval_scorecard.json`, model/RAG benchmarks & session token totals (`X-Session-ID` optional; omitting returns zeroed totals without creating a session) | Header `X-Session-ID` (optional) | `200` |
+
+### 2.3 Upload Error Code Contract (`[M4B.1]` Alignment)
+- **`413 Payload Too Large`:** Byte caps (`telemetry_csv > 15 MB`, `sop_file > 15 MB`, `manifest_json > 1 MB`, `pid_image > 10 MB`) **or** CSV structural bounds (`rows > 50_000` or `cols > 64`).
+- **`422 Unprocessable Entity`:** Semantic CSV/schema failures (`< 25` rows, `< 2` numeric columns, invalid `manifest_json` schema, unknown `asset_id` in `/api/what-if`, output metric intervention, unsupported `pid_image` MIME outside PNG/JPG/WebP).
+- **`400 Bad Request`:** Corrupt/unreadable file encoding or malformed PDF, invalid `factory_id` format, or out-of-range `tick_index`.
+- **`403 Forbidden`:** Attempting `DELETE /api/factories/{factory_id}` on a bundled preset (`multistage_line`, `skab_water_loop`).
 
 ---
 
-## 3. Key Response Contracts (`backend/models/schemas.py`)
+## 3. Exact Request, Response & Workflow Payloads
 
-- **`FactoryAnalysisReport`:** Returned by `POST /api/analyze`. Contains:
-  - `factual_failure_risk`, `factual_yield`
-  - `causal_graph`: list of `CausalEdge` (`source`, `target`, `weight`, `lag`, `p_value`, `status`, `plain_explanation`)
-  - `root_causes`: sorted `RootCauseItem` list (`asset_id`, `attribution_share`, `predicted_risk_if_fixed_alone`, `plain_reason`)
-  - `correlation_foil`: `CorrelationFoilReport` (`top_correlated_asset`, `pearson_correlation`, `treeshap_score`, `predicted_risk_after_foil`, `causal_relief_delta`, `explanation`)
-  - `dispatch_actions`: parallel worker actions (`SOFTWARE_PATCH`, `PROCESS_ADJUSTMENT`, `HARDWARE_WORK_ORDER`, `SUPPRESSED_SYMPTOM`) with `safety_warnings` and page-cited `RagCitation` entries
-  - `joint_predicted_risk`, `joint_predicted_yield`, `joint_risk_reduction`
-  - `scm_snapshot`: `<2 KB` `ScmSnapshot` for exact client-side 60-FPS slider evaluation
-  - `node_latencies_ms`, `total_latency_ms`, `executive_summary`
+### 3.1 Core Analysis & What-If (Live)
+- **`AnalyzeRequest`:** `{ "factory_id": "multistage_line", "tick_index": 350, "window_size": 260 }` (`tick_index` may be `null` to use active replay cursor).
+- **`WhatIfRequest`:** `{ "factory_id": "multistage_line", "tick_index": 350, "window_size": 260, "interventions": { "Inlet_PID_Setpoint": 50.0, "Pump_Bearing_Wear": 0.2, "Curing_Oven_Feed_Rate": 100.0 } }`
+
+### 3.2 Stateless Import Preview (`POST /api/factories/import?preview=true`) & `DELETE` (`[M4B.1]`)
+- **Preview vs. Commit Flow:**
+  - When `preview=true`, `POST /api/factories/import` validates the CSV/manifest and generates `ImportPreviewResponse` **without mutating `ctx.factories` or indexing `sop_file` into `ctx.rag_engine`** (`preview_only: true`, `sop_chunks_indexed: 0`).
+  - **Discard Preview:** Frontend simply closes the modal (no `DELETE` call needed because nothing was committed).
+  - **Confirm Commit:** Frontend re-submits `POST /api/factories/import?preview=false` passing the original `telemetry_csv`, optional `sop_file`, and optionally the user-edited `manifest_json`.
+  - **Delete Committed Factory:** Calling `DELETE /api/factories/{factory_id}` removes a previously committed custom factory from `ctx` and returns `200 OK`:
+    ```json
+    { "session_id": "uuid", "deleted": true, "factory_id": "custom_factory" }
+    ```
+- **`target_column_name` Rule:** Set to the matched CSV column name when `target_source == "real_column"`, or `"Failure_Risk"` when `target_source` is `"causal_tcn"` or `"heuristic_zscore"`.
+
+### 3.3 Multimodal P&ID Vision Import (`POST /api/factories/import-pid`, `[M4B.2]`)
+- **Stateless Draft Mode (`commit=false`, default):** Parses CSV headers + min/max/median stats, checks SHA-256 cache (`SHA-256(pid_image_bytes + sorted_csv_headers)` under `backend/datasets/pid_cache/`), runs `Llama-4-Maverick-17B-128E-Instruct-FP8` with `1` auto-repair retry and CSV-only fallback if offline, and skips indexing `sop_file` (`sop_chunks_indexed: 0`, `committed: false`).
+- **Edit-Then-Commit Workflow:** To let the user inspect/edit asset roles and bounds inside `draft_manifest` before committing, Frontend displays `PidImportResponse`, allows edits to `draft_manifest`, and submits the final `manifest_json` + original `telemetry_csv` + optional `sop_file` to **`POST /api/factories/import?preview=false`**. (Setting `commit=true` on `/import-pid` directly commits the AI draft as-is without manual edits.)
+
+### 3.4 Copilot Chat Under Math Firewall (`POST /api/copilot/chat`, `[M4B.2]`)
+- **Request (`CopilotChatRequest`):** Single-turn query scoped to `(factory_id, tick_index, window_size)`. If `tick_index` is omitted (`null`), uses current replay cursor; if `(factory_id, tick_idx, window_size)` is not cached, backend auto-runs `run_factory_analysis()` first and supplies deduplicated top-8 retrieved `RagCitation` entries to the copilot prompt.
+- **Firewall Flags (`firewall_verified` vs. `firewall_corrected`):**
+  - `firewall_verified: true` — always `true` on returned responses, confirming every `actions[].recommended_value` equals the `SLSQP` setpoint, prose numbers match verified outputs, and every `(doc_name, page_number)` citation exists in session RAG results.
+  - `firewall_corrected: bool` — `true` iff the LLM emitted a drifted setpoint or ungrounded citation that the firewall overwrote/stripped or replaced with a deterministic template before returning.
+
+### 3.5 CMMS Work-Order Export (`POST /api/export/work-order`, `[M4B.2]`)
+- **`format: "json"` (default):** Returns `WorkOrderExportResponse` JSON containing typed `cmms_payload.work_orders: CmmsWorkOrderItem[]`, `cmms_payload.plc_change_requests: PlcChangeRequestItem[]`, `loto_checklist: string[]`, and embedded `markdown_ticket: string`.
+- **`format: "markdown"`:** Returns raw `markdown_ticket` with `Content-Type: text/markdown; charset=utf-8` and `Content-Disposition: attachment; filename="<work_order_id>.md"`.
 
 ---
 
-## 4. Reference Client-Side `ScmSnapshot` Evaluator (TypeScript)
+## 4. Complete TypeScript Contracts (`frontend/src/api/types.ts`)
 
-Evaluating `scm_snapshot` directly in the browser guarantees `<0.2 ms` 60-FPS slider updates matching Python `LagAlignedInvertibleSCM.evaluate_counterfactual()` within `<= 4e-07`:
+Every type below mirrors `backend/models/schemas.py` and planned M4B/M5B Pydantic models verbatim:
 
 ```typescript
+export type DomainActionType =
+  | "SOFTWARE_PLC_CONTROL"
+  | "HARDWARE_MAINTENANCE"
+  | "PROCESS_OPTIMIZATION"
+  | "OBSERVABLE_ONLY"
+  | "SYMPTOM_TRAP"
+  | "TARGET_METRIC";
+
+export type EdgeStatus = "VERIFIED_CAUSAL" | "AMBIGUOUS_MEC" | "PRUNED_SPURIOUS";
+
+export type DispatchActionKind =
+  | "SOFTWARE_PATCH"
+  | "HARDWARE_WORK_ORDER"
+  | "PROCESS_ADJUSTMENT"
+  | "SUPPRESSED_SYMPTOM";
+
+export interface AssetBounds {
+  min: number;
+  max: number;
+  danger_above: number | null;
+  danger_below: number | null;
+}
+
+export interface AssetSpec {
+  id: string;
+  label: string;
+  csv_column: string;
+  asset_type: string;
+  domain_type: DomainActionType;
+  stage: string;
+  unit: string;
+  bounds: AssetBounds;
+  nominal_value: number;
+  position_3d: [number, number, number];
+}
+
+export interface FactoryManifest {
+  factory_id: string;
+  factory_name: string;
+  description: string;
+  target_metric: string;
+  yield_metric: string | null;
+  sampling_interval_sec: number;
+  assets: AssetSpec[];
+  pipes: [string, string][];
+  sop_docs: string[];
+  is_auto_inferred: boolean;
+}
+
+export interface HealthResponse {
+  status: string;
+  version: string;
+  process_rss_mb: number;
+  active_sessions: number;
+  bundled_factories: string[];
+}
+
+export interface FactoryListItem {
+  factory_id: string;
+  factory_name: string;
+  description: string;
+  asset_count: number;
+  target_metric: string;
+  is_custom?: boolean;
+}
+
+export interface FactoryListResponse {
+  session_id: string;
+  factories: FactoryListItem[];
+}
+
+export interface FactoryTemplateResponse {
+  manifest_template: FactoryManifest;
+  sample_csv: string;
+  instructions: string;
+}
+
+export interface TelemetryTick {
+  factory_id: string;
+  tick_index: number;
+  total_ticks: number;
+  timestamp: string;
+  values: Record<string, number>;
+  z_scores: Record<string, number>;
+  anomalous_assets: string[];
+  is_fault_active: boolean;
+  failure_risk: number;
+}
+
+export interface AnalyzeRequest {
+  factory_id: string;
+  tick_index?: number | null;
+  window_size?: number;
+}
+
+export interface WhatIfRequest {
+  factory_id: string;
+  tick_index?: number | null;
+  window_size?: number;
+  interventions: Record<string, number>;
+}
+
+export interface CausalEdge {
+  source: string;
+  target: string;
+  weight: number;
+  lag: number;
+  p_value: number;
+  status: EdgeStatus;
+  plain_explanation: string;
+}
+
+export interface RootCauseItem {
+  asset_id: string;
+  label: string;
+  domain_type: DomainActionType;
+  stage: string;
+  current_value: number;
+  nominal_value: number;
+  z_score: number;
+  attribution_share: number;
+  predicted_risk_if_fixed_alone: number;
+  plain_reason: string;
+}
+
+export interface RagCitation {
+  doc_name: string;
+  section: string;
+  page_number: number;
+  score: number;
+  excerpt: string;
+}
+
+export interface AgentDispatchAction {
+  worker_name: string;
+  action_kind: DispatchActionKind;
+  asset_id: string;
+  label: string;
+  stage: string;
+  priority: string;
+  recommended_value: number | null;
+  delta_value: number | null;
+  pct_change: number | null;
+  summary: string;
+  plc_payload: Record<string, unknown> | null;
+  assignee_role: string | null;
+  safety_warnings: string[];
+  citations: RagCitation[];
+}
+
+export interface CorrelationFoilReport {
+  top_correlated_asset: string;
+  top_correlated_label: string;
+  pearson_correlation: number;
+  treeshap_score: number;
+  proposed_delta: number;
+  predicted_risk_after_foil: number;
+  causal_relief_delta: number;
+  explanation: string;
+}
+
+export interface CounterfactualResult {
+  interventions: Record<string, number>;
+  baseline_risk: number;
+  predicted_risk: number;
+  risk_reduction: number;
+  baseline_yield: number | null;
+  predicted_yield: number | null;
+  predicted_state: Record<string, number>;
+  safety_violations: string[];
+}
+
 export interface ScmMechanismSpec {
   gamma: number;
   is_logit: boolean;
@@ -85,6 +276,253 @@ export interface ScmSnapshot {
   mechanisms: Record<string, ScmMechanismSpec>;
 }
 
+export interface FactoryAnalysisReport {
+  factory_id: string;
+  tick_index: number;
+  factual_failure_risk: number;
+  factual_yield: number | null;
+  causal_graph: CausalEdge[];
+  root_causes: RootCauseItem[];
+  correlation_foil: CorrelationFoilReport;
+  dispatch_actions: AgentDispatchAction[];
+  joint_predicted_risk: number;
+  joint_predicted_yield: number | null;
+  joint_risk_reduction: number;
+  scm_snapshot: ScmSnapshot;
+  node_latencies_ms: Record<string, number>;
+  total_latency_ms: number;
+  executive_summary: string;
+}
+
+export interface TokenUsageRecord {
+  provider: "meta_llama_api" | "local_qlora_gguf" | "deterministic_fallback";
+  model: string;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  ttft_ms: number;
+  total_latency_ms: number;
+  tokens_per_sec: number;
+  estimated_cost_usd: number;
+  fallback_used: boolean;
+}
+
+export interface ImportAssumptionsReport {
+  row_count: number;
+  raw_column_count: number;
+  selected_asset_ids: string[];
+  dropped_columns: string[];
+  target_source: "real_column" | "causal_tcn" | "heuristic_zscore";
+  target_column_name: string;
+  bounds_inferred_from_percentile: boolean;
+  warnings: string[];
+}
+
+export interface ImportFactoryResponse {
+  session_id: string;
+  factory_id: string;
+  manifest: FactoryManifest;
+  total_ticks: number;
+  sop_chunks_indexed: number;
+  assumptions?: ImportAssumptionsReport;
+}
+
+export interface ImportPreviewResponse {
+  session_id: string;
+  preview_only: true;
+  factory_id: string;
+  manifest: FactoryManifest;
+  total_ticks: number;
+  sop_chunks_indexed: number;
+  assumptions: ImportAssumptionsReport;
+}
+
+export interface DeleteFactoryResponse {
+  session_id: string;
+  deleted: boolean;
+  factory_id: string;
+}
+
+export interface SopUploadResponse {
+  session_id: string;
+  factory_id: string;
+  filename: string;
+  chunks_indexed: number;
+}
+
+export interface PidImportResponse {
+  session_id: string;
+  committed: boolean;
+  factory_id: string;
+  draft_manifest: FactoryManifest;
+  total_ticks: number;
+  sop_chunks_indexed: number;
+  extracted_pipes: [string, string][];
+  column_mapping_confidence: Record<string, number>;
+  vision_model_used: string;
+  cache_hit: boolean;
+  fallback_used: boolean;
+  token_usage: TokenUsageRecord | null;
+  assumptions: ImportAssumptionsReport;
+}
+
+export interface CopilotChatRequest {
+  factory_id: string;
+  tick_index?: number | null;
+  window_size?: number;
+  message: string;
+  model_preference?: "auto" | "cloud_meta" | "local_gguf" | "deterministic";
+}
+
+export interface CopilotChatResponse {
+  intent: "APPLY_JOINT_FIX" | "EXPLAIN_TRAP" | "SAFETY_REFUSAL" | "INSPECT_SOP" | "GENERAL_QA";
+  answer: string;
+  actions: AgentDispatchAction[];
+  suppressed_explanation: string;
+  safety_override_rejected: boolean;
+  citations: RagCitation[];
+  firewall_verified: boolean;
+  firewall_corrected: boolean;
+  token_usage: TokenUsageRecord;
+}
+
+export interface WorkOrderExportRequest {
+  factory_id: string;
+  tick_index?: number | null;
+  window_size?: number;
+  format?: "json" | "markdown";
+}
+
+export interface CmmsWorkOrderItem {
+  work_order_item_id: string;
+  asset_id: string;
+  label: string;
+  stage: string;
+  priority: string;
+  assignee_role: string;
+  summary: string;
+  safety_warnings: string[];
+  citations: RagCitation[];
+}
+
+export interface PlcChangeRequestItem {
+  asset_id: string;
+  label: string;
+  current_value: number;
+  recommended_value: number;
+  delta_value: number;
+  pct_change: number;
+  unit: string;
+  plc_payload: Record<string, unknown>;
+  safety_bounds_verified: boolean;
+}
+
+export interface WorkOrderExportResponse {
+  work_order_id: string;
+  generated_at_iso: string;
+  factory_name: string;
+  predicted_risk_before: number;
+  predicted_risk_after: number;
+  cmms_payload: {
+    external_system_compat: ["SAP_PM", "IBM_MAXIMO"];
+    priority: string;
+    work_orders: CmmsWorkOrderItem[];
+    plc_change_requests: PlcChangeRequestItem[];
+  };
+  loto_checklist: string[];
+  markdown_ticket: string;
+}
+
+export interface EvalMetricRecord {
+  factory_id: string;
+  schema_valid: boolean;
+  root_cause_recall: number;
+  spurious_trap_suppressed: boolean;
+  foil_causal_relief: number;
+  joint_risk_before: number;
+  joint_risk_after: number;
+  safety_bounds_respected: boolean;
+  rag_citation_count: number;
+  scm_snapshot_max_abs_err: number;
+  latency_ms: number;
+  shd?: number | null;
+  edge_f1?: number | null;
+  token_usage?: TokenUsageRecord | null;
+}
+
+export interface CausalTcnBenchmarkRow {
+  method: "heuristic_mad_zscore" | "rolling_xgboost" | "causal_tcn_onnx";
+  pr_auc: number | null;
+  window_f1: number | null;
+  roc_auc: number | null;
+  ece_calibrated: number | null;
+  healthy_far: number | null;
+  inference_ms: number | null;
+  model_size_kb: number | null;
+}
+
+export interface CopilotAblationRow {
+  variant: "base_llama32_3b" | "qlora_distilled_llama32_3b" | "cloud_meta_api";
+  json_validity_pct: number | null;
+  slsqp_faithfulness_pct: number | null;
+  loto_refusal_pct: number | null;
+  citation_grounding_pct: number | null;
+  judge_groundedness_mean: number | null;
+  mean_ttft_ms: number | null;
+  tokens_per_sec: number | null;
+}
+
+export interface PidVisionBenchmark {
+  model: string;
+  first_pass_validity_pct: number | null;
+  post_repair_validity_pct: number | null;
+  csv_column_grounding_pct: number | null;
+  pipe_edge_f1: number | null;
+}
+
+export interface RagBenchmarkRow {
+  mode: "bm25_tfidf" | "auto_fastembed_onnx";
+  hit_at_1: number | null;
+  hit_at_3: number | null;
+  mrr_at_3: number | null;
+  page_exact_match_pct: number | null;
+  cross_tenant_leak_rate: number | null;
+  mean_query_latency_ms: number | null;
+}
+
+export interface EvalSummaryResponse {
+  eval_scorecard: {
+    records: EvalMetricRecord[];
+    schema_pass_rate: number;
+    mean_root_cause_recall: number;
+    mean_latency_ms: number;
+    process_rss_mb: number;
+  } | null;
+  model_benchmarks: {
+    causal_tcn_skab: CausalTcnBenchmarkRow[];
+    copilot_ablation: CopilotAblationRow[];
+    pid_vision: PidVisionBenchmark | null;
+  };
+  rag_benchmarks: RagBenchmarkRow[];
+  session_token_totals: {
+    requests: number;
+    prompt_tokens: number;
+    completion_tokens: number;
+    total_tokens: number;
+    estimated_cost_usd: number;
+  };
+  measured_at_iso: string | null;
+  rag_mode_active: string;
+}
+```
+
+---
+
+## 5. Reference Client-Side `ScmSnapshot` Evaluator (TypeScript)
+
+Evaluating `scm_snapshot` directly in the browser mirrors Python `LagAlignedInvertibleSCM.evaluate_counterfactual()` within verified test parity `<= 4e-07` (`< 0.2 ms` browser drag execution target, to verify in M5):
+
+```typescript
 function logit(p: number): number {
   const c = Math.min(Math.max(p, 1e-4), 1.0 - 1e-4);
   return Math.log(c / (1.0 - c));

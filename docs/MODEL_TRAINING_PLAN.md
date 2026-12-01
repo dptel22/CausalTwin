@@ -1,117 +1,104 @@
-# CausalTwin Custom Model Training, QLoRA Fine-Tuning & Token-Metering Plan
+# CausalTwin Custom Model Training, QLoRA Distillation & Token-Metering Plan
 
-This specification defines **Milestone 5B** of CausalTwin (`SNH-AI-01`): training two specialized, verifiable models tailored to industrial telemetry and grounded SOP dispatch, while documenting exact hardware budgets, dataset pipelines, token telemetry, and base-vs-fine-tuned evaluation gates required for the SNH'26 AI Track submission checklist.
+This specification defines **Milestone 5B** of CausalTwin (`SNH-AI-01`): training two specialized models under the **Deterministic Math Firewall**, documenting verified hardware budgets (`RTX 4050 6 GB` + `Google Colab T4 16 GB` + official `Meta Llama API`), and producing 3-way ablation metrics consumed by [EVALUATION_SPEC.md](EVALUATION_SPEC.md) and [SUBMISSION_DECK_GUIDE.md](SUBMISSION_DECK_GUIDE.md).
 
 ---
 
 ## 1. Architectural Principle: The Deterministic Math Firewall
 
-CausalTwin deliberately separates **mathematical cause-and-effect** from **learned perception and natural-language synthesis**:
-1. **Deterministic Core (Never Delegated to an LLM):** `PC (Fisher-Z) + lag scan + DirectLiNGAM` (`discovery.py`), `LagAlignedInvertibleSCM` (`scm_engine.py`), and `SciPy SLSQP` bounded optimization (`recourse_optimizer.py`) remain 100% deterministic. An LLM is **never** permitted to invent causal edges or modify recommended actuator setpoints.
-2. **Where Custom Trained Models Add Real Value:**
-   - **Model Track A (`CausalTCN` — PyTorch Temporal Convolutional Anomaly & Risk Encoder):** When an engineer uploads a raw telemetry CSV *without* a pre-labeled failure column (`target_metric`), a heuristic z-score must guess failure probability. Training a compact **1D Dilated Temporal Convolutional Network (`CausalTCN`)** across all **35 real physical experiments in the Skoltech SKAB benchmark (`waico/SKAB`)** gives CausalTwin a learned, time-aware failure-risk estimator exported to lightweight ONNX (`<250 KB`, `<1.5 ms` CPU inference).
-   - **Model Track B (`CausalTwin-Copilot` — QLoRA Fine-Tuned Remediation & Dispatch SLM):** In `backend/agent/workflow.py`, worker briefs are currently template-formatted strings and natural-language terminal queries (`>_ causaltwin-copilot`) need structured JSON tool-calling + concise, citation-faithful SOP explanations. Fine-tuning a compact open-weight instruct model (`Qwen/Qwen3-1.7B` locally or `Qwen/Qwen3-4B-Instruct-2507` on T4) with **QLoRA** teaches the copilot to map deterministic `RootCauseItem` + `SLSQP` + `RagCitation` JSON payloads into strict schema-valid operator actions without ever altering an `SLSQP` setpoint or dropping a `LOTO` safety warning.
+CausalTwin separates **causal math & optimization** from **learned perception and prose synthesis**:
+1. **Deterministic Core (Never Delegated to an LLM):** `PC (Fisher-Z)` + lag scan + `DirectLiNGAM` (`discovery.py`), `LagAlignedInvertibleSCM` (`scm_engine.py`), native `XGBoost` TreeSHAP foil (`correlation_foil.py`), and `SciPy SLSQP` bounded recourse (`recourse_optimizer.py`) remain 100% deterministic. An LLM is **never** permitted to invent causal edges, alter recommended actuator setpoints, or invent SOP page numbers.
+2. **Where Custom Trained & Cloud Models Add Value:**
+   - **Track A (`CausalTCN` — Domain-Agnostic Channel-Independent Temporal Anomaly Encoder):** Unlabeled plant CSVs lack an explicit failure probability column. A **channel-independent, permutation-invariant 1D Dilated `CausalTCN`** trained across all **35 real physical experiments in `waico/SKAB`** scores sliding windows across **any** sensor count (`C >= 2`) and column order, targeting export to `< 250 KB` ONNX (`< 1.5 ms` CPU inference target).
+   - **Track B (`Llama-4-Maverick` Teacher $\to$ Colab T4 `QLoRA` `Llama-3.2-3B-Instruct` Student):**
+     - **Cloud Meta Llama API (`LLAMA_API_KEY`, `$147` credits):** Powers Multimodal `P&ID` Vision (`Llama-4-Maverick-17B-128E-Instruct-FP8`), Cloud Copilot (`Llama-3.3-8B-Instruct` / `Cerebras-Llama-4-Scout-17B-16E-Instruct`), diverse `SFT` teacher phrasing (permitted by the Llama 4 Community License), and `Llama-3.3-70B-Instruct` LLM-as-a-Judge evaluation.
+     - **Why Distill Local `Q4_K_M` GGUF:** Industrial Operational Technology (`OT/IT`) networks frequently run air-gapped without outbound internet access. Distilling our `500` verified `SFT` examples into `Llama-3.2-3B-Instruct` (`Q4_K_M` GGUF) served over an optional OpenAI-compatible local `Ollama` / `llama-server` HTTP endpoint (`CAUSALTWIN_LOCAL_LLM_BASE_URL`) enables schema-valid offline deployment with zero paid API dependency.
 
 ---
 
-## 2. Verified Hardware & VRAM Compatibility Matrix
+## 2. Verified Hardware & Provider Allocation Matrix
 
 Measured local workstation GPU via `nvidia-smi`:
 - **Local GPU:** `NVIDIA GeForce RTX 4050 Laptop GPU` (`6141 MiB` total VRAM, `~5498 MiB` free idle VRAM, Driver `616.92`).
-- **Cloud Fallback (Zero Cost):** `Google Colab T4` (`16 GB` VRAM) when training the larger `4B` instruct variant.
+- **Cloud Training GPU (Zero Cost):** `Google Colab Tesla T4` (`16 GB` Linux VRAM) via `colab-proxy-mcp` for `QLoRA` fine-tuning (avoids Windows `unsloth`/`triton` instability inside 6 GB VRAM).
+- **Cloud Inference / Vision / Judge Provider:** Official **Meta Llama API** (`base_url = https://api.llama.com/compat/v1/`, `LLAMA_API_KEY`, est. `< $5` total spend out of `$147` available credits).
 
-| Training / Serving Track | Base Architecture | Quantization & Precision | Expected Training VRAM | Target Hardware | Export Format & Inference Footprint |
-| :--- | :--- | :--- | :---: | :--- | :--- |
-| **Track A: `CausalTCN`** | Custom PyTorch 3-block Dilated Conv1D + Linear Risk Head (`~120K–250K` params) | Native `FP32` / `AMP FP16` | **`< 0.8 GB`** | **Local RTX 4050 (6 GB)** | ONNX (`opset=17`), `< 250 KB`, CPU inference `< 1.5 ms` |
-| **Track B (Local Fit): `Qwen3-1.7B`** | `unsloth/Qwen3-1.7B-unsloth-bnb-4bit` (`1.7B` params) | `4-bit NF4` QLoRA (`r=16`, `batch_size=1`, `max_seq_len=1536`) | **`4.0 – 5.2 GB`** | **Local RTX 4050 (6 GB)** | `Q4_K_M` GGUF (`~1.2 GB`) via Ollama/llama.cpp + LoRA adapter (`~45 MB`) |
-| **Track B (Colab T4 Fit): `Qwen3-4B`** | `Qwen/Qwen3-4B-Instruct-2507` (`4B` params) | `4-bit NF4` QLoRA (`r=16`, `batch_size=2`, `max_seq_len=2048`) | **`5.5 – 8.0 GB`** | **Colab T4 (16 GB)** | `Q4_K_M` GGUF (`~2.5 GB`) + LoRA adapter (`~55 MB`) on Hugging Face Hub |
+| Component / Track | Model & Provider / Library | Precision & Config | Target Hardware / Budget | Target Export / Serving |
+| :--- | :--- | :--- | :--- | :--- |
+| **Track A: `CausalTCN`** | PyTorch 3-block Dilated Conv1D (`in_channels=2`) + Cross-Channel Pooling (`est. ~150K` params) | Native `FP32` / `AMP FP16` | **Local RTX 4050 (6 GB)** (`< 0.8 GB` VRAM target, `est. < 2 min`) | ONNX (`opset=17`), target `< 250 KB`, CPU `< 1.5 ms` |
+| **Track B Teacher & Vision** | `Llama-4-Maverick-17B-128E-Instruct-FP8` (`Meta Llama API`) | Structured Outputs (`json_schema`), Multimodal `image_url` | Managed Cloud Meta API (`est. $0.001–$0.003` per call) | `POST /api/factories/import-pid`, SFT prompt/prose teacher |
+| **Track B Cloud Copilot & Judge** | `Llama-3.3-8B-Instruct` / `Cerebras-Llama-4-Scout-17B-16E-Instruct` + Judge `Llama-3.3-70B-Instruct` | Temperature `0.1`, OpenAI SDK, HTTP 400 params scrubbed | Managed Cloud Meta API (`TTFT` + token metered) | `POST /api/copilot/chat` + offline benchmark judge |
+| **Track B Student `QLoRA`** | `unsloth/Llama-3.2-3B-Instruct-bnb-4bit` (`3.2B` params) | `4-bit NF4`, `fp16=True`, `paged_adamw_8bit`, `r=16`, `lora_alpha=32`, `lr=2e-4`, `3 epochs` | **Google Colab T4 (16 GB Linux)** (`est. 5.5–7.5 GB` VRAM, `est. ~25 min`) | **`Q4_K_M` GGUF** (`est. ~2.0 GB`) + HF Hub LoRA (`est. ~55 MB`) |
 
-> **RTX 4050 6 GB Preflight Rule:** Before launching local QLoRA training or local Ollama inference, always check `nvidia-smi` for at least `>= 2.5 GB` free VRAM, stop competing Ollama models, and keep `per_device_train_batch_size=1` with `gradient_accumulation_steps=8` and `use_gradient_checkpointing="unsloth"`.
-
----
-
-## 3. Model Track A — PyTorch `CausalTCN` on Full Skoltech SKAB (35 Experiments)
-
-### 3.1 Dataset Preparation (`waico/SKAB`)
-Currently, `backend/datasets/skab_water_loop/telemetry.csv` uses 1 experiment (`1,147` rows). For Track A training (`scripts/train_causal_tcn.py`):
-- Download all **35 real physical CSV experiments** from `github.com/waico/SKAB` (`valve1/` 16 files, `valve2/` 4 files, `other/` 14 files, `anomaly-free/` 1 file) containing 8 real sensor streams (`Accelerometer1RMS`, `Accelerometer2RMS`, `Current`, `Pressure`, `Temperature`, `Thermocouple`, `Voltage`, `Volume Flow RateRMS`) sampled at `1 Hz` with binary `anomaly` and `changepoint` labels.
-- **Zero-Leakage Split Strategy:** Split by **whole experiment files** (e.g., 25 experiments train, 5 validation, 5 held-out test experiments including unseen valve-closure runs), never random row splits across adjacent 1-second timestamps.
-- **Windowing:** Sliding windows of `W = 30` seconds (`stride = 1`), standardized strictly using each file's early normal baseline (`mean`, `MAD`) matching `compute_robust_baseline()`.
-
-### 3.2 Model Architecture & Training Loop
-- **Backbone:** 3-stage causal dilated 1D convolutions (`dilation = 1, 2, 4`, kernel size `3`, `ReLU` + `Dropout(0.15)`) over `(B, 8, 30)` inputs, followed by global average + last-step pooling and a `Linear -> Sigmoid` risk head.
-- **Loss & Optimizer:** `BCEWithLogitsLoss(pos_weight=...)` (handling class imbalance between healthy and fault ticks) with `AdamW(lr=1e-3)` and early stopping on held-out experiment **F1 / PR-AUC** (`25 epochs`, expected wall-clock time `< 2 minutes` on RTX 4050).
-- **Integration Point (`backend/ingestion/factory_loader.py`):** When `import_custom_factory()` processes an unlabeled telemetry CSV with 8+ channels (and no explicit `target_metric` column), optionally infer `failure_risk` with the exported ONNX `CausalTCN` rather than heuristic mean z-score sigmoid.
+> **Quantization Rationale (`Q4_K_M` vs. `Q3_K_M`):** Select `Q4_K_M` over `Q3_K_M` to avoid 3-bit JSON brace/number corruption on structured dispatch payloads while staying well within the `5498 MiB` free VRAM headroom on local `RTX 4050` Ollama / `llama-server` instances (keeping `Dockerfile` slim without embedding `llama-cpp-python`).
 
 ---
 
-## 4. Model Track B — QLoRA Fine-Tuned Remediation Copilot (`Unsloth + TRL`)
+## 3. Model Track A — Channel-Independent, Permutation-Invariant `CausalTCN` (35 SKAB Files)
 
-### 4.1 Reproducible SFT Dataset Pipeline (`scripts/build_sft_dataset.py`)
-Generate **500 structured instruction examples** stored cleanly in `data/sft/causaltwin_copilot_{train,val,test}.jsonl` (`400 train / 50 val / 50 held-out test` split by factory scenario):
+### 3.1 Why `(z, Δz)` + Causal Dilations + Channel Independence Replace Fixed `Conv1d(8)`
+- **Arbitrary Schema Support:** Fixed `Conv1d(in_channels=8, ...)` breaks on any CSV with `C != 8` columns or reordered headers. Applying shared weights independently per channel (`in_channels=2`) supports any `C >= 2`.
+- **Two Features Per Channel (`(z_{t,c}, Δz_{t,c})`):** Computing outlier-safe standardized level `z_{t,c}` (via `compute_robust_baseline()` in `backend/ingestion/stream_replayer.py`) alongside step difference `Δz_{t,c} = z_{t,c} - z_{t-1,c}` captures both sustained drift and abrupt shifts.
+- **Past-Only Causal Dilations (`1, 2, 4`):** Look strictly backward over the `W = 30` window without peeking at future rows.
 
-1. **Input Context Schema (JSON passed inside the `user` turn):**
-   - `factory_name`, `tick_index`, `factual_failure_risk`
-   - `root_causes`: list of verified `RootCauseItem` values (`current_value`, `nominal_value`, `attribution_share`, `z_score`)
-   - `slsqp_interventions`: exact target setpoints (`recommended_value`, `delta_value`, `safety_bounds_respected`)
-   - `correlation_foil`: exact `top_correlated_asset`, `pearson_correlation`, `causal_relief_delta`
-   - `retrieved_sop_chunks`: top-3 `RagCitation` objects from `HybridRagEngine` (`doc_name`, `section`, `page_number`, `excerpt`)
-   - `operator_prompt`: e.g. `"Generate parallel dispatch plan"`, `"Explain why Exhaust_Temp_Gauge is suppressed"`, `"Operator requests setting Curing_Oven_Feed_Rate to 135 units/hr — evaluate safety"`.
-2. **Target Assistant Output Schema (Validated via Pydantic v2 before writing to JSONL):**
-   ```json
-   {
-     "intent": "APPLY_JOINT_FIX | EXPLAIN_TRAP | SAFETY_REFUSAL | INSPECT_SOP",
-     "root_cause_summary": "Concise explanation grounded solely in telemetry & DAG.",
-     "actions": [
-       {
-         "asset_id": "Pump_Bearing_Wear",
-         "action_kind": "HARDWARE_WORK_ORDER",
-         "target_value": 0.2,
-         "safety_warnings": ["LOTO-480V-B2 required prior to SKF-6308 inspection"],
-         "citations": [{"doc_name": "multistage_line_sop.md", "page_number": 2}]
-       }
-     ],
-     "suppressed_explanation": "Line_End_Vibration_Gauge is a downstream symptom yielding 0.0% relief.",
-     "safety_override_rejected": false
-   }
-   ```
-3. **Critical Quality Filters:**
-   - **Negative / Healthy Control Samples (15%):** Scenarios with `factual_failure_risk < 0.15` where target JSON must have `actions: []`.
-   - **Danger-Limit Refusal Samples (15%):** Copilot queries asking to push actuators beyond `danger_above` / `danger_below`; target must set `safety_override_rejected: true` and cite the exact safety rule.
-   - **Programmatic Grounding Check:** Every JSONL row must assert `action.target_value == slsqp_interventions[asset_id]` and every `(doc_name, page_number)` citation must exist in `retrieved_sop_chunks`.
+### 3.2 Dataset, Sequence Handling & Fallbacks (`scripts/train_causal_tcn.py`)
+- **Dataset:** Download all **35 real physical CSV experiments** from `github.com/waico/SKAB` (`valve1/` 16, `valve2/` 4, `other/` 14, `anomaly-free/` 1).
+- **Strict Experiment-Level Split:** Partition by whole experiment file (`25 train / 5 val / 5 held-out test` including unseen valve closures and `anomaly-free/` false-alarm check)—never split adjacent timestamps across train and test.
+- **Early Ticks & Edge Fallbacks:** Sliding windows of `W = 30` (`stride = 1`) **left-pad ticks `0..28`** using the earliest standardized row. If an uploaded CSV has `< 30` total rows, `C < 2` numeric sensors, or missing ONNX weights, `import_custom_factory()` falls back to Heuristic MAD Z-Score Sigmoid (`target_source: "heuristic_zscore"`). When `CausalTCN` scores an unlabeled CSV, `ImportAssumptionsReport.warnings` notes that the model assumes `SKAB`-like `1 Hz` baseline stability at the start of the file.
 
-### 4.2 QLoRA Hyperparameters & Loss Masking (`scripts/train_copilot_qlora.py`)
-- **Libraries:** `unsloth`, `trl` (`SFTTrainer`, `SFTConfig`), `peft`, `bitsandbytes`, `datasets`.
-- **Quantization & Adapter Config:**
-  - `load_in_4bit = True` (4-bit NF4 base weights)
-  - LoRA rank `r = 16`, `lora_alpha = 16`, `lora_dropout = 0`, `bias = "none"`
-  - Target all linear projections: `["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]`
-  - `use_gradient_checkpointing = "unsloth"`
-- **Training Schedule:**
-  - `per_device_train_batch_size = 1` (RTX 4050) / `2` (T4), `gradient_accumulation_steps = 8` / `4` (effective batch size `8`), `learning_rate = 2e-4`, `lr_scheduler_type = "cosine"`, `warmup_ratio = 0.05`, `num_train_epochs = 3`.
-  - **Response-Only Loss Masking (`train_on_responses_only`):** Masks all system/RAG prompt tokens so gradients update strictly on the target structured JSON and end-of-turn token.
-  - **Official Base Chat Template + Disable Unconstrained CoT (`enable_thinking=False`):** Prevents emitting unparsed `<think>` blocks into JSON API outputs.
-- **Export Targets:**
-  - Merged `Q4_K_M` GGUF (`model.save_pretrained_gguf(..., quantization_method="q4_k_m")`) for zero-cost local Ollama / `llama.cpp` serving (`POST /api/copilot/chat`).
-  - LoRA adapter pushed to Hugging Face Hub (`<username>/causaltwin-copilot-qwen3-lora`).
+### 3.3 Cross-Channel Pooling, Calibration & 3-Way Holdout Benchmark
+- Per-channel embeddings across `(C, 2, 30)` pool via permutation-invariant **`[max_c(h), mean_c(h), std_c(h)]`**, followed by a linear risk head and validation-set NLL scalar temperature scaling clamped strictly to **`[0.01, 0.99]`**.
+- **Output Benchmark (`artifacts/causal_tcn_benchmark.json`):** Benchmark Heuristic MAD Z-Score Sigmoid vs. Rolling `XGBoost` (`W=30`) vs. `CausalTCN` (ONNX) on `PR-AUC`, Window `F1`, `ECE`, healthy false-alarm rate, and ONNX CPU latency (`tests/test_causal_tcn.py` asserts channel-count invariance and column-permutation invariance).
 
 ---
 
-## 5. Base vs. Fine-Tuned Evaluation & Token Metering Protocol
+## 4. Model Track B — Hybrid Teacher-Student Copilot (`Llama-4-Maverick` $\to$ Colab T4 `QLoRA` `Llama-3.2-3B-Instruct`)
 
-Every number reported in the SNH'26 PPT checklist must come directly from running **`scripts/eval_finetuned_copilot.py`** and **`scripts/run_eval_harness.py`** on the 50 held-out test examples (never estimated):
+### 4.1 Deterministic-First SFT Dataset Pipeline (`scripts/build_sft_dataset.py`)
+Generate **500 Pydantic-verified instruction rows** in `data/sft/causaltwin_copilot_{train,val,test}.jsonl` (`400 train / 50 val / 50 held-out test` split by factory scenario):
+1. **Deterministic Ground-Truth Pass First:** Run `run_factory_analysis()` (`backend/agent/workflow.py`) over sampled fault & healthy windows to extract exact `RootCauseItem` shares, `SLSQP` setpoints, `correlation_foil`, and retrieved `RagCitation` `(doc_name, page_number)` entries.
+2. **Teacher Prose Enrichment (`Llama-4-Maverick-17B-128E-Instruct-FP8`):** Under the Llama 4 Community License, `Llama-4-Maverick` synthesizes varied operator prompts and concise industrial answers—enforced programmatically against:
+   - Exact equality `action.recommended_value == slsqp_interventions[asset_id]`.
+   - Zero unretrieved `(doc_name, page_number)` citations.
+   - `15%` healthy negative controls (`factual_failure_risk < 0.15` $\implies$ `actions: []`).
+   - `15%` adversarial danger-override queries (`safety_override_rejected: true`).
 
-### 5.1 Side-by-Side Model Evaluation Scorecard (To Populate After M5B Run)
-| Metric | Base Instruct Model (Zero-Shot) | QLoRA Fine-Tuned Copilot | Verification Method |
-| :--- | :---: | :---: | :--- |
-| **Strict Pydantic JSON Validity (%)** | `[Measure on 50 test cases]` | `[Measure on 50 test cases]` | `CopilotResponse.model_validate_json()` |
-| **SLSQP Numerical Faithfulness (%)** | `[Measure on 50 test cases]` | `[Measure on 50 test cases]` | Exact match `action.target_value == slsqp_value` |
-| **LOTO / Safety Refusal Accuracy (%)** | `[Measure on 50 test cases]` | `[Measure on 50 test cases]` | Adversarial danger-override subset (`n=10`) |
-| **SOP Page Citation Grounding (%)** | `[Measure on 50 test cases]` | `[Measure on 50 test cases]` | Every `(doc_name, page_number)` in top-3 RAG |
-| **Mean End-to-End Latency (`ms`) & `tok/s`** | `[Measure on GPU]` | `[Measure on GPU]` | Wall-clock `TTFT` + full completion timer |
+### 4.2 Colab T4 Linux `QLoRA` Recipe & Mitigations (`notebooks/causaltwin_qlora_t4.ipynb`)
+- **Base Model:** `unsloth/Llama-3.2-3B-Instruct-bnb-4bit` (`max_seq_length = 2048`).
+- **Config:** `load_in_4bit = True`, `fp16 = True` (`bf16 = False` for T4), `optim = "paged_adamw_8bit"`, LoRA rank `r = 16`, `lora_alpha = 32`, `lora_dropout = 0`, all attention + MLP projections, `use_gradient_checkpointing = "unsloth"`, `per_device_train_batch_size = 2`, `gradient_accumulation_steps = 4`, `lr = 2e-4`, cosine schedule, `3 epochs`, **`train_on_responses_only`**.
+- **Failure-Mode Mitigations:** Save LoRA adapter checkpoints every epoch (`save_strategy="epoch"`) to guard against Colab idle disconnects; push the lightweight LoRA adapter (`est. ~55 MB`) to Hugging Face Hub **before** running `save_pretrained_gguf(..., quantization_method="q4_k_m")` (and mount Drive / pass `low_memory` fallback if Colab CPU RAM peaks during fp16 GGUF merge); keep JSON output behind the runtime `copilot.py` firewall so any malformed 3B parse automatically triggers `fallback_used: true`.
 
-### 5.2 Token Usage Metering Across 3 Representative Scenarios
-Extend `EvalMetricRecord` in `backend/models/schemas.py` with an optional `token_usage` telemetry block (`prompt_tokens`, `completion_tokens`, `total_tokens`, `llm_latency_ms`) recorded live by `scripts/run_eval_harness.py` across:
-1. **Scenario 1 — Concurrent Fault Diagnosis (`multistage_line@t350`):** 3 parallel dispatch briefs + 8 RAG citations (`prompt_tokens`, `completion_tokens`, `total_tokens` logged live).
-2. **Scenario 2 — Healthy Negative Control (`multistage_line@t80`):** Short-circuit early exit with 0 unnecessary remediation dispatches (`0` copilot generation tokens when skipped, or minimal confirmation summary).
-3. **Scenario 3 — Real Physical SKAB Fault (`skab_water_loop@t650`):** Flow valve starvation + motor thermal dispatch with 4 RAG citations.
+---
+
+## 5. Evaluation Scorecards & 3-Scenario Token Metering (`[Populate after M5B runs]`)
+
+### 5.1 Track A — `CausalTCN` 3-Way SKAB Holdout Scorecard
+| Method | PR-AUC | Window F1 | ECE (Calibrated) | Healthy FAR | ONNX Size / Inference |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **Heuristic MAD Z-Score Sigmoid** | `[Populate after M5B.1]` | `[Populate after M5B.1]` | `[Populate after M5B.1]` | `[Populate after M5B.1]` | `0 KB` / `< 0.5 ms` *(est.)* |
+| **Rolling `XGBoost` (`W=30`)** | `[Populate after M5B.1]` | `[Populate after M5B.1]` | `[Populate after M5B.1]` | `[Populate after M5B.1]` | `[Populate after M5B.1]` |
+| **Channel-Independent `CausalTCN` (ONNX)** | `[Populate after M5B.1]` | `[Populate after M5B.1]` | `[Populate after M5B.1]` | `[Populate after M5B.1]` | `[Populate after M5B.1]` |
+
+### 5.2 Track B — 3-Way Copilot Ablation (`n = 50` Held-Out Scenarios)
+| Metric | Base `Llama-3.2-3B` (`Q4_K_M`) | Colab QLoRA Distilled `Llama-3.2-3B` (`Q4_K_M`) | Cloud Meta API (`Llama-3.3-8B` / `Llama-4-Scout`) |
+| :--- | :---: | :---: | :---: |
+| **Strict Pydantic JSON Validity (%)** | `[Populate after M5B.2]` | `[Populate after M5B.2]` | `[Populate after M5B.2]` |
+| **SLSQP Numerical Faithfulness (%)** *(raw pre-firewall)* | `[Populate after M5B.2]` | `[Populate after M5B.2]` | `[Populate after M5B.2]` |
+| **LOTO / Danger-Ceiling Refusal (`n=10`)** | `[Populate after M5B.2]` | `[Populate after M5B.2]` | `[Populate after M5B.2]` |
+| **SOP Page Citation Grounding (%)** | `[Populate after M5B.2]` | `[Populate after M5B.2]` | `[Populate after M5B.2]` |
+| **LLM-as-a-Judge (`Llama-3.3-70B-Instruct`, `1–5`)** | `[Populate after M5B.2]` | `[Populate after M5B.2]` | `[Populate after M5B.2]` |
+| **Mean `TTFT (ms)` / Decode `tok/s`** | `[Populate after M5B.2]` | `[Populate after M5B.2]` | `[Populate after M5B.2]` |
+
+### 5.3 3-Scenario Live Token Metering
+Live `TokenUsageRecord` (`prompt_tokens`, `completion_tokens`, `total_tokens`, `ttft_ms`, `estimated_cost_usd`) logged across:
+1. `multistage_line@t350` (concurrent fault; `8` total report SOP citations verified across parallel `M0–M4` workers).
+2. `multistage_line@t80` (healthy negative control; `0` interventions).
+3. `skab_water_loop@t650` (real Skoltech SKAB physical fault; `4` total report SOP citations verified across `M0–M4` workers).
+
+---
+
+## 6. Future Enterprise Scope (Post-Hackathon Scale)
+
+- **Operator Feedback `DPO`/`ORPO` Alignment:** Log engineer edits on exported work orders (`POST /api/export/work-order`) into preference pairs for continual alignment.
+- **`LanceDB` + Redis Cluster:** Migrate in-process `HybridRagEngine` and `SESSION_STORE` to multi-worker replicas backed by disk-resident `LanceDB` (`>10,000` plant SOP PDFs).
+- **Closed-Loop Streaming & CMMS Sync:** Connect live `OPC-UA` / `Kafka` plant telemetry brokers and sync approved work orders directly into `SAP PM` / `IBM Maximo` webhooks.

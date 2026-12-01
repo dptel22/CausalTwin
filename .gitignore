@@ -23,3 +23,12 @@ build/
 *.log
 .DS_Store
 Thumbs.db
+
+# Local Reference Assets & Design Tool State (kept locally on disk, never committed)
+docs/inspiration/
+.hallmark/
+
+# Large Trained Model Weights (hosted on Hugging Face Hub or built locally)
+*.gguf
+*.pt
+*.pth
