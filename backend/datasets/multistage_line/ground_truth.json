@@ -1,0 +1,27 @@
+{
+  "fault_onset_tick": 220,
+  "true_root_causes": [
+    {
+      "asset_id": "Inlet_PID_Setpoint",
+      "domain_type": "SOFTWARE_PLC_CONTROL",
+      "stage": "start"
+    },
+    {
+      "asset_id": "Pump_Bearing_Wear",
+      "domain_type": "HARDWARE_MAINTENANCE",
+      "stage": "middle"
+    },
+    {
+      "asset_id": "Curing_Oven_Feed_Rate",
+      "domain_type": "PROCESS_OPTIMIZATION",
+      "stage": "end"
+    }
+  ],
+  "spurious_traps": [
+    "Exhaust_Temp_Gauge",
+    "Line_End_Vibration_Gauge"
+  ],
+  "healthy_yield_mean": 95.23,
+  "fault_yield_mean": 57.78,
+  "fault_risk_end": 0.9573
+}

@@ -1,0 +1,222 @@
+{
+  "factory_id": "multistage_line",
+  "factory_name": "3-Stage Precision Coating & Curing Line",
+  "description": "Multi-level industrial production line experiencing simultaneous Start (PLC), Middle (Hardware), and End (Process) faults plus two correlated symptom traps.",
+  "target_metric": "failure_risk",
+  "yield_metric": "Production_Yield",
+  "sampling_interval_sec": 1.0,
+  "assets": [
+    {
+      "id": "Inlet_PID_Setpoint",
+      "label": "Inlet Mixing PID Controller",
+      "csv_column": "Inlet_PID_Setpoint",
+      "asset_type": "plc_controller",
+      "domain_type": "SOFTWARE_PLC_CONTROL",
+      "stage": "start",
+      "unit": "%",
+      "bounds": {
+        "min": 20.0,
+        "max": 80.0,
+        "danger_above": 72.0
+      },
+      "nominal_value": 50.0,
+      "position_3d": [
+        -6.0,
+        0.0,
+        -1.5
+      ]
+    },
+    {
+      "id": "Inlet_Flow_Rate",
+      "label": "Inlet Chemical Flow",
+      "csv_column": "Inlet_Flow_Rate",
+      "asset_type": "pipe_flow",
+      "domain_type": "OBSERVABLE_ONLY",
+      "stage": "start",
+      "unit": "L/min",
+      "bounds": {
+        "min": 10.0,
+        "max": 35.0,
+        "danger_below": 16.0
+      },
+      "nominal_value": 25.0,
+      "position_3d": [
+        -3.5,
+        0.0,
+        -1.5
+      ]
+    },
+    {
+      "id": "Pump_Bearing_Wear",
+      "label": "Transfer Pump Bearing",
+      "csv_column": "Pump_Bearing_Wear",
+      "asset_type": "pump",
+      "domain_type": "HARDWARE_MAINTENANCE",
+      "stage": "middle",
+      "unit": "mm/s",
+      "bounds": {
+        "min": 0.05,
+        "max": 2.5,
+        "danger_above": 1.2
+      },
+      "nominal_value": 0.2,
+      "position_3d": [
+        -0.5,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "id": "Transfer_Pressure",
+      "label": "Manifold Transfer Pressure",
+      "csv_column": "Transfer_Pressure",
+      "asset_type": "manifold",
+      "domain_type": "OBSERVABLE_ONLY",
+      "stage": "middle",
+      "unit": "bar",
+      "bounds": {
+        "min": 1.0,
+        "max": 7.0,
+        "danger_below": 2.2
+      },
+      "nominal_value": 4.5,
+      "position_3d": [
+        1.8,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "id": "Curing_Oven_Feed_Rate",
+      "label": "Curing Oven Feed Drive",
+      "csv_column": "Curing_Oven_Feed_Rate",
+      "asset_type": "feed_drive",
+      "domain_type": "PROCESS_OPTIMIZATION",
+      "stage": "end",
+      "unit": "units/hr",
+      "bounds": {
+        "min": 60.0,
+        "max": 140.0,
+        "danger_above": 125.0
+      },
+      "nominal_value": 100.0,
+      "position_3d": [
+        4.0,
+        0.0,
+        1.5
+      ]
+    },
+    {
+      "id": "Oven_Core_Temp",
+      "label": "Curing Oven Core Chamber",
+      "csv_column": "Oven_Core_Temp",
+      "asset_type": "reactor",
+      "domain_type": "OBSERVABLE_ONLY",
+      "stage": "end",
+      "unit": "°C",
+      "bounds": {
+        "min": 150.0,
+        "max": 245.0,
+        "danger_above": 215.0
+      },
+      "nominal_value": 185.0,
+      "position_3d": [
+        6.5,
+        0.0,
+        1.5
+      ]
+    },
+    {
+      "id": "Exhaust_Temp_Gauge",
+      "label": "Exhaust Hood Temp Gauge",
+      "csv_column": "Exhaust_Temp_Gauge",
+      "asset_type": "gauge",
+      "domain_type": "OBSERVABLE_ONLY",
+      "stage": "end",
+      "unit": "°C",
+      "bounds": {
+        "min": 120.0,
+        "max": 240.0,
+        "danger_above": 195.0
+      },
+      "nominal_value": 140.0,
+      "position_3d": [
+        6.5,
+        0.0,
+        -2.5
+      ]
+    },
+    {
+      "id": "Line_End_Vibration_Gauge",
+      "label": "Line-End Conveyor Vibration",
+      "csv_column": "Line_End_Vibration_Gauge",
+      "asset_type": "gauge",
+      "domain_type": "OBSERVABLE_ONLY",
+      "stage": "end",
+      "unit": "mm/s",
+      "bounds": {
+        "min": 0.05,
+        "max": 2.5,
+        "danger_above": 1.1
+      },
+      "nominal_value": 0.25,
+      "position_3d": [
+        4.0,
+        0.0,
+        -2.5
+      ]
+    },
+    {
+      "id": "Production_Yield",
+      "label": "Line Production Yield",
+      "csv_column": "Production_Yield",
+      "asset_type": "yield_meter",
+      "domain_type": "OBSERVABLE_ONLY",
+      "stage": "output",
+      "unit": "%",
+      "bounds": {
+        "min": 0.0,
+        "max": 100.0,
+        "danger_below": 85.0
+      },
+      "nominal_value": 96.0,
+      "position_3d": [
+        8.5,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "id": "failure_risk",
+      "label": "Line Failure Risk",
+      "csv_column": "failure_risk",
+      "asset_type": "risk_monitor",
+      "domain_type": "TARGET_METRIC",
+      "stage": "output",
+      "unit": "prob",
+      "bounds": {
+        "min": 0.0,
+        "max": 1.0,
+        "danger_above": 0.2
+      },
+      "nominal_value": 0.02,
+      "position_3d": [
+        8.5,
+        0.0,
+        2.5
+      ]
+    }
+  ],
+  "pipes": [
+    ["Inlet_PID_Setpoint", "Inlet_Flow_Rate"],
+    ["Inlet_Flow_Rate", "Transfer_Pressure"],
+    ["Pump_Bearing_Wear", "Transfer_Pressure"],
+    ["Pump_Bearing_Wear", "Line_End_Vibration_Gauge"],
+    ["Transfer_Pressure", "Oven_Core_Temp"],
+    ["Curing_Oven_Feed_Rate", "Oven_Core_Temp"],
+    ["Oven_Core_Temp", "Exhaust_Temp_Gauge"],
+    ["Oven_Core_Temp", "failure_risk"],
+    ["Transfer_Pressure", "failure_risk"],
+    ["failure_risk", "Production_Yield"]
+  ]
+}

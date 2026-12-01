@@ -1,0 +1,129 @@
+{
+  "factory_id": "skab_water_loop",
+  "factory_name": "Skoltech SKAB Industrial Water-Circulation Loop",
+  "description": "Real physical IIoT water-circulation testbed (Skoltech Anomaly Benchmark) with valve closure, motor current, pressure, fluid thermal, and vibration sensors.",
+  "target_metric": "anomaly",
+  "sampling_interval_sec": 1.0,
+  "assets": [
+    {
+      "id": "Volume Flow RateRMS",
+      "label": "Circulation Flow Valve",
+      "csv_column": "Volume Flow RateRMS",
+      "asset_type": "valve",
+      "domain_type": "PROCESS_OPTIMIZATION",
+      "stage": "start",
+      "unit": "L/min",
+      "bounds": { "min": 20.0, "max": 40.0, "danger_below": 28.0 },
+      "nominal_value": 32.0,
+      "position_3d": [-6.0, 0.0, 0.0]
+    },
+    {
+      "id": "Voltage",
+      "label": "Pump Motor Drive Voltage",
+      "csv_column": "Voltage",
+      "asset_type": "plc_controller",
+      "domain_type": "SOFTWARE_PLC_CONTROL",
+      "stage": "start",
+      "unit": "V",
+      "bounds": { "min": 195.0, "max": 260.0, "danger_below": 205.0, "danger_above": 255.0 },
+      "nominal_value": 231.5,
+      "position_3d": [-3.5, 0.0, -2.0]
+    },
+    {
+      "id": "Current",
+      "label": "Pump Motor Amperage",
+      "csv_column": "Current",
+      "asset_type": "pump",
+      "domain_type": "HARDWARE_MAINTENANCE",
+      "stage": "middle",
+      "unit": "A",
+      "bounds": { "min": 0.3, "max": 2.0, "danger_above": 1.6 },
+      "nominal_value": 1.05,
+      "position_3d": [-1.0, 0.0, 0.0]
+    },
+    {
+      "id": "Pressure",
+      "label": "Loop Discharge Pressure",
+      "csv_column": "Pressure",
+      "asset_type": "manifold",
+      "domain_type": "OBSERVABLE_ONLY",
+      "stage": "middle",
+      "unit": "bar",
+      "bounds": { "min": -0.8, "max": 1.0, "danger_above": 0.75 },
+      "nominal_value": 0.055,
+      "position_3d": [1.5, 0.0, 0.0]
+    },
+    {
+      "id": "Temperature",
+      "label": "Pump Motor Housing Temp",
+      "csv_column": "Temperature",
+      "asset_type": "reactor",
+      "domain_type": "HARDWARE_MAINTENANCE",
+      "stage": "middle",
+      "unit": "°C",
+      "bounds": { "min": 65.0, "max": 90.0, "danger_above": 84.0 },
+      "nominal_value": 78.8,
+      "position_3d": [1.5, 0.0, 2.2]
+    },
+    {
+      "id": "Thermocouple",
+      "label": "Circulation Fluid Thermocouple",
+      "csv_column": "Thermocouple",
+      "asset_type": "pipe_flow",
+      "domain_type": "OBSERVABLE_ONLY",
+      "stage": "end",
+      "unit": "°C",
+      "bounds": { "min": 22.0, "max": 32.0, "danger_above": 28.0 },
+      "nominal_value": 25.99,
+      "position_3d": [4.0, 0.0, 0.0]
+    },
+    {
+      "id": "Accelerometer1RMS",
+      "label": "Pump Bearing Vibration A1",
+      "csv_column": "Accelerometer1RMS",
+      "asset_type": "gauge",
+      "domain_type": "OBSERVABLE_ONLY",
+      "stage": "end",
+      "unit": "g",
+      "bounds": { "min": 0.02, "max": 0.035, "danger_above": 0.03 },
+      "nominal_value": 0.026,
+      "position_3d": [4.0, 0.0, -2.2]
+    },
+    {
+      "id": "Accelerometer2RMS",
+      "label": "Pump Bearing Vibration A2",
+      "csv_column": "Accelerometer2RMS",
+      "asset_type": "gauge",
+      "domain_type": "OBSERVABLE_ONLY",
+      "stage": "end",
+      "unit": "g",
+      "bounds": { "min": 0.035, "max": 0.05, "danger_above": 0.045 },
+      "nominal_value": 0.04,
+      "position_3d": [6.0, 0.0, -2.2]
+    },
+    {
+      "id": "anomaly",
+      "label": "Loop Fault Probability",
+      "csv_column": "anomaly",
+      "asset_type": "risk_monitor",
+      "domain_type": "TARGET_METRIC",
+      "stage": "output",
+      "unit": "prob",
+      "bounds": { "min": 0.0, "max": 1.0, "danger_above": 0.2 },
+      "nominal_value": 0.0,
+      "position_3d": [7.5, 0.0, 0.0]
+    }
+  ],
+  "pipes": [
+    ["Volume Flow RateRMS", "Pressure"],
+    ["Voltage", "Current"],
+    ["Current", "Temperature"],
+    ["Current", "Pressure"],
+    ["Pressure", "Thermocouple"],
+    ["Temperature", "Thermocouple"],
+    ["Current", "Accelerometer1RMS"],
+    ["Accelerometer1RMS", "Accelerometer2RMS"],
+    ["Temperature", "anomaly"],
+    ["Thermocouple", "anomaly"]
+  ]
+}
