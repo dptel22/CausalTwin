@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
+import logging
 import math
+import os
 import re
 import threading
 import uuid
@@ -16,14 +20,17 @@ import psutil
 from cachetools import TTLCache
 from fastapi import FastAPI, File, Form, Header, HTTPException, Query, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from fastapi.responses import PlainTextResponse, StreamingResponse
+from pydantic import ValidationError
 
 from backend.agent import run_factory_analysis
 from backend.causal import LagAlignedInvertibleSCM, discover_causal_dag
 from backend.causal.recourse_optimizer import check_safety_violations
 from backend.config import settings
+from backend.export import build_work_order
 from backend.ingestion import (
+    CsvLimitExceededError,
+    CsvValidationError,
     LiveFactoryReplayer,
     LoadedFactory,
     get_factory_template,
@@ -31,24 +38,53 @@ from backend.ingestion import (
     list_bundled_factories,
     load_bundled_factory,
 )
-from backend.models.schemas import CounterfactualResult, FactoryAnalysisReport, FactoryManifest, TelemetryTick
+from backend.llm import answer_copilot_query, import_pid_factory
+from backend.models.schemas import (
+    AnalyzeRequest,
+    CausalTcnBenchmarkRow,
+    CopilotAblationRow,
+    CopilotChatRequest,
+    CopilotChatResponse,
+    CounterfactualResult,
+    DeleteFactoryResponse,
+    EvalScorecard,
+    EvalSummaryResponse,
+    FactoryAnalysisReport,
+    FactoryManifest,
+    ImportPreviewResponse,
+    ModelBenchmarksBundle,
+    PidImportResponse,
+    PidVisionBenchmark,
+    RagBenchmarkRow,
+    SessionTokenTotals,
+    TelemetryTick,
+    TokenUsageRecord,
+    WhatIfRequest,
+    WorkOrderExportRequest,
+)
 from backend.rag import HybridRagEngine, get_rag_engine
+
+logger = logging.getLogger(__name__)
 
 MAX_CSV_BYTES = 15 * 1024 * 1024
 MAX_MANIFEST_BYTES = 1 * 1024 * 1024
 MAX_SOP_BYTES = 15 * 1024 * 1024
-_SAFE_ID_RE = re.compile(r"^[a-zA-Z0-9_-]+$")
+MAX_PID_IMAGE_BYTES = 10 * 1024 * 1024
+_SAFE_ID_RE = re.compile(r"\A[a-zA-Z0-9_-]+\Z")
 
 
 @dataclass
 class SessionContext:
-    """Isolated per-judge state storing loaded factories, replayers, SCMs, and isolated RAG."""
+    """Isolated per-judge state storing loaded factories, replayers, SCMs, reports, and isolated RAG."""
 
     session_id: str
     lock: threading.RLock = field(default_factory=threading.RLock)
     factories: dict[str, LoadedFactory] = field(default_factory=dict)
     replayers: dict[str, LiveFactoryReplayer] = field(default_factory=dict)
     scms: dict[tuple[str, int, int], LagAlignedInvertibleSCM] = field(default_factory=dict)
+    reports: dict[tuple[str, int, int], FactoryAnalysisReport] = field(default_factory=dict)
+    data_fingerprints: dict[str, str] = field(default_factory=dict)
+    token_totals: SessionTokenTotals = field(default_factory=SessionTokenTotals)
     rag_engine: HybridRagEngine = field(default_factory=lambda: get_rag_engine().fork_for_session())
 
 
@@ -68,11 +104,42 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
     allow_credentials=False,
-    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
     allow_headers=["Content-Type", "X-Session-ID"],
     expose_headers=["X-Session-ID"],
     max_age=86400,
 )
+
+
+def _get_existing_session(x_session_id: str | None) -> SessionContext | None:
+    sid = (x_session_id or "").strip()
+    if not sid:
+        return None
+    with _STORE_LOCK:
+        return SESSION_STORE.get(sid)
+
+
+def _default_model_benchmarks() -> ModelBenchmarksBundle:
+    return ModelBenchmarksBundle(
+        causal_tcn_skab=[
+            CausalTcnBenchmarkRow(method="heuristic_mad_zscore"),
+            CausalTcnBenchmarkRow(method="rolling_xgboost"),
+            CausalTcnBenchmarkRow(method="causal_tcn_onnx"),
+        ],
+        copilot_ablation=[
+            CopilotAblationRow(variant="base_llama32_3b"),
+            CopilotAblationRow(variant="qlora_distilled_llama32_3b"),
+            CopilotAblationRow(variant="cloud_meta_api"),
+        ],
+        pid_vision=PidVisionBenchmark(model=settings.causaltwin_vision_model),
+    )
+
+
+def _default_rag_benchmarks() -> list[RagBenchmarkRow]:
+    return [
+        RagBenchmarkRow(mode="bm25_tfidf"),
+        RagBenchmarkRow(mode="auto_fastembed_onnx"),
+    ]
 
 
 def _get_or_create_session(x_session_id: str | None, response: Response | None = None) -> tuple[str, SessionContext]:
@@ -139,17 +206,52 @@ def _get_fit_window_and_factual(
     return fit_window, factual_row
 
 
-class AnalyzeRequest(BaseModel):
-    factory_id: str = "multistage_line"
-    tick_index: int | None = Field(default=None, ge=0)
-    window_size: int = Field(default=260, ge=30, le=1000)
+def _disambiguate_custom_id(loaded: LoadedFactory) -> str:
+    fid = loaded.manifest.factory_id
+    bundled_ids = {f["factory_id"] for f in list_bundled_factories()}
+    if fid in bundled_ids:
+        fid = f"{fid}_custom"
+        loaded.manifest.factory_id = fid
+    return fid
 
 
-class WhatIfRequest(BaseModel):
-    factory_id: str = "multistage_line"
-    tick_index: int | None = Field(default=None, ge=0)
-    window_size: int = Field(default=260, ge=30, le=1000)
-    interventions: dict[str, float]
+def _invalidate_factory_caches_locked(ctx: SessionContext, factory_id: str, clear_scms: bool = True) -> None:
+    if clear_scms:
+        for key in [k for k in ctx.scms if k[0] == factory_id]:
+            ctx.scms.pop(key, None)
+    for key in [k for k in ctx.reports if k[0] == factory_id]:
+        ctx.reports.pop(key, None)
+
+
+async def _ingest_sop_bytes_safe(ctx: SessionContext, factory_id: str, filename: str, sop_bytes: bytes) -> int:
+    try:
+        return await asyncio.to_thread(ctx.rag_engine.ingest_bytes, factory_id, filename, sop_bytes)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid SOP document: {exc}") from exc
+
+
+async def _commit_custom_factory(
+    ctx: SessionContext,
+    loaded: LoadedFactory,
+    fp: str,
+    sop_file: UploadFile | None,
+    sop_bytes: bytes | None,
+) -> tuple[str, int]:
+    fid = _disambiguate_custom_id(loaded)
+    with ctx.lock:
+        ctx.rag_engine.remove_factory(fid)
+    sop_chunks = 0
+    if sop_bytes is not None and sop_file is not None:
+        fname = sop_file.filename or "custom_sop.md"
+        sop_chunks = await _ingest_sop_bytes_safe(ctx, fid, fname, sop_bytes)
+        if fname not in loaded.manifest.sop_docs:
+            loaded.manifest.sop_docs.append(fname)
+    with ctx.lock:
+        ctx.factories[fid] = loaded
+        ctx.replayers[fid] = LiveFactoryReplayer(loaded)
+        ctx.data_fingerprints[fid] = fp
+        _invalidate_factory_caches_locked(ctx, fid, clear_scms=True)
+    return fid, sop_chunks
 
 
 @app.get("/api/health")
@@ -233,9 +335,11 @@ async def stream_factory_ticks(
     start_tick: int = Query(default=0, ge=0),
     max_ticks: int = Query(default=20, ge=1, le=200),
     interval_ms: int = Query(default=250, ge=20, le=5000),
+    session_id: str | None = Query(default=None),
     x_session_id: str | None = Header(default=None, alias="X-Session-ID"),
 ) -> StreamingResponse:
-    sid, ctx = _get_or_create_session(x_session_id)
+    resolved_sid = (x_session_id or "").strip() or (session_id or "").strip() or None
+    sid, ctx = _get_or_create_session(resolved_sid)
     loaded, shared_replayer = _ensure_factory_loaded(ctx, factory_id)
     if start_tick >= shared_replayer.total_ticks:
         raise HTTPException(status_code=400, detail="start_tick exceeds telemetry length.")
@@ -252,6 +356,8 @@ async def stream_factory_ticks(
                 if stream_replayer.tick_index >= stream_replayer.total_ticks - 1:
                     break
                 await asyncio.sleep(interval_ms / 1000.0)
+            if not await request.is_disconnected():
+                yield 'event: done\ndata: {"reason":"completed"}\n\n'
         except asyncio.CancelledError:
             return
 
@@ -269,6 +375,7 @@ async def stream_factory_ticks(
 @app.post("/api/factories/import")
 async def import_factory(
     response: Response,
+    preview: bool = Query(default=False),
     factory_name: str = Form(default="Custom Factory"),
     telemetry_csv: UploadFile = File(...),
     manifest_json: UploadFile | None = File(default=None),
@@ -295,28 +402,26 @@ async def import_factory(
             factory_name=factory_name,
             manifest_bytes=manifest_bytes,
         )
+    except CsvLimitExceededError as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
+    except (CsvValidationError, ValidationError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    fid = loaded.manifest.factory_id
-    bundled_ids = {f["factory_id"] for f in list_bundled_factories()}
-    if fid in bundled_ids:
-        fid = f"{fid}_custom"
-        loaded.manifest.factory_id = fid
-    sop_chunks = 0
-    if sop_bytes is not None:
-        fname = sop_file.filename or "custom_sop.md"
-        try:
-            sop_chunks = await asyncio.to_thread(ctx.rag_engine.ingest_bytes, fid, fname, sop_bytes)
-        except Exception as exc:
-            raise HTTPException(status_code=400, detail=f"Invalid SOP document: {exc}") from exc
-        loaded.manifest.sop_docs.append(fname)
+    if preview:
+        fid = _disambiguate_custom_id(loaded)
+        return ImportPreviewResponse(
+            session_id=sid,
+            factory_id=fid,
+            manifest=loaded.manifest,
+            total_ticks=len(loaded.df),
+            sop_chunks_indexed=0,
+            assumptions=loaded.assumptions,
+        ).model_dump()
 
-    with ctx.lock:
-        ctx.factories[fid] = loaded
-        ctx.replayers[fid] = LiveFactoryReplayer(loaded)
-        for key in [k for k in ctx.scms if k[0] == fid]:
-            ctx.scms.pop(key, None)
+    fp = hashlib.sha256(csv_bytes + (manifest_bytes or b"")).hexdigest()[:16]
+    fid, sop_chunks = await _commit_custom_factory(ctx, loaded, fp, sop_file, sop_bytes)
 
     return {
         "session_id": sid,
@@ -324,7 +429,30 @@ async def import_factory(
         "manifest": loaded.manifest.model_dump(),
         "total_ticks": len(loaded.df),
         "sop_chunks_indexed": sop_chunks,
+        "assumptions": loaded.assumptions.model_dump() if loaded.assumptions else None,
     }
+
+
+@app.delete("/api/factories/{factory_id}", response_model=DeleteFactoryResponse)
+def delete_custom_factory(
+    factory_id: str,
+    response: Response,
+    x_session_id: str | None = Header(default=None, alias="X-Session-ID"),
+) -> DeleteFactoryResponse:
+    _validate_factory_id(factory_id)
+    sid, ctx = _get_or_create_session(x_session_id, response)
+    bundled_ids = {f["factory_id"] for f in list_bundled_factories()}
+    if factory_id in bundled_ids:
+        raise HTTPException(status_code=403, detail=f"Bundled preset '{factory_id}' cannot be deleted.")
+    with ctx.lock:
+        if factory_id not in ctx.factories:
+            raise HTTPException(status_code=404, detail=f"Custom factory '{factory_id}' not found in session.")
+        ctx.factories.pop(factory_id, None)
+        ctx.replayers.pop(factory_id, None)
+        ctx.data_fingerprints.pop(factory_id, None)
+        _invalidate_factory_caches_locked(ctx, factory_id, clear_scms=True)
+        ctx.rag_engine.remove_factory(factory_id)
+    return DeleteFactoryResponse(session_id=sid, deleted=True, factory_id=factory_id)
 
 
 @app.post("/api/docs/upload")
@@ -338,14 +466,60 @@ async def upload_sop_document(
     loaded, _ = _ensure_factory_loaded(ctx, factory_id)
     raw = await _read_upload_bounded(sop_file, MAX_SOP_BYTES, "sop_file")
     fname = sop_file.filename or "uploaded_manual.md"
-    try:
-        chunks = await asyncio.to_thread(ctx.rag_engine.ingest_bytes, factory_id, fname, raw)
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"Invalid SOP document: {exc}") from exc
+    chunks = await _ingest_sop_bytes_safe(ctx, factory_id, fname, raw)
     with ctx.lock:
         if fname not in loaded.manifest.sop_docs:
             loaded.manifest.sop_docs.append(fname)
+        _invalidate_factory_caches_locked(ctx, factory_id, clear_scms=False)
     return {"session_id": sid, "factory_id": factory_id, "filename": fname, "chunks_indexed": chunks}
+
+
+def _record_token_usage(ctx: SessionContext, usage: TokenUsageRecord | None) -> None:
+    if usage is None:
+        return
+    with ctx.lock:
+        ctx.token_totals.requests += 1
+        ctx.token_totals.prompt_tokens += usage.prompt_tokens
+        ctx.token_totals.completion_tokens += usage.completion_tokens
+        ctx.token_totals.total_tokens += usage.total_tokens
+        ctx.token_totals.estimated_cost_usd = round(ctx.token_totals.estimated_cost_usd + usage.estimated_cost_usd, 6)
+
+
+def _get_or_run_report(
+    sid: str,
+    ctx: SessionContext,
+    factory_id: str,
+    tick_index: int | None,
+    window_size: int,
+) -> tuple[FactoryAnalysisReport, LoadedFactory]:
+    loaded, replayer = _ensure_factory_loaded(ctx, factory_id)
+    with ctx.lock:
+        if tick_index is not None:
+            if tick_index >= replayer.total_ticks:
+                raise HTTPException(status_code=400, detail="tick_index exceeds factory telemetry length.")
+            replayer.seek(tick_index)
+        tick_idx = replayer.tick_index
+        cached = ctx.reports.get((factory_id, tick_idx, window_size))
+        if cached is not None:
+            return cached, loaded
+        fit_window, factual_row = _get_fit_window_and_factual(replayer, tick_idx, window_size)
+        rag_engine = ctx.rag_engine
+        data_fp = ctx.data_fingerprints.get(factory_id, "bundled")
+
+    report, scm = run_factory_analysis(
+        loaded.manifest,
+        fit_window,
+        tick_index=tick_idx,
+        rag_engine=rag_engine,
+        factual_row=factual_row,
+        session_id=sid,
+        data_fingerprint=data_fp,
+        window_size=window_size,
+    )
+    with ctx.lock:
+        ctx.scms[(factory_id, tick_idx, window_size)] = scm
+        ctx.reports[(factory_id, tick_idx, window_size)] = report
+    return report, loaded
 
 
 @app.post("/api/analyze", response_model=FactoryAnalysisReport)
@@ -354,28 +528,93 @@ def analyze_factory(
     response: Response,
     x_session_id: str | None = Header(default=None, alias="X-Session-ID"),
 ) -> FactoryAnalysisReport:
-    _, ctx = _get_or_create_session(x_session_id, response)
-    loaded, replayer = _ensure_factory_loaded(ctx, req.factory_id)
-
-    with ctx.lock:
-        if req.tick_index is not None:
-            if req.tick_index >= replayer.total_ticks:
-                raise HTTPException(status_code=400, detail="tick_index exceeds factory telemetry length.")
-            replayer.seek(req.tick_index)
-        tick_idx = replayer.tick_index
-        fit_window, factual_row = _get_fit_window_and_factual(replayer, tick_idx, req.window_size)
-        rag_engine = ctx.rag_engine
-
-    report, scm = run_factory_analysis(
-        loaded.manifest,
-        fit_window,
-        tick_index=tick_idx,
-        rag_engine=rag_engine,
-        factual_row=factual_row,
-    )
-    with ctx.lock:
-        ctx.scms[(req.factory_id, tick_idx, req.window_size)] = scm
+    sid, ctx = _get_or_create_session(x_session_id, response)
+    report, _ = _get_or_run_report(sid, ctx, req.factory_id, req.tick_index, req.window_size)
     return report
+
+
+@app.post("/api/factories/import-pid", response_model=PidImportResponse)
+async def import_pid_diagram(
+    response: Response,
+    factory_name: str = Form(default="Custom Factory"),
+    commit: bool = Form(default=False),
+    pid_image: UploadFile = File(...),
+    telemetry_csv: UploadFile = File(...),
+    sop_file: UploadFile | None = File(default=None),
+    x_session_id: str | None = Header(default=None, alias="X-Session-ID"),
+) -> PidImportResponse:
+    sid, ctx = _get_or_create_session(x_session_id, response)
+    image_bytes = await _read_upload_bounded(pid_image, MAX_PID_IMAGE_BYTES, "pid_image")
+    csv_bytes = await _read_upload_bounded(telemetry_csv, MAX_CSV_BYTES, "telemetry_csv")
+    sop_bytes = (
+        await _read_upload_bounded(sop_file, MAX_SOP_BYTES, "sop_file")
+        if sop_file is not None
+        else None
+    )
+
+    try:
+        pid_resp, loaded = await asyncio.to_thread(
+            import_pid_factory,
+            image_bytes,
+            pid_image.content_type,
+            csv_bytes,
+            factory_name,
+            pid_image.filename,
+        )
+    except CsvLimitExceededError as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
+    except (CsvValidationError, ValidationError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    fid = _disambiguate_custom_id(loaded)
+    pid_resp.factory_id = fid
+    pid_resp.draft_manifest.factory_id = fid
+    pid_resp.session_id = sid
+    _record_token_usage(ctx, pid_resp.token_usage)
+
+    if commit:
+        fp = hashlib.sha256(csv_bytes + loaded.manifest.model_dump_json().encode("utf-8")).hexdigest()[:16]
+        _, sop_chunks = await _commit_custom_factory(ctx, loaded, fp, sop_file, sop_bytes)
+        pid_resp.committed = True
+        pid_resp.sop_chunks_indexed = sop_chunks
+
+    return pid_resp
+
+
+@app.post("/api/copilot/chat", response_model=CopilotChatResponse)
+async def copilot_chat(
+    req: CopilotChatRequest,
+    response: Response,
+    x_session_id: str | None = Header(default=None, alias="X-Session-ID"),
+) -> CopilotChatResponse:
+    sid, ctx = _get_or_create_session(x_session_id, response)
+    report, loaded = await asyncio.to_thread(_get_or_run_report, sid, ctx, req.factory_id, req.tick_index, req.window_size)
+    reply = await asyncio.to_thread(answer_copilot_query, req, report, loaded.manifest)
+    _record_token_usage(ctx, reply.token_usage)
+    return reply
+
+
+@app.post("/api/export/work-order", response_model=None)
+def export_work_order(
+    req: WorkOrderExportRequest,
+    response: Response,
+    x_session_id: str | None = Header(default=None, alias="X-Session-ID"),
+) -> Response | dict[str, Any]:
+    sid, ctx = _get_or_create_session(x_session_id, response)
+    report, loaded = _get_or_run_report(sid, ctx, req.factory_id, req.tick_index, req.window_size)
+    wo = build_work_order(report, loaded.manifest)
+    if req.format == "markdown":
+        return PlainTextResponse(
+            content=wo.markdown_ticket,
+            media_type="text/markdown; charset=utf-8",
+            headers={
+                "Content-Disposition": f'attachment; filename="{wo.work_order_id}.md"',
+                "X-Session-ID": sid,
+            },
+        )
+    return wo.model_dump()
 
 
 @app.post("/api/what-if", response_model=CounterfactualResult)
@@ -432,4 +671,51 @@ def simulate_what_if(
         predicted_yield=pred_y,
         predicted_state={k: round(float(v), 4) for k, v in cf_state.items()},
         safety_violations=check_safety_violations(cf_state, loaded.manifest),
+    )
+
+
+@app.get("/api/eval/summary", response_model=EvalSummaryResponse)
+def get_eval_summary(
+    x_session_id: str | None = Header(default=None, alias="X-Session-ID"),
+) -> EvalSummaryResponse:
+    ctx = _get_existing_session(x_session_id)
+    totals = ctx.token_totals.model_copy() if ctx is not None else SessionTokenTotals()
+
+    scorecard: EvalScorecard | None = None
+    model_benchmarks = _default_model_benchmarks()
+    rag_benchmarks = _default_rag_benchmarks()
+    measured_at_iso: str | None = None
+
+    artifact_path = settings.eval_scorecard_path
+    if artifact_path.exists():
+        try:
+            raw = json.loads(artifact_path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict) and "eval_scorecard" in raw:
+                parsed_sc = EvalScorecard.model_validate(raw["eval_scorecard"]) if raw.get("eval_scorecard") else None
+                parsed_mb = (
+                    ModelBenchmarksBundle.model_validate(raw["model_benchmarks"])
+                    if raw.get("model_benchmarks")
+                    else model_benchmarks
+                )
+                parsed_rb = (
+                    [RagBenchmarkRow.model_validate(r) for r in raw["rag_benchmarks"]]
+                    if raw.get("rag_benchmarks")
+                    else rag_benchmarks
+                )
+                scorecard = parsed_sc
+                model_benchmarks = parsed_mb
+                rag_benchmarks = parsed_rb
+                measured_at_iso = raw.get("measured_at_iso")
+            elif isinstance(raw, dict) and "records" in raw:
+                scorecard = EvalScorecard.model_validate(raw)
+        except (OSError, json.JSONDecodeError, ValidationError) as exc:
+            logger.warning("Failed to parse eval artifact %s: %s", artifact_path, exc)
+
+    return EvalSummaryResponse(
+        eval_scorecard=scorecard,
+        model_benchmarks=model_benchmarks,
+        rag_benchmarks=rag_benchmarks,
+        session_token_totals=totals,
+        measured_at_iso=measured_at_iso,
+        rag_mode_active=os.environ.get("CAUSALTWIN_RAG_MODE", "auto").lower(),
     )

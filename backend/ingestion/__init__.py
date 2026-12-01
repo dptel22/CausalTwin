@@ -1,6 +1,8 @@
 """Factory dataset ingestion, raw-CSV auto-inference, and live telemetry replay."""
 
 from .factory_loader import (
+    CsvLimitExceededError,
+    CsvValidationError,
     LoadedFactory,
     get_factory_template,
     import_custom_factory,
@@ -10,6 +12,8 @@ from .factory_loader import (
 from .stream_replayer import LiveFactoryReplayer
 
 __all__ = [
+    "CsvLimitExceededError",
+    "CsvValidationError",
     "LiveFactoryReplayer",
     "LoadedFactory",
     "get_factory_template",

@@ -9,8 +9,9 @@ from typing import Annotated, Any, TypedDict
 
 import numpy as np
 import pandas as pd
+from langgraph.cache.memory import InMemoryCache
 from langgraph.graph import END, START, StateGraph
-from langgraph.types import Send
+from langgraph.types import CachePolicy, Send
 
 from backend.causal import (
     LagAlignedInvertibleSCM,
@@ -19,6 +20,7 @@ from backend.causal import (
     optimize_joint_multi_lever,
 )
 from backend.causal.recourse_optimizer import check_safety_violations
+from backend.config import settings
 from backend.models.schemas import (
     AgentDispatchAction,
     AssetSpec,
@@ -45,7 +47,10 @@ def _merge_latencies(left: dict[str, float], right: dict[str, float]) -> dict[st
 class WorkflowState(TypedDict):
     """Shared state passed through the LangGraph diagnosis and parallel fan-out graph."""
 
+    session_id: str
     factory_id: str
+    data_fingerprint: str
+    window_size: int
     manifest: FactoryManifest
     window_df: Any
     factual_row: Any
@@ -60,6 +65,13 @@ class WorkflowState(TypedDict):
     dispatch_actions: Annotated[list[AgentDispatchAction], operator.add]
     node_latencies_ms: Annotated[dict[str, float], _merge_latencies]
     report: FactoryAnalysisReport | None
+
+
+def _diagnose_cache_key(state: WorkflowState) -> str:
+    return (
+        f"{state.get('session_id', 'default')}|{state['factory_id']}|"
+        f"{state.get('data_fingerprint', '')}|{state['tick_index']}|{state.get('window_size', 260)}"
+    )
 
 
 def _extract_safety_warnings(citations: list[RagCitation], asset: AssetSpec) -> list[str]:
@@ -430,9 +442,23 @@ def _aggregate_joint_plan_node(state: WorkflowState) -> dict[str, Any]:
     return {"report": report, "node_latencies_ms": {"aggregate_joint_plan": round(elapsed_ms, 2)}}
 
 
+class _InProcessCacheSerde:
+    """Zero-copy in-memory serializer for LangGraph InMemoryCache (avoids msgpack/pickle limits on DiGraph/SCM)."""
+
+    def dumps_typed(self, obj: Any) -> tuple[str, Any]:
+        return "inproc", obj
+
+    def loads_typed(self, data: tuple[str, Any]) -> Any:
+        return data[1]
+
+
 def _build_workflow_graph():
     builder = StateGraph(WorkflowState)
-    builder.add_node("diagnose_factory", _diagnose_factory_node)
+    builder.add_node(
+        "diagnose_factory",
+        _diagnose_factory_node,
+        cache_policy=CachePolicy(key_func=_diagnose_cache_key, ttl=settings.session_cache_ttl_sec),
+    )
     builder.add_node("software_plc_agent", _software_plc_agent_node)
     builder.add_node("hardware_dispatch_agent", _hardware_dispatch_agent_node)
     builder.add_node("symptom_guard_agent", _symptom_guard_agent_node)
@@ -448,7 +474,7 @@ def _build_workflow_graph():
     builder.add_edge("hardware_dispatch_agent", "aggregate_joint_plan")
     builder.add_edge("symptom_guard_agent", "aggregate_joint_plan")
     builder.add_edge("aggregate_joint_plan", END)
-    return builder.compile()
+    return builder.compile(cache=InMemoryCache(serde=_InProcessCacheSerde()))
 
 
 _COMPILED_WORKFLOW = _build_workflow_graph()
@@ -460,15 +486,23 @@ def run_factory_analysis(
     tick_index: int,
     rag_engine: HybridRagEngine | None = None,
     factual_row: pd.Series | None = None,
+    session_id: str = "default",
+    data_fingerprint: str = "",
+    window_size: int | None = None,
 ) -> tuple[FactoryAnalysisReport, LagAlignedInvertibleSCM]:
     """Execute the full LangGraph Send() parallel fan-out analysis on a factory window."""
     if len(window_df) == 0:
         raise ValueError("Cannot analyze an empty telemetry window.")
     engine = rag_engine or get_rag_engine()
     row = window_df.iloc[-1] if factual_row is None else factual_row
+    eff_win = window_size if window_size is not None else len(window_df)
+    fp = data_fingerprint or f"{len(window_df)}:{round(float(row[manifest.target_metric]), 6)}"
     result = _COMPILED_WORKFLOW.invoke(
         {
+            "session_id": session_id,
             "factory_id": manifest.factory_id,
+            "data_fingerprint": fp,
+            "window_size": eff_win,
             "manifest": manifest,
             "window_df": window_df,
             "factual_row": row,

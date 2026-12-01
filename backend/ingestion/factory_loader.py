@@ -14,11 +14,25 @@ import numpy as np
 import pandas as pd
 
 from backend.config import settings
-from backend.models.schemas import AssetBounds, AssetSpec, DomainActionType, FactoryManifest
+from backend.models.schemas import (
+    AssetBounds,
+    AssetSpec,
+    DomainActionType,
+    FactoryManifest,
+    ImportAssumptionsReport,
+)
 
 TIMESTAMP_CANDIDATES = ("timestamp", "datetime", "time", "date", "ts")
 TARGET_CANDIDATES = ("failure_risk", "anomaly", "fault_prob", "risk", "fault", "label")
 YIELD_CANDIDATES = ("production_yield", "yield", "oee", "throughput")
+
+
+class CsvLimitExceededError(ValueError):
+    """Raised when uploaded CSV exceeds max allowed rows or columns (HTTP 413)."""
+
+
+class CsvValidationError(ValueError):
+    """Raised when uploaded CSV fails structural/semantic onboarding rules (HTTP 422)."""
 
 
 @dataclass
@@ -29,6 +43,7 @@ class LoadedFactory:
     df: pd.DataFrame
     timestamp_col: str
     ground_truth: dict[str, Any] | None = None
+    assumptions: ImportAssumptionsReport | None = None
 
 
 def compute_robust_baseline(series: pd.Series) -> tuple[float, float]:
@@ -139,7 +154,7 @@ def list_bundled_factories(datasets_dir: Path | None = None) -> list[dict[str, A
     return summaries
 
 
-_SAFE_ID_RE = re.compile(r"^[a-zA-Z0-9_-]+$")
+_SAFE_ID_RE = re.compile(r"\A[a-zA-Z0-9_-]+\Z")
 
 
 def load_bundled_factory(factory_id: str, datasets_dir: Path | None = None) -> LoadedFactory:
@@ -249,18 +264,42 @@ def import_custom_factory(
 ) -> LoadedFactory:
     """Import an engineer's factory from raw CSV (+ optional factory.json manifest)."""
     df = _read_csv_bytes(csv_bytes)
-    if len(df) < 25:
-        raise ValueError("Uploaded CSV must contain at least 25 telemetry rows for causal discovery.")
+    raw_columns = list(df.columns)
+    raw_row_count = len(df)
+    if raw_row_count > settings.max_csv_rows:
+        raise CsvLimitExceededError(
+            f"Uploaded CSV exceeds maximum allowed rows ({settings.max_csv_rows})."
+        )
+    if len(raw_columns) > settings.max_csv_cols:
+        raise CsvLimitExceededError(
+            f"Uploaded CSV exceeds maximum allowed columns ({settings.max_csv_cols})."
+        )
+    if raw_row_count < 25:
+        raise CsvValidationError("Uploaded CSV must contain at least 25 telemetry rows for causal discovery.")
     df, ts_col = _ensure_timestamp_col(df)
 
     if manifest_bytes is not None:
         manifest = FactoryManifest.model_validate_json(manifest_bytes.decode("utf-8-sig"))
         missing = [a.csv_column for a in manifest.assets if a.csv_column not in df.columns]
         if missing:
-            raise ValueError(f"Telemetry CSV is missing columns declared in manifest: {missing}")
+            raise CsvValidationError(f"Telemetry CSV is missing columns declared in manifest: {missing}")
         _apply_yield_auto_detect(manifest)
         df = _sanitize_numeric_columns(df, [a.csv_column for a in manifest.assets])
-        return LoadedFactory(manifest=manifest, df=df, timestamp_col=ts_col)
+        used_cols = {a.csv_column for a in manifest.assets}
+        assumptions = ImportAssumptionsReport(
+            row_count=raw_row_count,
+            raw_column_count=len(raw_columns),
+            selected_asset_ids=[a.id for a in manifest.assets],
+            dropped_columns=[c for c in raw_columns if c not in used_cols and c != ts_col],
+            target_source="real_column",
+            target_column_name=next(
+                (a.csv_column for a in manifest.assets if a.id == manifest.target_metric),
+                manifest.target_metric,
+            ),
+            bounds_inferred_from_percentile=False,
+            warnings=[],
+        )
+        return LoadedFactory(manifest=manifest, df=df, timestamp_col=ts_col, assumptions=assumptions)
 
     df = df.copy()
     numeric_cols: list[str] = []
@@ -273,7 +312,7 @@ def import_custom_factory(
             numeric_cols.append(col)
 
     if len(numeric_cols) < 2:
-        raise ValueError("Uploaded CSV must contain at least 2 numeric sensor columns.")
+        raise CsvValidationError("Uploaded CSV must contain at least 2 numeric sensor columns.")
 
     lower_num = {c.lower(): c for c in numeric_cols}
     target_col = next((lower_num[c] for c in TARGET_CANDIDATES if c in lower_num), None)
@@ -281,7 +320,7 @@ def import_custom_factory(
 
     sensor_cols = [c for c in numeric_cols if c not in (target_col, yield_col)]
     if not sensor_cols:
-        raise ValueError("Uploaded CSV must include at least 1 non-target sensor column.")
+        raise CsvValidationError("Uploaded CSV must include at least 1 non-target sensor column.")
 
     if target_col is not None:
         raw_t = df[target_col].astype(float)
@@ -307,8 +346,10 @@ def import_custom_factory(
     sensor_cap = max(1, max_auto_assets - reserved)
     selected_sensors = ranked_sensors[:sensor_cap]
 
+    target_source: str = "real_column"
     if target_col is None:
         target_col = "failure_risk"
+        target_source = "heuristic_zscore"
         z_matrix = np.zeros(len(df), dtype=float)
         for col in selected_sensors:
             med, scale = compute_robust_baseline(base_df[col])
@@ -394,4 +435,22 @@ def import_custom_factory(
         pipes=pipes,
         is_auto_inferred=True,
     )
-    return LoadedFactory(manifest=manifest, df=df, timestamp_col=ts_col)
+    dropped = [c for c in raw_columns if c not in selected_all and c != ts_col]
+    warnings = [
+        "Safety bounds were inferred from observed min/max telemetry; verify danger limits before actuator dispatch.",
+    ]
+    if target_source != "real_column":
+        warnings.append("No explicit failure column detected; synthesized Failure_Risk from early-window MAD z-score drift.")
+    if dropped:
+        warnings.append(f"Excluded {len(dropped)} timestamp/auxiliary/excess columns: {', '.join(dropped[:6])}.")
+    assumptions = ImportAssumptionsReport(
+        row_count=raw_row_count,
+        raw_column_count=len(raw_columns),
+        selected_asset_ids=[a.id for a in assets],
+        dropped_columns=dropped,
+        target_source=target_source,  # type: ignore[arg-type]
+        target_column_name=target_col,
+        bounds_inferred_from_percentile=True,
+        warnings=warnings,
+    )
+    return LoadedFactory(manifest=manifest, df=df, timestamp_col=ts_col, assumptions=assumptions)

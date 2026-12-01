@@ -1,17 +1,21 @@
 """Central runtime configuration for the CausalTwin backend."""
 
 from pathlib import Path
-from pydantic_settings import BaseSettings
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
     """Application settings loaded from environment variables with safe defaults."""
+
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     app_name: str = "CausalTwin SNH-AI-01"
     app_version: str = "0.1.0"
     base_dir: Path = Path(__file__).resolve().parent.parent
     datasets_dir: Path = Path(__file__).resolve().parent / "datasets"
     sops_dir: Path = Path(__file__).resolve().parent / "datasets" / "sops"
+    pid_cache_dir: Path = Path(__file__).resolve().parent / "datasets" / "pid_cache"
+    eval_scorecard_path: Path = Path(__file__).resolve().parent.parent / "artifacts" / "eval_scorecard.json"
 
     session_cache_maxsize: int = 32
     session_cache_ttl_sec: int = 900
@@ -20,12 +24,26 @@ class Settings(BaseSettings):
     default_pc_alpha: float = 0.05
     default_safe_risk_threshold: float = 0.05
 
+    max_csv_rows: int = 50_000
+    max_csv_cols: int = 64
+
     rag_embedding_model: str = "BAAI/bge-small-en-v1.5"
     rag_reranker_model: str = "Xenova/ms-marco-MiniLM-L-6-v2"
+
+    # Official Meta Llama API & optional air-gapped local GGUF OpenAI-compatible server
+    llama_api_key: str = ""
+    llama_api_base_url: str = "https://api.llama.com/compat/v1/"
+    causaltwin_copilot_model: str = "Llama-3.3-8B-Instruct"
+    causaltwin_vision_model: str = "Llama-4-Maverick-17B-128E-Instruct-FP8"
+    causaltwin_judge_model: str = "Llama-3.3-70B-Instruct"
+    causaltwin_local_llm_base_url: str = ""
+    causaltwin_local_llm_model: str = "causaltwin-copilot"
 
     cors_origins: list[str] = [
         "http://localhost:5173",
         "http://127.0.0.1:5173",
+        "http://localhost:4173",
+        "http://127.0.0.1:4173",
         "http://localhost:3000",
     ]
 

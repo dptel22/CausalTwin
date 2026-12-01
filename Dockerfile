@@ -13,11 +13,13 @@ WORKDIR /app
 COPY pyproject.toml README.md ./
 COPY backend ./backend
 COPY scripts ./scripts
+COPY artifacts ./artifacts
 
 RUN adduser --disabled-password --gecos "" appuser && \
     mkdir -p /app/.fastembed_cache && \
     pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir . && \
+    python -c "from fastembed import TextEmbedding; from fastembed.rerank.cross_encoder import TextCrossEncoder; TextEmbedding('BAAI/bge-small-en-v1.5', cache_dir='/app/.fastembed_cache'); TextCrossEncoder('Xenova/ms-marco-MiniLM-L-6-v2', cache_dir='/app/.fastembed_cache')" && \
     chown -R appuser:appuser /app
 
 USER appuser

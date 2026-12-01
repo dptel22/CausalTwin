@@ -69,7 +69,7 @@ Every stateful endpoint isolates factories, replay ticks, fitted SCM caches, tok
     ```json
     { "session_id": "uuid", "deleted": true, "factory_id": "custom_factory" }
     ```
-- **`target_column_name` Rule:** Set to the matched CSV column name when `target_source == "real_column"`, or `"Failure_Risk"` when `target_source` is `"causal_tcn"` or `"heuristic_zscore"`.
+- **`target_column_name` Rule:** Set to the matched CSV column name when `target_source == "real_column"`, or `"failure_risk"` when `target_source` is `"causal_tcn"` or `"heuristic_zscore"`.
 
 ### 3.3 Multimodal P&ID Vision Import (`POST /api/factories/import-pid`, `[M4B.2]`)
 - **Stateless Draft Mode (`commit=false`, default):** Parses CSV headers + min/max/median stats, checks SHA-256 cache (`SHA-256(pid_image_bytes + sorted_csv_headers)` under `backend/datasets/pid_cache/`), runs `Llama-4-Maverick-17B-128E-Instruct-FP8` with `1` auto-repair retry and CSV-only fallback if offline, and skips indexing `sop_file` (`sop_chunks_indexed: 0`, `committed: false`).

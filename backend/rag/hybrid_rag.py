@@ -236,6 +236,12 @@ class HybridRagEngine:
             self._rebuild_scope_locked(factory_id)
         return len(new_chunks)
 
+    def remove_factory(self, factory_id: str) -> None:
+        """Remove all SOP chunks and retrieval indices scoped to factory_id."""
+        with self._lock:
+            self._chunks = [c for c in self._chunks if c.factory_id != factory_id]
+            self._rebuild_scope_locked(factory_id)
+
     def _rebuild_scope_locked(self, factory_id: str) -> None:
         scoped = [c for c in self._chunks if c.factory_id == factory_id]
         if not scoped:

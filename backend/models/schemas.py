@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from enum import Enum
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -69,7 +69,7 @@ class AssetSpec(BaseModel):
 class FactoryManifest(BaseModel):
     """Complete structural & physical description of an onboarded factory."""
 
-    factory_id: str
+    factory_id: str = Field(pattern=r"^[a-zA-Z0-9_-]+$")
     factory_name: str
     description: str = ""
     target_metric: str
@@ -231,6 +231,221 @@ class FactoryAnalysisReport(BaseModel):
     executive_summary: str
 
 
+class TokenUsageRecord(BaseModel):
+    """Token, latency, and estimated cost telemetry for a generative inference call."""
+
+    provider: Literal["meta_llama_api", "local_qlora_gguf", "deterministic_fallback"]
+    model: str
+    prompt_tokens: int = Field(default=0, ge=0)
+    completion_tokens: int = Field(default=0, ge=0)
+    total_tokens: int = Field(default=0, ge=0)
+    ttft_ms: float = Field(default=0.0, ge=0.0)
+    total_latency_ms: float = Field(default=0.0, ge=0.0)
+    tokens_per_sec: float = Field(default=0.0, ge=0.0)
+    estimated_cost_usd: float = Field(default=0.0, ge=0.0)
+    fallback_used: bool = False
+
+
+class ImportAssumptionsReport(BaseModel):
+    """Transparency summary explaining automated inferences made during CSV onboarding."""
+
+    row_count: int = Field(ge=0)
+    raw_column_count: int = Field(ge=0)
+    selected_asset_ids: list[str] = Field(default_factory=list)
+    dropped_columns: list[str] = Field(default_factory=list)
+    target_source: Literal["real_column", "causal_tcn", "heuristic_zscore"]
+    target_column_name: str
+    bounds_inferred_from_percentile: bool = True
+    warnings: list[str] = Field(default_factory=list)
+
+
+class ImportPreviewResponse(BaseModel):
+    """Stateless dry-run preview returned when POST /api/factories/import?preview=true."""
+
+    session_id: str
+    preview_only: Literal[True] = True
+    factory_id: str
+    manifest: FactoryManifest
+    total_ticks: int = Field(ge=1)
+    sop_chunks_indexed: int = Field(default=0, ge=0)
+    assumptions: ImportAssumptionsReport
+
+
+class DeleteFactoryResponse(BaseModel):
+    """Confirmation payload returned by DELETE /api/factories/{factory_id}."""
+
+    session_id: str
+    deleted: bool = True
+    factory_id: str
+
+
+class PidImportResponse(BaseModel):
+    """Draft FactoryManifest & CSV column mapping extracted from an uploaded P&ID image."""
+
+    session_id: str
+    committed: bool = False
+    factory_id: str
+    draft_manifest: FactoryManifest
+    total_ticks: int = Field(ge=1)
+    sop_chunks_indexed: int = Field(default=0, ge=0)
+    extracted_pipes: list[tuple[str, str]] = Field(default_factory=list)
+    column_mapping_confidence: dict[str, float] = Field(default_factory=dict)
+    vision_model_used: str
+    cache_hit: bool = False
+    fallback_used: bool = False
+    token_usage: TokenUsageRecord | None = None
+    assumptions: ImportAssumptionsReport
+
+
+class CopilotChatRequest(BaseModel):
+    """Single-turn operator copilot query scoped to a factory tick."""
+
+    factory_id: str = "multistage_line"
+    tick_index: int | None = Field(default=None, ge=0)
+    window_size: int = Field(default=260, ge=30, le=1000)
+    message: str = Field(min_length=1, max_length=2000)
+    model_preference: Literal["auto", "cloud_meta", "local_gguf", "deterministic"] = "auto"
+
+
+class CopilotChatResponse(BaseModel):
+    """Grounded natural-language remediation response verified by the Deterministic Math Firewall."""
+
+    intent: Literal["APPLY_JOINT_FIX", "EXPLAIN_TRAP", "SAFETY_REFUSAL", "INSPECT_SOP", "GENERAL_QA"]
+    answer: str
+    actions: list[AgentDispatchAction] = Field(default_factory=list)
+    suppressed_explanation: str = ""
+    safety_override_rejected: bool = False
+    citations: list[RagCitation] = Field(default_factory=list)
+    firewall_verified: bool = True
+    firewall_corrected: bool = False
+    token_usage: TokenUsageRecord
+
+
+class WorkOrderExportRequest(BaseModel):
+    """Request to export CMMS work orders and PLC change requests for an analyzed tick."""
+
+    factory_id: str = "multistage_line"
+    tick_index: int | None = Field(default=None, ge=0)
+    window_size: int = Field(default=260, ge=30, le=1000)
+    format: Literal["json", "markdown"] = "json"
+
+
+class CmmsWorkOrderItem(BaseModel):
+    """Hardware maintenance work-order item compatible with SAP PM / IBM Maximo schemas."""
+
+    work_order_item_id: str
+    asset_id: str
+    label: str
+    stage: str
+    priority: str
+    assignee_role: str
+    summary: str
+    safety_warnings: list[str] = Field(default_factory=list)
+    citations: list[RagCitation] = Field(default_factory=list)
+
+
+class PlcChangeRequestItem(BaseModel):
+    """Setpoint change request for PLC or process control parameters."""
+
+    asset_id: str
+    label: str
+    current_value: float
+    recommended_value: float
+    delta_value: float
+    pct_change: float
+    unit: str
+    plc_payload: dict[str, Any] = Field(default_factory=dict)
+    safety_bounds_verified: bool = True
+
+
+class CmmsPayload(BaseModel):
+    """Structured CMMS export bundle."""
+
+    external_system_compat: tuple[Literal["SAP_PM"], Literal["IBM_MAXIMO"]] = ("SAP_PM", "IBM_MAXIMO")
+    priority: str
+    work_orders: list[CmmsWorkOrderItem] = Field(default_factory=list)
+    plc_change_requests: list[PlcChangeRequestItem] = Field(default_factory=list)
+
+
+class WorkOrderExportResponse(BaseModel):
+    """Full 1-click CMMS JSON + printable Markdown ticket payload."""
+
+    work_order_id: str
+    generated_at_iso: str
+    factory_name: str
+    predicted_risk_before: float = Field(ge=0.0, le=1.0)
+    predicted_risk_after: float = Field(ge=0.0, le=1.0)
+    cmms_payload: CmmsPayload
+    loto_checklist: list[str] = Field(default_factory=list)
+    markdown_ticket: str
+
+
+class CausalTcnBenchmarkRow(BaseModel):
+    """3-way SKAB holdout comparison entry for temporal risk estimation."""
+
+    method: Literal["heuristic_mad_zscore", "rolling_xgboost", "causal_tcn_onnx"]
+    pr_auc: float | None = None
+    window_f1: float | None = None
+    roc_auc: float | None = None
+    ece_calibrated: float | None = None
+    healthy_far: float | None = None
+    inference_ms: float | None = None
+    model_size_kb: float | None = None
+
+
+class CopilotAblationRow(BaseModel):
+    """3-way Copilot evaluation entry across base, QLoRA distilled, and cloud Meta models."""
+
+    variant: Literal["base_llama32_3b", "qlora_distilled_llama32_3b", "cloud_meta_api"]
+    json_validity_pct: float | None = None
+    slsqp_faithfulness_pct: float | None = None
+    loto_refusal_pct: float | None = None
+    citation_grounding_pct: float | None = None
+    judge_groundedness_mean: float | None = None
+    mean_ttft_ms: float | None = None
+    tokens_per_sec: float | None = None
+
+
+class PidVisionBenchmark(BaseModel):
+    """Multimodal P&ID parsing evaluation summary."""
+
+    model: str
+    first_pass_validity_pct: float | None = None
+    post_repair_validity_pct: float | None = None
+    csv_column_grounding_pct: float | None = None
+    pipe_edge_f1: float | None = None
+
+
+class RagBenchmarkRow(BaseModel):
+    """Retrieval quality & latency comparison across offline fallback and neural ONNX modes."""
+
+    mode: Literal["bm25_tfidf", "auto_fastembed_onnx"]
+    hit_at_1: float | None = None
+    hit_at_3: float | None = None
+    mrr_at_3: float | None = None
+    page_exact_match_pct: float | None = None
+    cross_tenant_leak_rate: float | None = None
+    mean_query_latency_ms: float | None = None
+
+
+class ModelBenchmarksBundle(BaseModel):
+    """Typed container holding pending or measured model benchmarks for GET /api/eval/summary."""
+
+    causal_tcn_skab: list[CausalTcnBenchmarkRow] = Field(default_factory=list)
+    copilot_ablation: list[CopilotAblationRow] = Field(default_factory=list)
+    pid_vision: PidVisionBenchmark | None = None
+
+
+class SessionTokenTotals(BaseModel):
+    """Cumulative session token telemetry served by GET /api/eval/summary."""
+
+    requests: int = Field(default=0, ge=0)
+    prompt_tokens: int = Field(default=0, ge=0)
+    completion_tokens: int = Field(default=0, ge=0)
+    total_tokens: int = Field(default=0, ge=0)
+    estimated_cost_usd: float = Field(default=0.0, ge=0.0)
+
+
 class EvalMetricRecord(BaseModel):
     """Per-factory verification metrics emitted by the eval & schema harness."""
 
@@ -245,6 +460,9 @@ class EvalMetricRecord(BaseModel):
     rag_citation_count: int = Field(ge=0)
     scm_snapshot_max_abs_err: float
     latency_ms: float
+    shd: int | None = None
+    edge_f1: float | None = None
+    token_usage: TokenUsageRecord | None = None
 
 
 class EvalScorecard(BaseModel):
@@ -255,3 +473,31 @@ class EvalScorecard(BaseModel):
     mean_root_cause_recall: float = Field(ge=0.0, le=1.0)
     mean_latency_ms: float
     process_rss_mb: float
+
+
+class AnalyzeRequest(BaseModel):
+    """Request payload for full causal discovery, TreeSHAP foil, SLSQP & RAG dispatch."""
+
+    factory_id: str = "multistage_line"
+    tick_index: int | None = Field(default=None, ge=0)
+    window_size: int = Field(default=260, ge=30, le=1000)
+
+
+class WhatIfRequest(BaseModel):
+    """Server-verified counterfactual simulation request."""
+
+    factory_id: str = "multistage_line"
+    tick_index: int | None = Field(default=None, ge=0)
+    window_size: int = Field(default=260, ge=30, le=1000)
+    interventions: dict[str, float]
+
+
+class EvalSummaryResponse(BaseModel):
+    """Live evaluation payload served at GET /api/eval/summary for /about."""
+
+    eval_scorecard: EvalScorecard | None = None
+    model_benchmarks: ModelBenchmarksBundle
+    rag_benchmarks: list[RagBenchmarkRow] = Field(default_factory=list)
+    session_token_totals: SessionTokenTotals
+    measured_at_iso: str | None = None
+    rag_mode_active: str
