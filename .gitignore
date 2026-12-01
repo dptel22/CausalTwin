@@ -32,3 +32,6 @@ docs/inspiration/
 *.gguf
 *.pt
 *.pth
+
+# Training data downloads
+data/skab_raw/

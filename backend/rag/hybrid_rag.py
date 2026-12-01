@@ -51,16 +51,14 @@ class _NeuralBackend:
     _available: bool = False
 
     @classmethod
-    def is_available(cls) -> bool:
+    def is_available(cls, mode_override: str | None = None) -> bool:
+        mode = (mode_override or os.environ.get("CAUSALTWIN_RAG_MODE", "auto")).lower()
+        if mode == "bm25_tfidf":
+            return False
+
         with cls._lock:
             if cls._checked:
                 return cls._available
-
-            mode = os.environ.get("CAUSALTWIN_RAG_MODE", "auto").lower()
-            if mode == "bm25_tfidf":
-                cls._available = False
-                cls._checked = True
-                return False
 
             cache_dir = os.environ.get(
                 "FASTEMBED_CACHE_PATH",
@@ -94,24 +92,28 @@ class _NeuralBackend:
 
     @classmethod
     def embed(cls, texts: list[str]) -> np.ndarray:
-        vecs = list(cls._embedder.embed(texts))
-        return np.asarray(vecs, dtype=float)
+        with cls._lock:
+            vecs = list(cls._embedder.embed(texts))
+            return np.asarray(vecs, dtype=float)
 
     @classmethod
     def rerank(cls, query: str, docs: list[str]) -> list[float]:
-        return [float(s) for s in cls._reranker.rerank(query, docs)]
+        with cls._lock:
+            return [float(s) for s in cls._reranker.rerank(query, docs)]
 
 
 class HybridRagEngine:
     """Thread-safe hybrid document retriever scoped strictly by factory_id."""
 
-    def __init__(self, preload_sops: bool = True) -> None:
+    def __init__(self, preload_sops: bool = True, force_mode: str | None = None) -> None:
         self._lock = threading.RLock()
+        self._force_mode = force_mode
         self._chunks: list[_DocChunk] = []
         self._bm25_by_scope: dict[str, BM25Okapi] = {}
         self._chunks_by_scope: dict[str, list[_DocChunk]] = {}
         self._dense_by_scope: dict[str, np.ndarray] = {}
         self._tfidf_by_scope: dict[str, tuple[TfidfVectorizer, Any]] = {}
+        self._scope_neural: dict[str, bool] = {}
         self.neural_enabled: bool = False
 
         if preload_sops and settings.sops_dir.exists():
@@ -120,12 +122,13 @@ class HybridRagEngine:
     def fork_for_session(self) -> HybridRagEngine:
         """Create a lightweight session-isolated copy sharing immutable bundled chunks/indices."""
         with self._lock:
-            clone = HybridRagEngine(preload_sops=False)
+            clone = HybridRagEngine(preload_sops=False, force_mode=self._force_mode)
             clone._chunks = list(self._chunks)
             clone._chunks_by_scope = {k: list(v) for k, v in self._chunks_by_scope.items()}
             clone._bm25_by_scope = dict(self._bm25_by_scope)
             clone._dense_by_scope = dict(self._dense_by_scope)
             clone._tfidf_by_scope = dict(self._tfidf_by_scope)
+            clone._scope_neural = dict(self._scope_neural)
             clone.neural_enabled = self.neural_enabled
             return clone
 
@@ -249,18 +252,21 @@ class HybridRagEngine:
             self._bm25_by_scope.pop(factory_id, None)
             self._dense_by_scope.pop(factory_id, None)
             self._tfidf_by_scope.pop(factory_id, None)
+            self._scope_neural.pop(factory_id, None)
+            self.neural_enabled = any(self._scope_neural.values())
             return
 
         self._chunks_by_scope[factory_id] = scoped
         self._bm25_by_scope[factory_id] = BM25Okapi([list(c.tokens) for c in scoped])
 
         texts = [f"{c.section}\n{c.text}" for c in scoped]
-        if _NeuralBackend.is_available():
-            self.neural_enabled = True
+        if _NeuralBackend.is_available(self._force_mode):
+            self._scope_neural[factory_id] = True
             self._dense_by_scope[factory_id] = _NeuralBackend.embed(texts)
             self._tfidf_by_scope.pop(factory_id, None)
         else:
-            self.neural_enabled = False
+            self._scope_neural[factory_id] = False
+            self._dense_by_scope.pop(factory_id, None)
             try:
                 vec = TfidfVectorizer(ngram_range=(1, 2), stop_words="english")
                 mat = vec.fit_transform(texts)
@@ -272,6 +278,7 @@ class HybridRagEngine:
                     self._tfidf_by_scope[factory_id] = (vec, mat)
                 except ValueError:
                     self._tfidf_by_scope.pop(factory_id, None)
+        self.neural_enabled = any(self._scope_neural.values())
 
     def query(self, factory_id: str, query_text: str, top_k: int = 3) -> list[RagCitation]:
         """Retrieve top_k page-cited SOP excerpts scoped strictly to factory_id."""
@@ -283,7 +290,7 @@ class HybridRagEngine:
             if not scoped:
                 return []
             bm25 = self._bm25_by_scope[factory_id]
-            neural = self.neural_enabled and factory_id in self._dense_by_scope
+            neural = self._scope_neural.get(factory_id, False) and factory_id in self._dense_by_scope
             dense_vecs = self._dense_by_scope.get(factory_id)
             tfidf_pair = self._tfidf_by_scope.get(factory_id)
 
@@ -316,7 +323,7 @@ class HybridRagEngine:
             return []
 
         cand_texts = [f"{scoped[i].section}\n{scoped[i].text}" for i in positive_indices]
-        if neural and _NeuralBackend.is_available():
+        if neural:
             rerank_scores = _NeuralBackend.rerank(query_text, cand_texts)
         else:
             q_set = set(q_tokens)

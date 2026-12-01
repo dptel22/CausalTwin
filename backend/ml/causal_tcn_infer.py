@@ -1,0 +1,112 @@
+"""ONNX inference and shared causal window features for ChannelIndependentCausalTCN."""
+
+from __future__ import annotations
+
+import logging
+import threading
+from pathlib import Path
+from typing import Sequence
+
+import numpy as np
+import onnxruntime as ort
+import pandas as pd
+
+from backend.ingestion.factory_loader import compute_robust_baseline
+
+LOGGER = logging.getLogger(__name__)
+
+WINDOW_LEN = 30
+MIN_ROWS_FOR_TCN = 30
+MIN_CHANNELS_FOR_TCN = 2
+DEFAULT_ONNX_PATH = Path(__file__).resolve().parent / "causal_tcn.onnx"
+
+_SESSION_LOCK = threading.Lock()
+_SESSION_CACHE: dict[tuple[str, int], tuple[ort.InferenceSession, str]] = {}
+
+
+def build_tcn_windows(
+    df: pd.DataFrame,
+    sensor_cols: Sequence[str],
+    base_df: pd.DataFrame,
+    window_len: int = WINDOW_LEN,
+) -> np.ndarray:
+    """Build causal left-padded (T, C, 2, window_len) robust z and delta-z windows."""
+    cols = list(sensor_cols)
+    n_rows = len(df)
+    n_cols = len(cols)
+    if n_rows == 0 or n_cols == 0:
+        return np.zeros((0, n_cols, 2, window_len), dtype=np.float32)
+
+    z = np.zeros((n_rows, n_cols), dtype=np.float32)
+    for idx, col in enumerate(cols):
+        med, scale = compute_robust_baseline(base_df[col])
+        vals = (
+            pd.to_numeric(df[col], errors="coerce")
+            .ffill()
+            .bfill()
+            .fillna(med)
+            .to_numpy(dtype=np.float32)
+        )
+        z[:, idx] = np.clip((vals - np.float32(med)) / np.float32(scale), -10.0, 10.0)
+
+    dz = np.zeros_like(z)
+    if n_rows > 1:
+        dz[1:] = np.clip(z[1:] - z[:-1], -10.0, 10.0)
+
+    pad = np.zeros((window_len - 1, n_cols), dtype=np.float32)
+    z_pad = np.vstack([pad, z])
+    dz_pad = np.vstack([pad, dz])
+
+    win_z = np.lib.stride_tricks.sliding_window_view(z_pad, window_shape=window_len, axis=0)
+    win_dz = np.lib.stride_tricks.sliding_window_view(dz_pad, window_shape=window_len, axis=0)
+    return np.ascontiguousarray(np.stack([win_z, win_dz], axis=2), dtype=np.float32)
+
+
+def _get_session(model_path: Path) -> tuple[ort.InferenceSession, str]:
+    resolved = model_path.resolve()
+    mtime_ns = resolved.stat().st_mtime_ns
+    key = (str(resolved), mtime_ns)
+    with _SESSION_LOCK:
+        cached = _SESSION_CACHE.get(key)
+        if cached is not None:
+            return cached
+        opts = ort.SessionOptions()
+        opts.inter_op_num_threads = 1
+        opts.intra_op_num_threads = 2
+        session = ort.InferenceSession(str(resolved), sess_options=opts, providers=["CPUExecutionProvider"])
+        input_name = session.get_inputs()[0].name
+        _SESSION_CACHE.clear()
+        _SESSION_CACHE[key] = (session, input_name)
+        return session, input_name
+
+
+def score_unlabeled_telemetry(
+    df: pd.DataFrame,
+    sensor_cols: Sequence[str],
+    base_df: pd.DataFrame,
+    model_path: Path | None = None,
+    batch_size: int = 1024,
+) -> np.ndarray | None:
+    """Score unlabeled CSV telemetry with ChannelIndependentCausalTCN ONNX, or return None to fall back."""
+    if len(df) < MIN_ROWS_FOR_TCN or len(sensor_cols) < MIN_CHANNELS_FOR_TCN:
+        return None
+
+    path = Path(model_path) if model_path is not None else DEFAULT_ONNX_PATH
+    if not path.exists():
+        return None
+
+    try:
+        windows = build_tcn_windows(df, sensor_cols, base_df, window_len=WINDOW_LEN)
+        session, input_name = _get_session(path)
+        chunks: list[np.ndarray] = []
+        for start in range(0, len(windows), batch_size):
+            batch = windows[start : start + batch_size]
+            out = session.run(None, {input_name: batch})[0]
+            chunks.append(np.asarray(out, dtype=np.float64).reshape(-1))
+        probs = np.concatenate(chunks) if chunks else np.zeros(0, dtype=np.float64)
+        if probs.shape != (len(df),) or not np.all(np.isfinite(probs)):
+            return None
+        return np.clip(probs, 0.01, 0.99)
+    except Exception as exc:  # pragma: no cover - defensive runtime fallback
+        LOGGER.warning("CausalTCN inference fallback triggered: %s", exc)
+        return None

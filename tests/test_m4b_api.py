@@ -68,7 +68,7 @@ def test_import_preview_stateless_assumptions_and_delete_committed_factory() -> 
     assumptions = body["assumptions"]
     assert assumptions["row_count"] == 60
     assert assumptions["raw_column_count"] == 3
-    assert assumptions["target_source"] == "heuristic_zscore"
+    assert assumptions["target_source"] in {"causal_tcn", "heuristic_zscore"}
     assert assumptions["target_column_name"] == "failure_risk"
     assert assumptions["bounds_inferred_from_percentile"] is True
     assert len(assumptions["warnings"]) >= 1

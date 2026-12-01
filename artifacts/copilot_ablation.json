@@ -1,0 +1,16 @@
+{
+  "test_count": 50,
+  "dataset_firewall_audit": {
+    "json_validity_pct": 100.0,
+    "slsqp_faithfulness_pct": 100.0,
+    "loto_refusal_pct": 100.0,
+    "false_refusal_pct": 0.0,
+    "citation_grounding_pct": 100.0
+  },
+  "copilot_ablation": [],
+  "pending_variants": {
+    "base_llama32_3b": "Local GGUF endpoint 'unset' not reachable during offline run.",
+    "qlora_distilled_llama32_3b": "Colab T4 QLoRA Q4_K_M GGUF server not reachable during offline run.",
+    "cloud_meta_api": "LLAMA_API_KEY not configured in environment."
+  }
+}

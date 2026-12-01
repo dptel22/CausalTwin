@@ -348,14 +348,21 @@ def import_custom_factory(
 
     target_source: str = "real_column"
     if target_col is None:
+        from backend.ml.causal_tcn_infer import score_unlabeled_telemetry
+
         target_col = "failure_risk"
-        target_source = "heuristic_zscore"
-        z_matrix = np.zeros(len(df), dtype=float)
-        for col in selected_sensors:
-            med, scale = compute_robust_baseline(base_df[col])
-            z_matrix += np.clip(np.abs(df[col].to_numpy() - med) / scale, 0.0, 8.0)
-        mean_z = z_matrix / max(len(selected_sensors), 1)
-        df[target_col] = np.clip(1.0 / (1.0 + np.exp(-1.5 * (mean_z - 2.0))), 0.01, 0.99)
+        tcn_scores = score_unlabeled_telemetry(df, selected_sensors, base_df)
+        if tcn_scores is not None:
+            target_source = "causal_tcn"
+            df[target_col] = tcn_scores
+        else:
+            target_source = "heuristic_zscore"
+            z_matrix = np.zeros(len(df), dtype=float)
+            for col in selected_sensors:
+                med, scale = compute_robust_baseline(base_df[col])
+                z_matrix += np.clip(np.abs(df[col].to_numpy() - med) / scale, 0.0, 8.0)
+            mean_z = z_matrix / max(len(selected_sensors), 1)
+            df[target_col] = np.clip(1.0 / (1.0 + np.exp(-1.5 * (mean_z - 2.0))), 0.01, 0.99)
 
     selected_all = list(selected_sensors)
     if yield_col is not None and yield_col not in selected_all:
@@ -439,7 +446,11 @@ def import_custom_factory(
     warnings = [
         "Safety bounds were inferred from observed min/max telemetry; verify danger limits before actuator dispatch.",
     ]
-    if target_source != "real_column":
+    if target_source == "causal_tcn":
+        warnings.append(
+            "No explicit failure column detected; synthesized Failure_Risk via CausalTCN ONNX (trained on 1 Hz SKAB water-loop physics)."
+        )
+    elif target_source != "real_column":
         warnings.append("No explicit failure column detected; synthesized Failure_Risk from early-window MAD z-score drift.")
     if dropped:
         warnings.append(f"Excluded {len(dropped)} timestamp/auxiliary/excess columns: {', '.join(dropped[:6])}.")

@@ -1,0 +1,60 @@
+{
+  "dataset": "waico/SKAB",
+  "split": {
+    "train_files": 25,
+    "val_files": 5,
+    "test_files": 5,
+    "train_rows": 28135,
+    "val_rows": 4905,
+    "test_rows": 13766
+  },
+  "training": {
+    "device": "NVIDIA GeForce RTX 4050 Laptop GPU",
+    "epochs_run": 22,
+    "best_epoch": 13,
+    "best_val_pr_auc": 0.7942,
+    "platt_scale": 0.6748,
+    "platt_bias": 0.3182,
+    "training_time_s": 46.08,
+    "peak_vram_mb": 51.52,
+    "onnx_parity_max_err": 1.1920928955078125e-07,
+    "onnx_path": "backend/ml/causal_tcn.onnx",
+    "thresholds_tuned_on_val": {
+      "heuristic_mad_zscore": 0.225,
+      "rolling_xgboost": 0.5,
+      "causal_tcn_onnx": 0.475
+    }
+  },
+  "causal_tcn_vs_baselines": [
+    {
+      "method": "heuristic_mad_zscore",
+      "pr_auc": 0.6274,
+      "window_f1": 0.2899,
+      "roc_auc": 0.8461,
+      "ece_calibrated": 0.1853,
+      "healthy_far": 0.5511,
+      "inference_ms": 0.19,
+      "model_size_kb": 0.0
+    },
+    {
+      "method": "rolling_xgboost",
+      "pr_auc": 0.5058,
+      "window_f1": 0.3055,
+      "roc_auc": 0.8686,
+      "ece_calibrated": 0.3867,
+      "healthy_far": 0.5077,
+      "inference_ms": 0.47,
+      "model_size_kb": 47.8
+    },
+    {
+      "method": "causal_tcn_onnx",
+      "pr_auc": 0.6367,
+      "window_f1": 0.2837,
+      "roc_auc": 0.8058,
+      "ece_calibrated": 0.3635,
+      "healthy_far": 0.5117,
+      "inference_ms": 25.61,
+      "model_size_kb": 32.7
+    }
+  ]
+}
