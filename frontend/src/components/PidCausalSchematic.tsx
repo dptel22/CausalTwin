@@ -1,12 +1,20 @@
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   FactoryAnalysisReport,
   FactoryManifest,
+  InterSystemLink,
   TelemetryTick,
 } from "../api/types";
-import { computePidLayout, getIsaGlyphKind } from "../lib/dagLayout";
+import { computePidLayout, getIsaGlyphKind, type LayoutNode } from "../lib/dagLayout";
+import {
+  ACTIONABLE_DOMAINS,
+  formatDeviationStatus,
+  formatDomainLabel,
+} from "../lib/humanLabels";
 import { evaluateScmSnapshot } from "../lib/scmEvaluator";
 import { IsaGlyph } from "./IsaGlyph";
+
+export type SchematicViewMode = "schematic" | "table";
 
 export interface PidCausalSchematicProps {
   manifest: FactoryManifest;
@@ -15,9 +23,17 @@ export interface PidCausalSchematicProps {
   selectedAssetId: string | null;
   onSelectAsset: (assetId: string) => void;
   interventions: Record<string, number>;
-  foilTestActive: boolean;
-  onToggleFoilMode: (active: boolean) => void;
+  onChangeIntervention: (assetId: string, value: number) => void;
+  onCommitWhatIf: (interventions: Record<string, number>) => void;
+  onResetIntervention: (assetId: string) => void;
+  focusNodeRequest?: { assetId: string; seq: number } | null;
+  viewMode?: SchematicViewMode;
   analyzing?: boolean;
+  outgoingLinks?: InterSystemLink[];
+  linkDeltas?: Record<string, number>;
+  factoryNames?: Record<string, string>;
+  onNavigateFactory?: (factoryId: string, assetId: string) => void;
+  predictedStateOverride?: Record<string, number>;
 }
 
 type SortKey = "label" | "stage" | "value" | "z_score" | "domain_type";
@@ -29,9 +45,16 @@ function buildPath(points: Array<{ x: number; y: number }>): string {
     .join(" ");
 }
 
-function clampRatio(val: number, min: number, max: number): number {
-  if (max <= min) return 0.5;
-  return Math.min(1, Math.max(0, (val - min) / (max - min)));
+function clampZoom(z: number): number {
+  return Math.min(2.5, Math.max(0.15, z));
+}
+
+function getViewportBox(el: HTMLDivElement | null): { width: number; height: number } {
+  const rect = el?.getBoundingClientRect();
+  if (!rect || rect.width <= 0 || rect.height <= 0) {
+    return { width: 960, height: 540 };
+  }
+  return { width: rect.width, height: rect.height };
 }
 
 export function PidCausalSchematic({
@@ -41,12 +64,33 @@ export function PidCausalSchematic({
   selectedAssetId,
   onSelectAsset,
   interventions,
-  foilTestActive,
-  onToggleFoilMode,
+  onChangeIntervention,
+  onCommitWhatIf,
+  onResetIntervention,
+  focusNodeRequest = null,
+  viewMode = "schematic",
   analyzing = false,
+  outgoingLinks = [],
+  linkDeltas = {},
+  factoryNames = {},
+  onNavigateFactory,
+  predictedStateOverride,
 }: PidCausalSchematicProps) {
-  const [viewMode, setViewMode] = useState<"schematic" | "table">("schematic");
+  const stageWrapRef = useRef<HTMLDivElement | null>(null);
+  const dragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    originX: number;
+    originY: number;
+    moved: boolean;
+  } | null>(null);
+
   const [zoom, setZoom] = useState<number>(1);
+  const zoomRef = useRef<number>(1);
+  zoomRef.current = zoom;
+  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 24, y: 24 });
+  const [isPanning, setIsPanning] = useState<boolean>(false);
   const [sortKey, setSortKey] = useState<SortKey>("z_score");
   const [sortDesc, setSortDesc] = useState<boolean>(true);
 
@@ -55,22 +99,60 @@ export function PidCausalSchematic({
     [manifest, report?.causal_graph]
   );
 
+  const fitToViewport = useCallback(() => {
+    const box = getViewportBox(stageWrapRef.current);
+    const pad = 48;
+    const availW = Math.max(200, box.width - pad * 2);
+    const availH = Math.max(200, box.height - pad * 2);
+    const fitZoom = clampZoom(
+      Math.min(1, availW / Math.max(1, layout.width), availH / Math.max(1, layout.height))
+    );
+    const x = (box.width - layout.width * fitZoom) / 2;
+    const y = (box.height - layout.height * fitZoom) / 2;
+    setZoom(fitZoom);
+    setPan({ x: Math.round(x), y: Math.round(y) });
+  }, [layout.height, layout.width]);
+
+  const resetZoom100 = useCallback(() => {
+    const box = getViewportBox(stageWrapRef.current);
+    const x = (box.width - layout.width) / 2;
+    const y = (box.height - layout.height) / 2;
+    setZoom(1);
+    setPan({ x: Math.round(x), y: Math.round(y) });
+  }, [layout.height, layout.width]);
+
+  // Auto-fit whenever factory changes
+  useEffect(() => {
+    fitToViewport();
+  }, [manifest.factory_id, fitToViewport]);
+
+  // Pan & zoom smoothly to a requested node without re-centering on manual zoom
+  useEffect(() => {
+    if (!focusNodeRequest) return;
+    const target = layout.nodes.find((n) => n.id === focusNodeRequest.assetId);
+    if (!target) return;
+    const box = getViewportBox(stageWrapRef.current);
+    const nextZoom = Math.max(zoomRef.current, 1.0);
+    const cx = target.x + target.width / 2;
+    const cy = target.y + target.height / 2;
+    setZoom(nextZoom);
+    setPan({
+      x: Math.round(box.width / 2 - cx * nextZoom),
+      y: Math.round(box.height / 2 - cy * nextZoom),
+    });
+  }, [focusNodeRequest, layout.nodes]);
+
   const predictedState = useMemo(() => {
+    if (predictedStateOverride && Object.keys(predictedStateOverride).length > 0) {
+      return predictedStateOverride;
+    }
     if (report?.scm_snapshot && Object.keys(interventions).length > 0) {
       return evaluateScmSnapshot(report.scm_snapshot, interventions);
     }
     return tick?.values ?? report?.scm_snapshot.factual_values ?? {};
-  }, [report?.scm_snapshot, interventions, tick?.values]);
+  }, [predictedStateOverride, report?.scm_snapshot, interventions, tick?.values]);
 
   const baselineRisk = report?.factual_failure_risk ?? tick?.failure_risk ?? 0;
-  const hasInterventions = Object.keys(interventions).length > 0;
-  const activeRisk = hasInterventions
-    ? Math.min(1, Math.max(0, predictedState[manifest.target_metric] ?? baselineRisk))
-    : baselineRisk;
-
-  const yieldId = manifest.yield_metric;
-  const activeYield =
-    yieldId !== null ? predictedState[yieldId] ?? tick?.values[yieldId] ?? null : null;
 
   const rootCauseIds = useMemo(
     () => new Set((report?.root_causes ?? []).map((r) => r.asset_id)),
@@ -91,11 +173,8 @@ export function PidCausalSchematic({
     for (const act of report?.dispatch_actions ?? []) {
       if (act.action_kind === "SUPPRESSED_SYMPTOM") ids.add(act.asset_id);
     }
-    if (foilTestActive && report?.correlation_foil.top_correlated_asset) {
-      ids.add(report.correlation_foil.top_correlated_asset);
-    }
     return ids;
-  }, [report?.dispatch_actions, foilTestActive, report?.correlation_foil.top_correlated_asset]);
+  }, [report?.dispatch_actions]);
 
   const sortedAssets = useMemo(() => {
     const rows = [...manifest.assets];
@@ -124,338 +203,552 @@ export function PidCausalSchematic({
     }
   };
 
+  const zoomAtPoint = useCallback((nextZoomRaw: number, clientX: number, clientY: number) => {
+    const prevZoom = zoomRef.current;
+    const nextZoom = clampZoom(nextZoomRaw);
+    const rect = stageWrapRef.current?.getBoundingClientRect();
+    const ox = rect && rect.width > 0 ? clientX - rect.left : 480;
+    const oy = rect && rect.height > 0 ? clientY - rect.top : 270;
+    const ratio = nextZoom / prevZoom;
+    setPan((prev) => ({
+      x: Math.round(ox - (ox - prev.x) * ratio),
+      y: Math.round(oy - (oy - prev.y) * ratio),
+    }));
+    setZoom(nextZoom);
+  }, []);
+
+  useEffect(() => {
+    const el = stageWrapRef.current;
+    if (!el || viewMode !== "schematic") return;
+    const onNativeWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      if (e.ctrlKey) {
+        const factor = Math.exp(-e.deltaY * 0.01);
+        zoomAtPoint(zoomRef.current * factor, e.clientX, e.clientY);
+      } else {
+        const factor = e.deltaY < 0 ? 1.12 : 0.89;
+        zoomAtPoint(zoomRef.current * factor, e.clientX, e.clientY);
+      }
+    };
+    el.addEventListener("wheel", onNativeWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onNativeWheel);
+  }, [viewMode, zoomAtPoint]);
+
+  const rippleActiveIds = useMemo(() => {
+    const active = new Set<string>();
+    const hasCustomOverride =
+      Object.keys(interventions).length > 0 ||
+      Boolean(predictedStateOverride && Object.keys(predictedStateOverride).length > 0);
+    if (!hasCustomOverride) return active;
+
+    for (const asset of manifest.assets) {
+      const fVal =
+        tick?.values[asset.id] ??
+        report?.scm_snapshot.factual_values[asset.id] ??
+        asset.nominal_value;
+      const pVal = interventions[asset.id] ?? predictedState[asset.id] ?? fVal;
+      const span = Math.max(1e-6, asset.bounds.max - asset.bounds.min);
+      if (Math.abs(pVal - fVal) / span >= 0.01) {
+        active.add(asset.id);
+      }
+    }
+    return active;
+  }, [interventions, predictedStateOverride, manifest.assets, tick?.values, report?.scm_snapshot.factual_values, predictedState]);
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("input, button, select, textarea, a")) return;
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    dragRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      originX: pan.x,
+      originY: pan.y,
+      moved: false,
+    };
+    setIsPanning(true);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const d = dragRef.current;
+    if (!d || d.pointerId !== e.pointerId) return;
+    const dx = e.clientX - d.startX;
+    const dy = e.clientY - d.startY;
+    if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
+      d.moved = true;
+    }
+    setPan({ x: d.originX + dx, y: d.originY + dy });
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const d = dragRef.current;
+    if (!d || d.pointerId !== e.pointerId) return;
+    e.currentTarget.releasePointerCapture?.(e.pointerId);
+    dragRef.current = null;
+    setIsPanning(false);
+  };
+
+  const handleCanvasKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement)?.closest("input, button")) return;
+    if (e.key === "+" || e.key === "=") {
+      e.preventDefault();
+      setZoom((z) => clampZoom(z + 0.15));
+    } else if (e.key === "-") {
+      e.preventDefault();
+      setZoom((z) => clampZoom(z - 0.15));
+    } else if (e.key === "0") {
+      e.preventDefault();
+      fitToViewport();
+    } else if (e.key === "ArrowLeft") {
+      setPan((p) => ({ ...p, x: p.x + 40 }));
+    } else if (e.key === "ArrowRight") {
+      setPan((p) => ({ ...p, x: p.x - 40 }));
+    } else if (e.key === "ArrowUp") {
+      setPan((p) => ({ ...p, y: p.y + 40 }));
+    } else if (e.key === "ArrowDown") {
+      setPan((p) => ({ ...p, y: p.y - 40 }));
+    }
+  };
+
+  const applyStep = (node: LayoutNode, direction: -1 | 1, currentVal: number) => {
+    const { min, max } = node.asset.bounds;
+    const span = Math.max(1e-6, max - min);
+    const delta = Number((span / 50).toPrecision(3)) * direction;
+    const nextVal = Math.min(max, Math.max(min, Number((currentVal + delta).toFixed(4))));
+    const nextInterventions = { ...interventions, [node.id]: nextVal };
+    onChangeIntervention(node.id, nextVal);
+    onCommitWhatIf(nextInterventions);
+  };
+
   return (
-    <section className="schematic-canvas" aria-label="Causal P&ID schematic workspace">
-      <header className="canvas-hud-top">
-        <div className="hero-risk">
-          <div>
-            <span className="label-muted">Failure risk </span>
-            {hasInterventions && (
-              <span className="hero-risk__struck">{(baselineRisk * 100).toFixed(2)}% </span>
-            )}
-            <span
-              className={`hero-risk__number ${
-                activeRisk >= 0.2 ? "hero-risk__number--alert" : "hero-risk__number--safe"
-              }`}
-            >
-              {(activeRisk * 100).toFixed(2)}%
-            </span>
-          </div>
-          {activeYield !== null && (
-            <div>
-              <span className="label-muted">Yield </span>
-              <span className="measure">{activeYield.toFixed(1)}%</span>
-            </div>
-          )}
-          {tick && (
-            <span className="label-muted measure">
-              Tick {tick.tick_index}/{tick.total_ticks - 1} {tick.timestamp}
-            </span>
-          )}
-          {analyzing && <span className="chip chip--cool">Analyzing</span>}
-        </div>
-
-        <div className="segmented" role="group" aria-label="Diagnosis view mode">
-          <button
-            type="button"
-            className="segmented__btn"
-            data-tone="causal"
-            aria-pressed={!foilTestActive}
-            onClick={() => onToggleFoilMode(false)}
-          >
-            CausalTwin
-          </button>
-          <button
-            type="button"
-            className="segmented__btn"
-            data-tone="foil"
-            aria-pressed={foilTestActive}
-            disabled={!report}
-            onClick={() => onToggleFoilMode(true)}
-          >
-            Compare correlation foil
-          </button>
-        </div>
-      </header>
-
-      {foilTestActive && report && (
-        <div className="status-banner status-banner--warn" role="status">
-          <span>
-            XGBoost TreeSHAP foil targets {report.correlation_foil.top_correlated_label}: causal
-            relief {(report.correlation_foil.causal_relief_delta * 100).toFixed(1)}%, risk remains{" "}
-            <strong className="measure">
-              {(report.correlation_foil.predicted_risk_after_foil * 100).toFixed(2)}%
-            </strong>
-          </span>
-        </div>
-      )}
-
+    <section className="schematic-stage-shell" aria-label="Interactive process schematic">
       {viewMode === "schematic" ? (
-        <div className="schematic-svg-wrap">
-          <svg
-            className="pid-svg"
-            viewBox={`0 0 ${layout.width} ${layout.height}`}
-            style={{
-              minWidth: `${Math.round(layout.width * zoom)}px`,
-              minHeight: `${Math.round(layout.height * zoom)}px`,
-            }}
-            role="img"
-            aria-label={`Interactive causal schematic for ${manifest.factory_name}`}
+        <>
+          <div
+            ref={stageWrapRef}
+            className="schematic-stage-wrap"
+            data-panning={isPanning ? "true" : "false"}
+            tabIndex={0}
+            aria-label={`Interactive schematic canvas for ${manifest.factory_name}. Scroll or pinch to zoom, drag to pan.`}
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUp}
+            onPointerCancel={handlePointerUp}
+            onKeyDown={handleCanvasKeyDown}
           >
-            <defs>
-              <marker
-                id="pid-arrow-muted"
-                viewBox="0 0 10 10"
-                refX="8"
-                refY="5"
-                markerWidth="6"
-                markerHeight="6"
-                orient="auto-start-reverse"
+            <div
+              className="pid-transform-stage"
+              style={{
+                width: `${layout.width}px`,
+                height: `${layout.height}px`,
+                transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
+              }}
+            >
+              <svg
+                className="pid-svg-edges"
+                width={layout.width}
+                height={layout.height}
+                viewBox={`0 0 ${layout.width} ${layout.height}`}
+                aria-hidden="true"
               >
-                <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--color-rule)" />
-              </marker>
-              <marker
-                id="pid-arrow-causal"
-                viewBox="0 0 10 10"
-                refX="8"
-                refY="5"
-                markerWidth="6"
-                markerHeight="6"
-                orient="auto-start-reverse"
-              >
-                <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--color-accent-2)" />
-              </marker>
-            </defs>
-
-            {layout.edges.map((edge) => {
-              const d = buildPath(edge.points);
-              const mid =
-                edge.points[Math.floor(edge.points.length / 2)] ?? { x: 0, y: 0 };
-              const isCausal = edge.causalEdge?.status === "VERIFIED_CAUSAL";
-              const isAmbiguous = edge.causalEdge?.status === "AMBIGUOUS_MEC";
-              const dimClass = foilTestActive ? "pid-edge--dim" : "";
-              const edgeClass = isCausal
-                ? `pid-edge pid-edge--causal ${dimClass}`
-                : isAmbiguous
-                  ? `pid-edge pid-edge--ambiguous ${dimClass}`
-                  : `pid-edge ${dimClass}`;
-
-              return (
-                <g key={edge.key}>
-                  <path
-                    d={d}
-                    className={edgeClass}
-                    markerEnd={
-                      isCausal || isAmbiguous
-                        ? "url(#pid-arrow-causal)"
-                        : "url(#pid-arrow-muted)"
-                    }
-                  />
-                  {edge.causalEdge && !foilTestActive && (
-                    <g transform={`translate(${mid.x - 24}, ${mid.y - 10})`}>
-                      <rect width={48} height={18} className="pid-lag-bg" />
-                      <text x={24} y={13} textAnchor="middle" className="pid-lag-text">
-                        +{edge.causalEdge.lag} tick
-                      </text>
-                    </g>
-                  )}
-                </g>
-              );
-            })}
-
-            {layout.nodes.map((node) => {
-              const isSelected = selectedAssetId === node.id;
-              const isFault =
-                rootCauseIds.has(node.id) ||
-                (tick?.anomalous_assets.includes(node.id) ?? false);
-              const isTrap = suppressedIds.has(node.id);
-              const isCausal = causalEdgeNodeIds.has(node.id);
-
-              const stateClass = isSelected
-                ? "pid-node--selected"
-                : isTrap
-                  ? "pid-node--trap"
-                  : isFault
-                    ? "pid-node--fault"
-                    : isCausal
-                      ? "pid-node--causal"
-                      : "";
-
-              const factualVal =
-                tick?.values[node.id] ??
-                report?.scm_snapshot.factual_values[node.id] ??
-                node.asset.nominal_value;
-              const val =
-                interventions[node.id] ??
-                predictedState[node.id] ??
-                factualVal;
-              const z = tick?.z_scores[node.id] ?? 0;
-              const glyphKind = getIsaGlyphKind(node.asset.asset_type);
-
-              // ISA-101 Moving Analog Indicator geometry inside node (x=42..194, width=152)
-              const barX = 42;
-              const barY = 54;
-              const barW = 152;
-              const barH = 7;
-              const min = node.asset.bounds.min;
-              const max = node.asset.bounds.max;
-              const belowRatio =
-                node.asset.bounds.danger_below !== null
-                  ? clampRatio(node.asset.bounds.danger_below, min, max)
-                  : 0;
-              const aboveRatio =
-                node.asset.bounds.danger_above !== null
-                  ? clampRatio(node.asset.bounds.danger_above, min, max)
-                  : 1;
-              const needleX = barX + clampRatio(val, min, max) * barW;
-              const factualX = barX + clampRatio(factualVal, min, max) * barW;
-
-              return (
-                <g
-                  key={node.id}
-                  transform={`translate(${node.x}, ${node.y})`}
-                  className={`pid-node ${stateClass}`}
-                  role="button"
-                  tabIndex={0}
-                  aria-pressed={isSelected}
-                  aria-label={`${node.asset.label}, ${val.toFixed(2)} ${node.asset.unit}`}
-                  onClick={() => onSelectAsset(node.id)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      onSelectAsset(node.id);
-                    }
-                  }}
-                >
-                  <rect width={node.width} height={node.height} className="pid-node__box" />
-                  <IsaGlyph kind={glyphKind} x={10} y={14} />
-                  <text x={42} y={22} className="pid-node__label">
-                    {node.asset.label.slice(0, 22)}
-                  </text>
-                  <text x={42} y={40} className="pid-node__val">
-                    {val.toFixed(2)} {node.asset.unit}
-                  </text>
-
-                  <g data-testid={`mai-bar-${node.id}`} aria-hidden="true">
-                    <rect x={barX} y={barY} width={barW} height={barH} className="mai-rail" />
-                    {belowRatio > 0 && (
-                      <rect
-                        x={barX}
-                        y={barY}
-                        width={belowRatio * barW}
-                        height={barH}
-                        className="mai-danger"
-                      />
-                    )}
-                    {aboveRatio < 1 && (
-                      <rect
-                        x={barX + aboveRatio * barW}
-                        y={barY}
-                        width={(1 - aboveRatio) * barW}
-                        height={barH}
-                        className="mai-danger"
-                      />
-                    )}
-                    {hasInterventions && Math.abs(needleX - factualX) > 1 && (
-                      <rect
-                        x={factualX - 1}
-                        y={barY - 1}
-                        width={2}
-                        height={barH + 2}
-                        className="mai-target"
-                      />
-                    )}
-                    <rect
-                      x={needleX - 1.5}
-                      y={barY - 2}
-                      width={3}
-                      height={barH + 4}
-                      className={`mai-needle ${isFault ? "mai-needle--alert" : ""}`}
-                    />
-                  </g>
-
-                  <text
-                    x={42}
-                    y={76}
-                    className={`pid-node__meta ${
-                      isTrap
-                        ? "pid-node__meta--trap"
-                        : isFault
-                          ? "pid-node__meta--fault"
-                          : ""
-                    }`}
+                <defs>
+                  <marker
+                    id="pid-arrow-muted"
+                    viewBox="0 0 10 10"
+                    refX="8"
+                    refY="5"
+                    markerWidth="6"
+                    markerHeight="6"
+                    orient="auto-start-reverse"
                   >
-                    {isTrap
-                      ? "Suppressed 0% relief"
-                      : rootCauseIds.has(node.id)
-                        ? `Root cause | z ${z.toFixed(2)}`
-                        : `z ${z.toFixed(2)}`}
-                  </text>
-                </g>
-              );
-            })}
-          </svg>
-        </div>
+                    <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--color-rule)" />
+                  </marker>
+                  <marker
+                    id="pid-arrow-causal"
+                    viewBox="0 0 10 10"
+                    refX="8"
+                    refY="5"
+                    markerWidth="6"
+                    markerHeight="6"
+                    orient="auto-start-reverse"
+                  >
+                    <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--color-accent-2)" />
+                  </marker>
+                </defs>
+
+                {layout.edges.map((edge) => {
+                  const d = buildPath(edge.points);
+                  const mid =
+                    edge.points[Math.floor(edge.points.length / 2)] ?? { x: 0, y: 0 };
+                  const isCausal = edge.causalEdge?.status === "VERIFIED_CAUSAL";
+                  const isAmbiguous = edge.causalEdge?.status === "AMBIGUOUS_MEC";
+                  const isRippling =
+                    rippleActiveIds.has(edge.source) && rippleActiveIds.has(edge.target);
+                  const edgeClass = [
+                    "pid-edge",
+                    isCausal ? "pid-edge--causal" : isAmbiguous ? "pid-edge--ambiguous" : "",
+                    isRippling ? "pid-edge--ripple" : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" ");
+
+                  return (
+                    <g key={edge.key}>
+                      <path
+                        d={d}
+                        className={edgeClass}
+                        markerEnd={
+                          isCausal || isAmbiguous
+                            ? "url(#pid-arrow-causal)"
+                            : "url(#pid-arrow-muted)"
+                        }
+                      />
+                      {edge.causalEdge && (
+                        <g transform={`translate(${mid.x}, ${mid.y})`}>
+                          <rect
+                            x="-26"
+                            y="-10"
+                            width="52"
+                            height="18"
+                            className="pid-lag-bg"
+                          />
+                          <text
+                            x="0"
+                            y="3"
+                            textAnchor="middle"
+                            className="pid-lag-text"
+                          >
+                            +{edge.causalEdge.lag} step
+                          </text>
+                        </g>
+                      )}
+                    </g>
+                  );
+                })}
+              </svg>
+
+              <div
+                className="pid-html-layer"
+                style={{ width: `${layout.width}px`, height: `${layout.height}px` }}
+              >
+                {layout.nodes.map((node) => {
+                  const asset = node.asset;
+                  const factualVal =
+                    tick?.values[asset.id] ??
+                    report?.scm_snapshot.factual_values[asset.id] ??
+                    asset.nominal_value;
+                  const liveVal =
+                    interventions[asset.id] ?? predictedState[asset.id] ?? factualVal;
+                  const zScore = tick?.z_scores[asset.id] ?? 0;
+
+                  const isOverLimit =
+                    (asset.bounds.danger_above !== null &&
+                      liveVal >= asset.bounds.danger_above) ||
+                    (asset.bounds.danger_below !== null &&
+                      liveVal <= asset.bounds.danger_below);
+
+                  const isRoot = rootCauseIds.has(asset.id);
+                  const isTrap = suppressedIds.has(asset.id);
+                  const isSelected = selectedAssetId === asset.id;
+                  const isCausalNode = causalEdgeNodeIds.has(asset.id);
+                  const isActionable = ACTIONABLE_DOMAINS.has(asset.domain_type);
+                  const isTweaked = interventions[asset.id] !== undefined;
+
+                  const span = Math.max(1e-6, asset.bounds.max - asset.bounds.min);
+                  const sliderStep = Number((span / 200).toPrecision(3));
+
+                  const recommendedVal =
+                    baselineRisk >= 0.15
+                      ? report?.dispatch_actions.find((a) => a.asset_id === asset.id)
+                          ?.recommended_value ?? null
+                      : null;
+
+                  const targetPct =
+                    recommendedVal !== null
+                      ? Math.min(
+                          100,
+                          Math.max(0, ((recommendedVal - asset.bounds.min) / span) * 100)
+                        )
+                      : null;
+
+                  const dev = formatDeviationStatus(zScore, isOverLimit);
+                  const statusLabel = isRoot
+                    ? "Likely cause"
+                    : isTrap
+                      ? "Downstream alarm"
+                      : dev.label;
+
+                  const deltaVal = liveVal - factualVal;
+                  const showRippleBadge = rippleActiveIds.has(asset.id);
+                  const nodeOutgoing = outgoingLinks.filter((lnk) => lnk.source_asset_id === asset.id);
+
+                  const nodeClass = [
+                    "pid-html-node",
+                    isRoot || isOverLimit ? "pid-html-node--fault" : "",
+                    isSelected ? "pid-html-node--selected" : "",
+                    isCausalNode && !isRoot && !isTrap ? "pid-html-node--causal" : "",
+                    isTrap ? "pid-html-node--trap" : "",
+                    showRippleBadge ? "pid-html-node--ripple" : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" ");
+
+                  return (
+                    <div
+                      key={node.id}
+                      className={nodeClass}
+                      style={{
+                        left: `${node.x}px`,
+                        top: `${node.y}px`,
+                        width: `${node.width}px`,
+                        height: `${node.height}px`,
+                      }}
+                      role="button"
+                      tabIndex={0}
+                      aria-label={`${asset.label}, ${liveVal.toFixed(1)} ${asset.unit}, ${statusLabel}`}
+                      onClick={(e) => {
+                        if ((e.target as HTMLElement)?.closest("input, button")) return;
+                        onSelectAsset(asset.id);
+                      }}
+                      onKeyDown={(e) => {
+                        if ((e.target as HTMLElement)?.closest("input, button")) return;
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          onSelectAsset(asset.id);
+                        }
+                      }}
+                    >
+                      {showRippleBadge && (
+                        <span
+                          className={`ripple-badge measure ${isTweaked ? "ripple-badge--source" : ""}`}
+                          title={isTweaked ? "Intervened setpoint" : "Predicted downstream change"}
+                        >
+                          {deltaVal >= 0 ? "+" : ""}
+                          {deltaVal.toFixed(asset.bounds.max <= 2 ? 2 : 1)} {asset.unit}
+                        </span>
+                      )}
+                      <div className="pid-html-node__head">
+                        <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">
+                          <IsaGlyph kind={getIsaGlyphKind(asset.asset_type)} />
+                        </svg>
+                        <span className="pid-html-node__title" title={asset.label}>
+                          {asset.label}
+                        </span>
+                      </div>
+
+                      <div className="pid-html-node__readout">
+                        <span className="measure">
+                          {liveVal.toFixed(asset.bounds.max <= 2 ? 2 : 1)} {asset.unit}
+                        </span>
+                        <span
+                          className="pid-html-node__status"
+                          data-fault={isRoot || dev.isAbnormal ? "true" : "false"}
+                        >
+                          {statusLabel}
+                        </span>
+                      </div>
+
+                      {isActionable ? (
+                        <div
+                          className="pid-node-controls"
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <div className="pid-node-slider-wrap">
+                            {targetPct !== null && (
+                              <span
+                                className="pid-node-target-tick"
+                                style={{ left: `${targetPct}%` }}
+                                title={`Suggested target: ${recommendedVal?.toFixed(1)} ${asset.unit}`}
+                                aria-hidden="true"
+                              />
+                            )}
+                            <input
+                              type="range"
+                              className="pid-node-slider"
+                              min={asset.bounds.min}
+                              max={asset.bounds.max}
+                              step={sliderStep}
+                              value={liveVal}
+                              aria-label={`${asset.label} setpoint`}
+                              onChange={(e) =>
+                                onChangeIntervention(asset.id, Number(e.target.value))
+                              }
+                              onPointerUp={(e) => {
+                                const val = Number((e.target as HTMLInputElement).value);
+                                onCommitWhatIf({ ...interventions, [asset.id]: val });
+                              }}
+                              onKeyUp={(e) => {
+                                const val = Number((e.target as HTMLInputElement).value);
+                                onCommitWhatIf({ ...interventions, [asset.id]: val });
+                              }}
+                            />
+                          </div>
+                          <div className="pid-node-steppers">
+                            <span className="label-muted">
+                              {recommendedVal !== null
+                                ? `Target: ${recommendedVal.toFixed(1)}`
+                                : formatDomainLabel(asset.domain_type)}
+                            </span>
+                            <div className="pid-node-steppers__btns">
+                              <button
+                                type="button"
+                                className="pid-node-mini-btn"
+                                aria-label={`Decrease ${asset.label}`}
+                                onClick={() => applyStep(node, -1, liveVal)}
+                              >
+                                -
+                              </button>
+                              <button
+                                type="button"
+                                className="pid-node-mini-btn"
+                                aria-label={`Increase ${asset.label}`}
+                                onClick={() => applyStep(node, 1, liveVal)}
+                              >
+                                +
+                              </button>
+                              {isTweaked && (
+                                <button
+                                  type="button"
+                                  className="pid-node-mini-btn"
+                                  aria-label={`Reset ${asset.label}`}
+                                  onClick={() => onResetIntervention(asset.id)}
+                                >
+                                  Reset
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="pid-node-steppers">
+                          <span className="label-muted">
+                            {formatDomainLabel(asset.domain_type)}
+                          </span>
+                          <span className="label-muted measure">
+                            Nom {asset.nominal_value.toFixed(1)}
+                          </span>
+                        </div>
+                      )}
+
+                      {nodeOutgoing.length > 0 && (
+                        <div
+                          className="tie-exit-row"
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          {nodeOutgoing.map((lnk) => {
+                            const targetName = factoryNames[lnk.target_factory_id] ?? lnk.target_factory_id;
+                            const ld = linkDeltas[lnk.link_id];
+                            const hasLd = ld !== undefined && Math.abs(ld) >= 0.05;
+                            return (
+                              <button
+                                key={lnk.link_id}
+                                type="button"
+                                className="tie-exit-badge"
+                                onClick={() =>
+                                  onNavigateFactory?.(lnk.target_factory_id, lnk.target_asset_id)
+                                }
+                              >
+                                &rarr; {targetName}
+                                {hasLd ? ` (${ld >= 0 ? "+" : ""}${ld.toFixed(1)})` : ""}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          <div className="hud-zoom-controls hud-glass" role="group" aria-label="Zoom controls">
+            {analyzing && <span className="chip chip--cool">Updating</span>}
+            <button
+              type="button"
+              className="btn btn--sm"
+              aria-label="Zoom out schematic"
+              onClick={() => setZoom((z) => clampZoom(z - 0.15))}
+            >
+              -
+            </button>
+            <span className="label-muted measure" style={{ paddingInline: "6px" }}>
+              {Math.round(zoom * 100)}%
+            </span>
+            <button
+              type="button"
+              className="btn btn--sm"
+              aria-label="Zoom in schematic"
+              onClick={() => setZoom((z) => clampZoom(z + 0.15))}
+            >
+              +
+            </button>
+            <button type="button" className="btn btn--sm" onClick={fitToViewport}>
+              Fit All
+            </button>
+            <button type="button" className="btn btn--sm" onClick={resetZoom100}>
+              100%
+            </button>
+          </div>
+        </>
       ) : (
-        <div className="table-wrap">
+        <div className="table-wrap" style={{ padding: "var(--space-md)", overflow: "auto", height: "100%" }}>
           <table className="data-table">
             <thead>
               <tr>
                 <th>
-                  <button type="button" onClick={() => toggleSort("label")}>
-                    Asset {sortKey === "label" ? (sortDesc ? "v" : "^") : ""}
+                  <button type="button" className="btn btn--sm" onClick={() => toggleSort("label")}>
+                    Equipment
                   </button>
                 </th>
                 <th>
-                  <button type="button" onClick={() => toggleSort("stage")}>
-                    Stage {sortKey === "stage" ? (sortDesc ? "v" : "^") : ""}
+                  <button
+                    type="button"
+                    className="btn btn--sm"
+                    onClick={() => toggleSort("domain_type")}
+                  >
+                    Role
                   </button>
                 </th>
                 <th>
-                  <button type="button" onClick={() => toggleSort("value")}>
-                    Value {sortKey === "value" ? (sortDesc ? "v" : "^") : ""}
+                  <button type="button" className="btn btn--sm" onClick={() => toggleSort("stage")}>
+                    Stage
                   </button>
                 </th>
                 <th>
-                  <button type="button" onClick={() => toggleSort("z_score")}>
-                    Z-score {sortKey === "z_score" ? (sortDesc ? "v" : "^") : ""}
+                  <button type="button" className="btn btn--sm" onClick={() => toggleSort("value")}>
+                    Live value
                   </button>
                 </th>
                 <th>
-                  <button type="button" onClick={() => toggleSort("domain_type")}>
-                    Role {sortKey === "domain_type" ? (sortDesc ? "v" : "^") : ""}
+                  <button type="button" className="btn btn--sm" onClick={() => toggleSort("z_score")}>
+                    Status
                   </button>
                 </th>
               </tr>
             </thead>
             <tbody>
-              {sortedAssets.map((asset) => {
-                const val =
-                  interventions[asset.id] ??
-                  predictedState[asset.id] ??
-                  asset.nominal_value;
-                const z = tick?.z_scores[asset.id] ?? 0;
-                const isSelected = selectedAssetId === asset.id;
+              {sortedAssets.map((a) => {
+                const val = predictedState[a.id] ?? tick?.values[a.id] ?? a.nominal_value;
+                const z = tick?.z_scores[a.id] ?? 0;
+                const dev = formatDeviationStatus(z, false);
                 return (
                   <tr
-                    key={asset.id}
-                    aria-selected={isSelected}
-                    tabIndex={0}
-                    onClick={() => onSelectAsset(asset.id)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        onSelectAsset(asset.id);
-                      }
-                    }}
+                    key={a.id}
+                    aria-selected={selectedAssetId === a.id}
+                    onClick={() => onSelectAsset(a.id)}
                   >
-                    <td>{asset.label}</td>
-                    <td>{asset.stage}</td>
-                    <td className="num measure">
-                      {val.toFixed(2)} {asset.unit}
+                    <td>{a.label}</td>
+                    <td>{formatDomainLabel(a.domain_type)}</td>
+                    <td>{a.stage}</td>
+                    <td className="measure">
+                      {val.toFixed(2)} {a.unit}
                     </td>
-                    <td className="num measure">{z.toFixed(2)}</td>
-                    <td>{suppressedIds.has(asset.id) ? "Suppressed trap" : asset.domain_type}</td>
+                    <td>{dev.label}</td>
                   </tr>
                 );
               })}
@@ -463,67 +756,6 @@ export function PidCausalSchematic({
           </table>
         </div>
       )}
-
-      <footer className="canvas-hud-bottom">
-        <div className="segmented" role="group" aria-label="Canvas display format">
-          <button
-            type="button"
-            className="segmented__btn"
-            aria-pressed={viewMode === "schematic"}
-            onClick={() => setViewMode("schematic")}
-          >
-            P&amp;ID schematic
-          </button>
-          <button
-            type="button"
-            className="segmented__btn"
-            aria-pressed={viewMode === "table"}
-            onClick={() => setViewMode("table")}
-          >
-            Asset table
-          </button>
-        </div>
-
-        <div className="schematic-legend">
-          <span className="legend-item">
-            <span className="legend-swatch legend-swatch--fault" />
-            Fault or selected
-          </span>
-          <span className="legend-item">
-            <span className="legend-swatch legend-swatch--causal" />
-            Causal transfer
-          </span>
-          <span className="legend-item">
-            <span className="legend-swatch legend-swatch--trap" />
-            Suppressed trap
-          </span>
-        </div>
-
-        {viewMode === "schematic" && (
-          <div className="app-topbar__group">
-            <button
-              type="button"
-              className="btn btn--sm"
-              aria-label="Zoom out"
-              onClick={() => setZoom((z) => Math.max(0.6, Number((z - 0.15).toFixed(2))))}
-            >
-              -
-            </button>
-            <span className="label-muted measure">{Math.round(zoom * 100)}%</span>
-            <button
-              type="button"
-              className="btn btn--sm"
-              aria-label="Zoom in"
-              onClick={() => setZoom((z) => Math.min(1.8, Number((z + 0.15).toFixed(2))))}
-            >
-              +
-            </button>
-            <button type="button" className="btn btn--sm" onClick={() => setZoom(1)}>
-              Reset
-            </button>
-          </div>
-        )}
-      </footer>
     </section>
   );
 }

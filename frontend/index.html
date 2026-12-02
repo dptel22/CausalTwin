@@ -3,11 +3,19 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>CausalTwin: Causal Root-Cause and Counterfactual Control Room</title>
+    <title>CausalTwin: Process Root-Cause Simulator</title>
     <meta
       name="description"
-      content="Causal root-cause discovery, bounded SLSQP counterfactual recourse, and parallel SOP dispatch for industrial telemetry."
+      content="Interactive process schematic, root-cause diagnosis, safe setpoint simulation, and SOP work orders for industrial lines."
     />
+    <script>
+      try {
+        var t = localStorage.getItem("causaltwin-theme");
+        document.documentElement.dataset.theme = t === "light" ? "light" : "dark";
+      } catch (e) {
+        document.documentElement.dataset.theme = "dark";
+      }
+    </script>
     <link rel="preconnect" href="https://api.fontshare.com" crossorigin />
     <link rel="preconnect" href="https://fonts.googleapis.com" crossorigin />
     <link

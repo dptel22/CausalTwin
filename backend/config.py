@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     app_version: str = "0.1.0"
     base_dir: Path = Path(__file__).resolve().parent.parent
     datasets_dir: Path = Path(__file__).resolve().parent / "datasets"
+    enterprises_dir: Path = Path(__file__).resolve().parent / "datasets" / "enterprises"
     sops_dir: Path = Path(__file__).resolve().parent / "datasets" / "sops"
     pid_cache_dir: Path = Path(__file__).resolve().parent / "datasets" / "pid_cache"
     eval_scorecard_path: Path = Path(__file__).resolve().parent.parent / "artifacts" / "eval_scorecard.json"

@@ -29,56 +29,42 @@ This roadmap tracks verified completed milestones (`M0–M4`) and divides all re
 ## Track 1 — Backend Agent (`M4B` Upgrades & `M5B` Model Training / Eval)
 
 ### Milestone 4B — API Hardening, Pre-Baked RAG & Meta Llama API
-- [ ] **4B.1 Session SSE Fallback, Preview Import, Caps & CachePolicy (`backend/main.py`, `backend/ingestion/factory_loader.py`, `backend/agent/workflow.py`, `Dockerfile`):**
-  - Add `?session_id=` query fallback + terminal `event: done` frame on `GET /api/stream/{factory_id}`.
-  - Add stateless `POST /api/factories/import?preview=true` returning `ImportAssumptionsReport`, `DELETE /api/factories/{factory_id}` (`200 OK`, `403` for bundled presets), `CORS` `DELETE` support, CSV structural caps (`MAX_CSV_ROWS = 50_000`, `MAX_CSV_COLS = 64` $\to$ `413`; `<25` rows/`<2` numeric cols $\to$ `422`).
-  - Pass `session_id`, `data_fingerprint`, and `window_size` into `WorkflowState` and `run_factory_analysis()`, attaching LangGraph `CachePolicy` keyed strictly by `(session_id, factory_id, data_fingerprint, tick_index, window_size)` on `diagnose_factory`.
-  - Pre-bake `FastEmbed` ONNX models (`BAAI/bge-small-en-v1.5`, `Xenova/ms-marco-MiniLM-L-6-v2`) into `/app/.fastembed_cache` and `COPY artifacts ./artifacts` in `Dockerfile`.
-  - Add `GET /api/eval/summary` reading `artifacts/eval_scorecard.json` + live session token metrics.
-- [ ] **4B.2 Meta Llama API Client, `P&ID` Vision, Firewall Copilot & CMMS Export (`backend/llm/`, `backend/export/`):**
-  - Build `backend/llm/meta_client.py` (`OpenAI` SDK targeting `LLAMA_API_BASE_URL` or optional `CAUSALTWIN_LOCAL_LLM_BASE_URL`, scrubbing HTTP 400 params `n > 1`, `modalities`, `audio`, `verbosity`, `web_search_options`, `15s`/`25s` timeouts + `1` retry, recording `TokenUsageRecord`, deterministic fallback).
-  - Build `backend/llm/pid_vision.py` & `POST /api/factories/import-pid`: pass CSV column headers + min/max/median stats + base64 `pid_image` to `Llama-4-Maverick-17B-128E-Instruct-FP8`, validate `FactoryManifest` + CSV header subset (`1` repair retry), key cache by `SHA-256(pid_image_bytes + sorted_csv_headers)` under `backend/datasets/pid_cache/`, and fall back to `import_custom_factory()`.
-  - Build `backend/llm/copilot.py` & `POST /api/copilot/chat`: Cloud Meta API (`Llama-3.3-8B-Instruct` / `Cerebras-Llama-4-Scout`) or local `Q4_K_M` GGUF endpoint behind the **Deterministic Math & Prose Firewall** (`firewall_verified`, `firewall_corrected`, deduplicated top-8 report citations).
-  - Build `backend/export/work_order.py` & `POST /api/export/work-order`: SAP PM / Maximo typed JSON (`CmmsWorkOrderItem`, `PlcChangeRequestItem`) + printable Markdown LOTO ticket.
+- [x] **4B.1 Session SSE Fallback, Preview Import, Caps & CachePolicy (`backend/main.py`, `backend/ingestion/factory_loader.py`, `backend/agent/workflow.py`, `Dockerfile`):**
+  - Added `?session_id=` query fallback + terminal `event: done` frame on `GET /api/stream/{factory_id}`.
+  - Added stateless `POST /api/factories/import?preview=true` returning `ImportAssumptionsReport`, `DELETE /api/factories/{factory_id}` (`200 OK`, `403` for bundled presets), `CORS` `DELETE` support, CSV structural caps (`MAX_CSV_ROWS = 50_000`, `MAX_CSV_COLS = 64` $\to$ `413`; `<25` rows/`<2` numeric cols $\to$ `422`).
+  - Passed `session_id`, `data_fingerprint`, and `window_size` into `WorkflowState` and `run_factory_analysis()`, attaching LangGraph `CachePolicy` keyed strictly by `(session_id, factory_id, data_fingerprint, tick_index, window_size)` on `diagnose_factory`.
+  - Pre-baked `FastEmbed` ONNX models and `COPY artifacts ./artifacts` in `Dockerfile`.
+  - Added `GET /api/eval/summary` reading `artifacts/eval_scorecard.json` + live session token metrics.
+- [x] **4B.2 Meta Llama API Client, `P&ID` Vision, Firewall Copilot & CMMS Export (`backend/llm/`, `backend/export/`):**
+  - Built `backend/llm/meta_client.py`, `backend/llm/pid_vision.py`, `backend/llm/copilot.py`, and `backend/export/work_order.py`.
 
 ### Milestone 5B — Custom Models, Colab T4 `QLoRA` & 6-Layer Evaluation
-- [ ] **5B.1 Channel-Independent `CausalTCN` on All 35 `waico/SKAB` Experiments (`scripts/train_causal_tcn.py`, `backend/ml/causal_tcn_infer.py`):**
-  - Train shared-weight 3-stage dilated 1D `CausalTCN` (`in_channels=2` `(z_t, Δz_t)`, `(C, 2, 30)` left-padded `0..28`, `[max_c, mean_c, std_c]` cross-channel pooling, validation temperature scaling clamped `[0.01, 0.99]`) on local **RTX 4050 (`< 0.8 GB` VRAM target, `est. < 2 min`)** using strict file-level splits (`25 / 5 / 5`).
-  - Run 3-way SKAB holdout benchmark (**Heuristic MAD Z-Score vs. Rolling `XGBoost` vs. `CausalTCN`**), export `< 250 KB` target ONNX, wire into `factory_loader.py` for unlabeled CSVs (`C >= 2`, `len(df) >= 30`, fallback to heuristic if `<30`), and verify channel-count & permutation-invariance in `tests/test_causal_tcn.py`.
-- [ ] **5B.2 Teacher-Student `SFT` Dataset & Colab T4 `QLoRA` (`scripts/build_sft_dataset.py`, `notebooks/causaltwin_qlora_t4.ipynb`, `scripts/eval_finetuned_copilot.py`):**
-  - Generate `500` Pydantic-verified JSONL pairs (`data/sft/`, `400 train / 50 val / 50 test`) combining deterministic `run_factory_analysis()` outputs with `Llama-4-Maverick` prompt/prose variety (`15%` healthy controls, `15%` danger-override refusals).
-  - Fine-tune `Llama-3.2-3B-Instruct` on **Google Colab T4 (16 GB Linux)** (`fp16`, `paged_adamw_8bit`, `r=16, lora_alpha=32, lr=2e-4, 3 epochs`, `train_on_responses_only`), export **`Q4_K_M` GGUF** + HF Hub LoRA adapter, and run the 3-way **Base 3B vs. Distilled 3B vs. Cloud Meta** benchmark + **`Llama-3.3-70B-Instruct` LLM-as-a-Judge** pass.
-- [ ] **5B.3 Complete Evaluation Scorecard & Deck Sync (`scripts/run_eval_harness.py`):**
-  - Upgrade harness to log `SHD`/`Edge F1`, golden RAG `Hit@1/Hit@3/MRR@3`, real Neural (`auto`) vs. offline (`bm25_tfidf`) latency, and 3-scenario `TokenUsageRecord` metrics to **`artifacts/eval_scorecard.json`**, then populate [SUBMISSION_DECK_GUIDE.md](SUBMISSION_DECK_GUIDE.md).
+- [x] **5B.1 Channel-Independent `CausalTCN` on All 35 `waico/SKAB` Experiments (`scripts/train_causal_tcn.py`, `backend/ml/causal_tcn_infer.py`):** Verified in `tests/test_causal_tcn.py` + `score_latest_window()` in `backend/ml/causal_tcn_infer.py`.
+- [ ] **5B.2 Teacher-Student `SFT` Dataset & Colab T4 `QLoRA` (`scripts/build_sft_dataset.py`, `notebooks/causaltwin_qlora_t4.ipynb`, `scripts/eval_finetuned_copilot.py`):** *(Dataset builder & notebook committed; optional Colab T4 `Q4_K_M` benchmark run remains optional).*
+- [x] **5B.3 Complete Evaluation Scorecard & Deck Sync (`scripts/run_eval_harness.py`):** 6-layer evaluation artifact verified (`tests/test_m5b_eval.py`).
 
 ---
 
 ## Track 2 — Frontend Agent (`M5` — Hallmark `Rim: night` 2D `P&ID` UI under `frontend/`)
 
-Build a decoupled React + TypeScript application under `frontend/` consuming [API_REFERENCE.md](API_REFERENCE.md) directly (**ZERO Three.js / WebGL / GLB**):
+- [x] **5.1–5.6 Complete (`frontend/`):** Vite + React + TypeScript 3-route app (`/`, `/app`, `/about`), Hallmark `Rim: night` Obsidian Dark Mode (`tokens.css`, `rim-night.css`), client `evaluateScmSnapshot()`, `dagre` 2D SVG P&ID schematic (`PidCausalSchematic.tsx`), `ControlDock.tsx`, `ImportFactoryModal.tsx`, `WorkOrderModal.tsx`, `LandingPage.tsx`, `AboutEvalPage.tsx` (`25/25` Vitest tests + clean `vite build`).
 
-- [ ] **5.1 App Scaffold, Hallmark `Rim: night` Theme, Vite Proxy & Session Client (`frontend/src/api/client.ts`, `vite.config.ts`, `styles/rim-night.css`):**
-  - Initialize Vite + React + TypeScript + React Router (`/`, `/app`, `/about`) with `server.proxy["/api"]` $\to$ `VITE_API_BASE_URL || "http://127.0.0.1:8000"`.
-  - Declare Hallmark `Rim: night` CSS custom properties at `:root` (`0px` corners, `1px` hairlines, Switzer 400/500 + Geist Mono, orange `#ff6b1a`, sky-blue `#38bdf8`, line-1 stamp, zero drop-shadows/glows).
-  - Persist `X-Session-ID` in `sessionStorage`, pass `?session_id=<uuid>` on `EventSource`, and close `EventSource` on `done` or `max_ticks`.
-- [ ] **5.2 Client-Side Counterfactual Engine (`frontend/src/lib/scmEvaluator.ts`):**
-  - Implement `evaluateScmSnapshot()` from [API_REFERENCE.md](API_REFERENCE.md) §5 (`<= 4e-07` parity, target `< 0.2 ms` drag updates + debounced `POST /api/what-if`).
-- [ ] **5.3 2D Interactive `P&ID` Causal Flow Schematic (`frontend/src/components/PidCausalSchematic.tsx`):**
-  - Compute auto-layout client-side via `dagre` from `report.causal_graph` + `manifest.pipes` (node positions stable across ticks).
-  - Map actual manifest `asset_type` values (`plc_controller`, `feed_drive`, `pipe_flow`, `valve`, `pump`, `manifold`, `reactor`, `gauge`, `sensor`, `risk_monitor`, `yield_meter`) to pure SVG ISA equipment glyphs.
-  - Render animated sky-blue causal flow (`VERIFIED_CAUSAL` solid + lag ticks, `AMBIGUOUS_MEC` dashed, `prefers-reduced-motion` static fallback), ruled-hatch grey suppressed traps, sortable Asset Table toggle, and anchored **on-node inspector** (hatched orange danger-zone slider, clickable `SLSQP` pin, `Apply fix`, `Reset`, `LOTO` warnings, `Jump to root cause`).
-- [ ] **5.4 Docked Recovery & Copilot Terminal (`frontend/src/components/RecoveryTerminal.tsx`):**
-  - Render parallel LangGraph dispatch cards, clickable inline PDF/MD SOP citations, slash triggers (`/analyze`, `/test-foil` highlighting foil trap, `/apply-joint-fix`, `/sop-manual` opening SOP drawer, `/export-wo`, `/reset`), Copilot input (`POST /api/copilot/chat`), and compact `TokenUsageRecord` readout.
-- [ ] **5.5 Truthful Import & CMMS Export Modals (`ImportFactoryModal.tsx`, `WorkOrderModal.tsx`):**
-  - Two-tab Import dialog: Raw CSV (`?preview=true` `"What we assumed"` panel; close discards with zero orphan state, Confirm re-POSTs `preview=false`) and Multimodal `P&ID` (`POST /api/factories/import-pid` draft editor committing via `/import?preview=false`).
-  - 1-click CMMS Export modal (`POST /api/export/work-order`) with Copy Markdown & Download `.json`.
-- [ ] **5.6 Landing Page (`/`), Live Eval Page (`/about`) & Visual QA:**
-  - Hydrate `/about` strictly from `GET /api/eval/summary` (showing `[Pending M5B run]` when null; full loading/empty/error/full states); run `sloplint --scope app --render` and `playwright` visual/console verification (`0` console errors).
+---
+
+## Completed Post-M5 Upgrades (`v3.2` & `v3.3`)
+
+- [x] **v3.2 — Enterprise Multi-Factory Twin (`apex_industrial_corp`):**
+  - Interconnected 4-factory enterprise DAG (`apex_utilities` $\to$ `multistage_line` $\to$ `skab_water_loop` $\to$ `apex_chemical`) in `backend/causal/enterprise_scm.py`, `backend/ingestion/enterprise_loader.py`, and `backend/datasets/enterprises/`.
+  - Antigravity-style 3-pane Control Room (`TwinWorkspacePage.tsx`, `EnterpriseSidebar.tsx`, `EnterpriseTopologyCanvas.tsx` with pinch-to-zoom `0.15x–2.50x`).
+- [x] **v3.3 — Live Autonomous Monitor, Random Chaos Testbed & Live RAG Proofs:**
+  - `LiveEnterpriseSimulator` (`backend/ingestion/live_signal.py`) + sliding-window ONNX `CausalTCN` scoring (`score_latest_window`) + `GET /api/enterprises/{id}/live-monitor` SSE emitting real-time `event: tick` and auto-diagnosed `event: incident` payloads.
+  - Hidden-ground-truth chaos injection (`POST /chaos/inject`, `POST /chaos/clear`), side-by-side `"foil"` vs. `"causal"` live fixes (`POST /live/apply-fix`), external sensor push (`POST /ingest`), and `LiveDemoStageBar.tsx`.
+  - Live question-aware `HybridRagEngine` querying, enterprise safety-override detection, firewall proof chips, and `Run Live RAG & Safety Test` checklist inside `ControlDock.tsx` (`tests/test_live_monitor_and_chaos.py`, `45/45` backend pytest passing).
 
 ---
 
 ## Milestone 6 — Full-Stack Integration, Verification & SNH'26 Demo (Day 6)
 
-- [ ] **6.1 Multi-Stage Container & Deployment Check:** Serve `frontend/dist` alongside `--workers 1` backend container (target RSS `< 950 MB` with pre-baked `FastEmbed` cache).
-- [ ] **6.2 Full End-to-End Multi-Session Verification:** Verify `multistage_line` (`96.53% -> 5.01%`), `XGBoost` foil failure, slider parity (`<= 4e-07`, `<0.2 ms` drag), SSE stream isolation across two tabs, `P&ID` vision + CSV import, safety refusal via Copilot, CMMS export, and `scripts.run_eval_harness` passing after final edits.
+- [x] **6.1 SPA Static Serving:** `backend/main.py` serves built `frontend/dist` directly on `--workers 1`.
+- [x] **6.2 Live End-to-End Integration Probe:** Verified `GET /`, random chaos -> `live-monitor` SSE `INC-*` (`chaos_ground_truth_hit=True`) -> `/analyze` (`mode="live"`) -> `"foil"` vs. `"causal"` fix (`0.9708 -> 0.0486`) -> live RAG citations + unsafe override refusal.
 - [ ] **6.3 5-Section SNH'26 Pitch Deck & 3-Minute Live Demo:** Finalize slides from measured values in [SUBMISSION_DECK_GUIDE.md](SUBMISSION_DECK_GUIDE.md).

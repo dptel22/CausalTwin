@@ -1,0 +1,116 @@
+{
+  "factory_id": "apex_utilities",
+  "factory_name": "Power & Steam Utilities (HAI Boiler + Turbine)",
+  "description": "Emerson Ovation boiler feedwater loop coupled to a GE Mark VIe steam turbine generator supplying plant power and HP steam.",
+  "target_metric": "failure_risk",
+  "sampling_interval_sec": 1.0,
+  "assets": [
+    {
+      "id": "Feedwater_Valve_Pos",
+      "label": "Boiler Feedwater Valve",
+      "csv_column": "Feedwater_Valve_Pos",
+      "asset_type": "valve",
+      "domain_type": "SOFTWARE_PLC_CONTROL",
+      "stage": "start",
+      "unit": "%",
+      "bounds": { "min": 20.0, "max": 95.0, "danger_below": 35.0 },
+      "nominal_value": 60.0,
+      "position_3d": [-6.0, 0.0, -1.0]
+    },
+    {
+      "id": "Boiler_Drum_Level",
+      "label": "Boiler Drum Water Level",
+      "csv_column": "Boiler_Drum_Level",
+      "asset_type": "reactor",
+      "domain_type": "OBSERVABLE_ONLY",
+      "stage": "start",
+      "unit": "%",
+      "bounds": { "min": 15.0, "max": 90.0, "danger_below": 30.0 },
+      "nominal_value": 55.0,
+      "position_3d": [-3.5, 0.0, -1.0]
+    },
+    {
+      "id": "Steam_Header_Temp",
+      "label": "HP Steam Header Temp",
+      "csv_column": "Steam_Header_Temp",
+      "asset_type": "pipe_flow",
+      "domain_type": "OBSERVABLE_ONLY",
+      "stage": "middle",
+      "unit": "°C",
+      "bounds": { "min": 320.0, "max": 520.0, "danger_above": 465.0 },
+      "nominal_value": 410.0,
+      "position_3d": [-1.0, 0.0, -1.0]
+    },
+    {
+      "id": "Steam_Header_Pressure",
+      "label": "HP Steam Header Pressure",
+      "csv_column": "Steam_Header_Pressure",
+      "asset_type": "manifold",
+      "domain_type": "OBSERVABLE_ONLY",
+      "stage": "middle",
+      "unit": "bar",
+      "bounds": { "min": 20.0, "max": 65.0, "danger_above": 55.0 },
+      "nominal_value": 42.0,
+      "position_3d": [1.5, 0.0, -1.0]
+    },
+    {
+      "id": "Turbine_Inlet_Valve",
+      "label": "Turbine Governor Valve",
+      "csv_column": "Turbine_Inlet_Valve",
+      "asset_type": "valve",
+      "domain_type": "PROCESS_OPTIMIZATION",
+      "stage": "middle",
+      "unit": "%",
+      "bounds": { "min": 20.0, "max": 95.0, "danger_below": 35.0 },
+      "nominal_value": 65.0,
+      "position_3d": [-1.0, 0.0, 1.5]
+    },
+    {
+      "id": "Turbine_Power_MW",
+      "label": "Turbine Power Output",
+      "csv_column": "Turbine_Power_MW",
+      "asset_type": "pump",
+      "domain_type": "OBSERVABLE_ONLY",
+      "stage": "end",
+      "unit": "MW",
+      "bounds": { "min": 15.0, "max": 75.0, "danger_below": 32.0 },
+      "nominal_value": 48.0,
+      "position_3d": [1.5, 0.0, 1.5]
+    },
+    {
+      "id": "Turbine_Bearing_Vib",
+      "label": "Turbine Bearing Vibration",
+      "csv_column": "Turbine_Bearing_Vib",
+      "asset_type": "gauge",
+      "domain_type": "SYMPTOM_TRAP",
+      "stage": "end",
+      "unit": "mm/s",
+      "bounds": { "min": 0.2, "max": 9.0, "danger_above": 5.5 },
+      "nominal_value": 1.8,
+      "position_3d": [4.0, 0.0, 1.5]
+    },
+    {
+      "id": "failure_risk",
+      "label": "Utilities Trip Risk",
+      "csv_column": "failure_risk",
+      "asset_type": "risk_monitor",
+      "domain_type": "TARGET_METRIC",
+      "stage": "end",
+      "unit": "prob",
+      "bounds": { "min": 0.0, "max": 1.0, "danger_above": 0.25 },
+      "nominal_value": 0.03,
+      "position_3d": [4.5, 0.0, 0.0]
+    }
+  ],
+  "pipes": [
+    ["Feedwater_Valve_Pos", "Boiler_Drum_Level"],
+    ["Boiler_Drum_Level", "Steam_Header_Temp"],
+    ["Steam_Header_Temp", "Steam_Header_Pressure"],
+    ["Steam_Header_Temp", "Turbine_Bearing_Vib"],
+    ["Steam_Header_Pressure", "failure_risk"],
+    ["Turbine_Inlet_Valve", "Turbine_Power_MW"],
+    ["Turbine_Power_MW", "failure_risk"]
+  ],
+  "sop_docs": ["apex_utilities_sop.md"],
+  "is_auto_inferred": false
+}

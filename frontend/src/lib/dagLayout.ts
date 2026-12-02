@@ -27,8 +27,8 @@ export interface PidLayoutResult {
   edges: LayoutEdge[];
 }
 
-export const NODE_WIDTH = 208;
-export const NODE_HEIGHT = 86;
+export const NODE_WIDTH = 268;
+export const NODE_HEIGHT = 122;
 
 export function getIsaGlyphKind(assetType: string): IsaGlyphKind {
   switch (assetType) {
@@ -55,7 +55,9 @@ export function getIsaGlyphKind(assetType: string): IsaGlyphKind {
 
 export function resolveDefaultFaultTick(factoryId: string, totalTicks: number): number {
   if (totalTicks <= 1) return 0;
-  if (factoryId === "multistage_line") return Math.min(totalTicks - 1, 350);
+  if (factoryId === "multistage_line" || factoryId === "apex_utilities" || factoryId === "apex_chemical") {
+    return Math.min(totalTicks - 1, 350);
+  }
   if (factoryId === "skab_water_loop") return Math.min(totalTicks - 1, 650);
   return Math.min(totalTicks - 1, Math.floor(totalTicks * 0.75));
 }

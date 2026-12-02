@@ -1,0 +1,116 @@
+{
+  "factory_id": "apex_chemical",
+  "factory_name": "Chemical Processing (TEP Reactor + Separator)",
+  "description": "Continuous exothermic reactor, condenser, and vapor-liquid separator unit producing processed feedstock for downstream assembly.",
+  "target_metric": "failure_risk",
+  "sampling_interval_sec": 1.0,
+  "assets": [
+    {
+      "id": "Reactor_Cooling_Valve",
+      "label": "Reactor Cooling Water Valve",
+      "csv_column": "Reactor_Cooling_Valve",
+      "asset_type": "valve",
+      "domain_type": "SOFTWARE_PLC_CONTROL",
+      "stage": "start",
+      "unit": "%",
+      "bounds": { "min": 15.0, "max": 95.0, "danger_below": 35.0 },
+      "nominal_value": 62.0,
+      "position_3d": [-6.0, 0.0, -1.0]
+    },
+    {
+      "id": "Coolant_Flow_Rate",
+      "label": "Reactor Coolant Flow",
+      "csv_column": "Coolant_Flow_Rate",
+      "asset_type": "pipe_flow",
+      "domain_type": "OBSERVABLE_ONLY",
+      "stage": "start",
+      "unit": "L/min",
+      "bounds": { "min": 50.0, "max": 180.0, "danger_below": 80.0 },
+      "nominal_value": 120.0,
+      "position_3d": [-3.5, 0.0, -1.0]
+    },
+    {
+      "id": "Reactor_Feed_Temp",
+      "label": "Reactor Feed Temperature",
+      "csv_column": "Reactor_Feed_Temp",
+      "asset_type": "pipe_flow",
+      "domain_type": "PROCESS_OPTIMIZATION",
+      "stage": "start",
+      "unit": "°C",
+      "bounds": { "min": 80.0, "max": 175.0, "danger_above": 145.0 },
+      "nominal_value": 115.0,
+      "position_3d": [-3.5, 0.0, 1.5]
+    },
+    {
+      "id": "Reactor_Core_Temp",
+      "label": "Reactor Core Temperature",
+      "csv_column": "Reactor_Core_Temp",
+      "asset_type": "reactor",
+      "domain_type": "OBSERVABLE_ONLY",
+      "stage": "middle",
+      "unit": "°C",
+      "bounds": { "min": 90.0, "max": 190.0, "danger_above": 155.0 },
+      "nominal_value": 125.0,
+      "position_3d": [-0.5, 0.0, 0.0]
+    },
+    {
+      "id": "Condenser_Pressure",
+      "label": "Condenser Overhead Pressure",
+      "csv_column": "Condenser_Pressure",
+      "asset_type": "manifold",
+      "domain_type": "OBSERVABLE_ONLY",
+      "stage": "middle",
+      "unit": "kPa",
+      "bounds": { "min": 2200.0, "max": 3400.0, "danger_above": 3050.0 },
+      "nominal_value": 2700.0,
+      "position_3d": [2.0, 0.0, -1.0]
+    },
+    {
+      "id": "Separator_Level",
+      "label": "Separator Liquid Level",
+      "csv_column": "Separator_Level",
+      "asset_type": "gauge",
+      "domain_type": "SYMPTOM_TRAP",
+      "stage": "end",
+      "unit": "%",
+      "bounds": { "min": 15.0, "max": 90.0, "danger_above": 78.0 },
+      "nominal_value": 50.0,
+      "position_3d": [4.5, 0.0, -1.5]
+    },
+    {
+      "id": "Processed_Feed_Flow",
+      "label": "Processed Feedstock Flow",
+      "csv_column": "Processed_Feed_Flow",
+      "asset_type": "pipe_flow",
+      "domain_type": "OBSERVABLE_ONLY",
+      "stage": "end",
+      "unit": "L/min",
+      "bounds": { "min": 10.0, "max": 40.0, "danger_below": 16.0 },
+      "nominal_value": 25.0,
+      "position_3d": [2.0, 0.0, 1.5]
+    },
+    {
+      "id": "failure_risk",
+      "label": "Reactor Runaway Risk",
+      "csv_column": "failure_risk",
+      "asset_type": "risk_monitor",
+      "domain_type": "TARGET_METRIC",
+      "stage": "end",
+      "unit": "prob",
+      "bounds": { "min": 0.0, "max": 1.0, "danger_above": 0.25 },
+      "nominal_value": 0.03,
+      "position_3d": [4.5, 0.0, 1.0]
+    }
+  ],
+  "pipes": [
+    ["Reactor_Cooling_Valve", "Coolant_Flow_Rate"],
+    ["Coolant_Flow_Rate", "Reactor_Core_Temp"],
+    ["Reactor_Feed_Temp", "Reactor_Core_Temp"],
+    ["Reactor_Core_Temp", "Condenser_Pressure"],
+    ["Reactor_Core_Temp", "Processed_Feed_Flow"],
+    ["Condenser_Pressure", "Separator_Level"],
+    ["Condenser_Pressure", "failure_risk"]
+  ],
+  "sop_docs": ["apex_chemical_sop.md"],
+  "is_auto_inferred": false
+}

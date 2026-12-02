@@ -50,15 +50,15 @@
   --z-toast: 500;
   --z-tooltip: 600;
 
-  --color-paper: oklch(9% 0.008 75);
-  --color-paper-2: oklch(12.5% 0.009 75);
-  --color-paper-3: oklch(6.5% 0.007 75);
-  --color-ink: oklch(94% 0.010 80);
-  --color-ink-2: oklch(84% 0.011 80);
-  --color-muted: oklch(68% 0.012 80);
-  --color-muted-2: oklch(50% 0.010 80);
-  --color-rule: oklch(25% 0.010 78);
-  --color-rule-2: oklch(16% 0.009 78);
+  --color-paper: #16191f;
+  --color-paper-2: #1e222a;
+  --color-paper-3: #0f1115;
+  --color-ink: #eef1f6;
+  --color-ink-2: #c4cddb;
+  --color-muted: #8b95a8;
+  --color-muted-2: #6d778a;
+  --color-rule: #2a2f3a;
+  --color-rule-2: #222630;
   --color-accent: oklch(72% 0.17 45);
   --color-accent-ink: oklch(10% 0.02 45);
   --color-accent-2: oklch(74% 0.12 250);
@@ -90,10 +90,37 @@
   --font-body: var(--font-display);
   --font-outlier: "Geist Mono", ui-monospace, monospace;
 
-  --radius-card: 0;
-  --radius-pill: 0;
+  --radius-card: 6px;
+  --radius-pill: 4px;
   --rule-hair: 1px;
   --shadow-card: none;
   --tracking-display: -0.04em;
   --display-weight: 500;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --color-paper: oklch(95.5% 0.008 245);
+  --color-paper-2: oklch(98% 0.006 245);
+  --color-paper-3: oklch(92.5% 0.010 245);
+  --color-ink: oklch(18% 0.015 250);
+  --color-ink-2: oklch(32% 0.015 250);
+  --color-muted: oklch(44% 0.014 250);
+  --color-muted-2: oklch(54% 0.012 250);
+  --color-rule: oklch(80% 0.012 245);
+  --color-rule-2: oklch(88% 0.010 245);
+  --color-accent: oklch(50% 0.17 38);
+  --color-accent-ink: oklch(98% 0.006 245);
+  --color-accent-2: oklch(46% 0.15 250);
+  --color-focus: oklch(48% 0.17 38);
+  --color-error: oklch(48% 0.18 27);
+  --color-success: oklch(46% 0.14 150);
+
+  --color-accent-soft: color-mix(in oklab, var(--color-accent) 14%, var(--color-paper-2));
+  --color-accent-2-soft: color-mix(in oklab, var(--color-accent-2) 12%, var(--color-paper-2));
+  --color-error-soft: color-mix(in oklab, var(--color-error) 14%, var(--color-paper-2));
+  --color-success-soft: color-mix(in oklab, var(--color-success) 14%, var(--color-paper-2));
+  --color-dock-glass: color-mix(in oklab, var(--color-paper-2) 86%, transparent);
+  --color-safe-band: color-mix(in oklab, var(--color-accent-2) 16%, var(--color-paper-3));
+  --color-backdrop: color-mix(in oklab, var(--color-ink) 32%, transparent);
 }

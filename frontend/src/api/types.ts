@@ -85,6 +85,7 @@ export interface TelemetryTick {
   anomalous_assets: string[];
   is_fault_active: boolean;
   failure_risk: number;
+  recent_values?: Record<string, number[]>;
 }
 
 export interface AnalyzeRequest {
@@ -279,6 +280,8 @@ export interface CopilotChatRequest {
   window_size?: number;
   message: string;
   model_preference?: "auto" | "cloud_meta" | "local_gguf" | "deterministic";
+  mode?: "historical" | "live";
+  enterprise_id?: string | null;
 }
 
 export interface CopilotChatResponse {
@@ -420,4 +423,175 @@ export interface EvalSummaryResponse {
   };
   measured_at_iso: string | null;
   rag_mode_active: string;
+}
+
+export interface InterSystemLink {
+  link_id: string;
+  label: string;
+  source_factory_id: string;
+  source_asset_id: string;
+  target_factory_id: string;
+  target_asset_id: string;
+  coupling_type: "mass_flow" | "thermal" | "electrical" | "control_signal";
+  gain: number;
+  lag_ticks: number;
+}
+
+export interface EnterpriseManifest {
+  enterprise_id: string;
+  enterprise_name: string;
+  industry: string;
+  description: string;
+  factory_ids: string[];
+  factory_roles: Record<string, string>;
+  tick_offsets: Record<string, number>;
+  inter_system_links: InterSystemLink[];
+  topo_order: string[];
+}
+
+export interface EnterpriseFactorySummary {
+  factory_id: string;
+  factory_name: string;
+  role: string;
+  description: string;
+  asset_count: number;
+  target_metric: string;
+  is_custom: boolean;
+}
+
+export interface EnterpriseListResponse {
+  session_id: string;
+  enterprises: EnterpriseManifest[];
+  factory_summaries: Record<string, EnterpriseFactorySummary>;
+}
+
+export interface EnterpriseDetailResponse {
+  enterprise: EnterpriseManifest;
+  manifests: Record<string, FactoryManifest>;
+}
+
+export interface EnterpriseTick {
+  enterprise_id: string;
+  tick_index: number;
+  total_ticks: number;
+  overall_risk: number;
+  systems: Record<string, TelemetryTick>;
+}
+
+export interface CrossFactoryCascade {
+  link_id: string;
+  label: string;
+  source_factory_id: string;
+  source_asset_id: string;
+  target_factory_id: string;
+  target_asset_id: string;
+  coupling_type: string;
+  source_risk: number;
+  target_risk: number;
+  gain: number;
+}
+
+export interface EnterpriseAnalysisReport {
+  enterprise_id: string;
+  tick_index: number;
+  overall_risk: number;
+  primary_root_factory_id: string | null;
+  primary_root_asset_id: string | null;
+  system_reports: Record<string, FactoryAnalysisReport>;
+  inter_system_links: InterSystemLink[];
+  active_cascades: CrossFactoryCascade[];
+}
+
+export interface EnterpriseWhatIfRequest {
+  tick_index?: number | null;
+  window_size?: number;
+  interventions: Record<string, Record<string, number>>;
+}
+
+export interface EnterpriseWhatIfResult {
+  enterprise_id: string;
+  tick_index: number;
+  overall_risk: number;
+  predicted_states: Record<string, Record<string, number>>;
+  predicted_risks: Record<string, number>;
+  link_deltas: Record<string, number>;
+  safety_violations: Record<string, string[]>;
+}
+
+export interface AttachSystemRequest {
+  factory_id: string;
+  role?: string;
+  tick_offset?: number;
+  links?: InterSystemLink[];
+}
+
+export interface LiveIngestRequest {
+  factory_id: string;
+  values: Record<string, number>;
+}
+
+export interface ChaosInjectRequest {
+  mode?: "random" | "targeted";
+  factory_id?: string | null;
+  asset_id?: string | null;
+  severity?: number;
+}
+
+export interface ChaosFaultState {
+  active: boolean;
+  scenario_name: string;
+  injected_factory_id: string | null;
+  injected_asset_ids: string[];
+  injected_at_tick: number;
+  revealed: boolean;
+}
+
+export interface LiveApplyFixRequest {
+  strategy: "foil" | "causal";
+  factory_id?: string | null;
+}
+
+export interface LiveApplyFixResponse {
+  strategy: "foil" | "causal";
+  factory_id: string;
+  applied_interventions: Record<string, number>;
+  physically_actuatable: boolean;
+  risk_before: number;
+  risk_after: number;
+  overall_risk_after: number;
+  summary: string;
+}
+
+export interface AutonomousIncidentReport {
+  incident_id: string;
+  status: "DETECTED" | "DIAGNOSED" | "FOIL_TESTED" | "REMEDIATED";
+  detected_at_tick: number;
+  detection_latency_ticks: number | null;
+  triggered_by: "failure_risk" | "causal_tcn_onnx";
+  diagnosed_root_factory_id: string | null;
+  diagnosed_root_asset_id: string | null;
+  diagnosed_root_label: string | null;
+  chaos_ground_truth_hit: boolean | null;
+  chaos_expected_factory_id: string | null;
+  chaos_expected_asset_ids: string[];
+  baseline_risk: number;
+  overall_risk: number;
+  foil_asset_label: string;
+  foil_relief_pct: number;
+  causal_relief_pct: number;
+  summary: string;
+  citations: RagCitation[];
+  timestamp: string;
+}
+
+export interface LiveEnterpriseTick {
+  enterprise_id: string;
+  live_tick: number;
+  overall_risk: number;
+  agent_state: "MONITORING" | "ANOMALY_DETECTED" | "DIAGNOSING" | "ACTION_READY" | "RESOLVED";
+  tcn_scores: Record<string, number>;
+  systems: Record<string, TelemetryTick>;
+  chaos_state: ChaosFaultState;
+  latest_incident: AutonomousIncidentReport | null;
+  incident_log: AutonomousIncidentReport[];
 }

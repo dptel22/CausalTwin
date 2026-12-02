@@ -3,7 +3,7 @@
 Base URL (local development): `http://127.0.0.1:8000`
 Interactive Swagger UI: `http://127.0.0.1:8000/docs`
 
-> **Parallel Agent Contract:** Existing `M0–M4` endpoints are live today in `backend/main.py`. Endpoints tagged **`[M4B/M5B Contract]`** below are locked schemas that Backend Agent implements in Milestone 4B/5B while Frontend Agent builds typed clients and components against them in parallel. Neither agent may rename fields here without updating this file first.
+> **API Contract Status:** All `M0–M4`, `M4B/M5B`, Enterprise (`v3.2`), and Live Autonomous (`v3.3`) endpoints below are live in `backend/main.py` and mirrored in `frontend/src/api/types.ts` and `frontend/src/api/client.ts`.
 > **Frontend Proxy Rule:** During local development, `frontend/vite.config.ts` proxies `/api/*` to `http://127.0.0.1:8000` (with optional `VITE_API_BASE_URL` override, default `""` so same-origin `/api/...` works identically under Vite dev, `vite preview`, and single-container serving without CORS issues).
 
 ---
@@ -51,6 +51,24 @@ Every stateful endpoint isolates factories, replay ticks, fitted SCM caches, tok
 - **`422 Unprocessable Entity`:** Semantic CSV/schema failures (`< 25` rows, `< 2` numeric columns, invalid `manifest_json` schema, unknown `asset_id` in `/api/what-if`, output metric intervention, unsupported `pid_image` MIME outside PNG/JPG/WebP).
 - **`400 Bad Request`:** Corrupt/unreadable file encoding or malformed PDF, invalid `factory_id` format, or out-of-range `tick_index`.
 - **`403 Forbidden`:** Attempting `DELETE /api/factories/{factory_id}` on a bundled preset (`multistage_line`, `skab_water_loop`).
+
+### 2.4 Enterprise Multi-Factory & Live Autonomous Endpoints (`v3.2` & `v3.3`)
+| Method | Path | Purpose | Key Params / Body | Errors |
+| :--- | :--- | :--- | :--- | :--- |
+| `GET` | `/api/enterprises` | List session enterprises (`apex_industrial_corp`) and member factory summaries | Header `X-Session-ID` | `200` |
+| `GET` | `/api/enterprises/{enterprise_id}` | Return `EnterpriseManifest` + member `FactoryManifest` map | Path `enterprise_id` | `400`, `404` |
+| `GET` | `/api/enterprises/{enterprise_id}/tick` | Synchronized enterprise historical snapshot at offset-aligned tick | Query `tick`, `history` (`1..30`) | `400`, `404` |
+| `GET` | `/api/enterprises/{enterprise_id}/stream` | Historical enterprise SSE (`EnterpriseTick` JSON) | Query `session_id`, `start_tick`, `max_ticks`, `interval_ms` | `400`, `404` |
+| `POST` | `/api/enterprises/{enterprise_id}/analyze` | Parallel cross-factory causal diagnosis + cascade tracing (`mode: "historical" \| "live"`) | JSON `EnterpriseAnalyzeRequest` | `400`, `404`, `422` |
+| `POST` | `/api/enterprises/{enterprise_id}/what-if` | Cross-factory counterfactual propagation across inter-system links | JSON `EnterpriseWhatIfRequest` | `400`, `404`, `422` |
+| `POST` | `/api/enterprises/{enterprise_id}/systems` | Attach custom system + tie-line links to session enterprise DAG | JSON `AttachSystemRequest` | `400`, `404`, `422` |
+| `GET` | `/api/enterprises/{enterprise_id}/live-monitor` | Continuous live AR(1) + ONNX `CausalTCN` SSE (`event: tick`, `event: incident`, `event: done`) | Query `session_id`, `max_ticks`, `interval_ms` | `400`, `404` |
+| `POST` | `/api/enterprises/{enterprise_id}/chaos/inject` | Inject hidden-ground-truth random/targeted fault into live simulator | JSON `ChaosInjectRequest` | `400`, `404`, `422` |
+| `POST` | `/api/enterprises/{enterprise_id}/chaos/clear` | Clear active chaos/overrides and reset simulator to nominal baseline | Header `X-Session-ID` | `400`, `404` |
+| `POST` | `/api/enterprises/{enterprise_id}/live/apply-fix` | Apply `"foil"` vs. `"causal"` remediation in live simulator (`LiveApplyFixResponse`) | JSON `LiveApplyFixRequest` | `400`, `404`, `422` |
+| `POST` | `/api/enterprises/{enterprise_id}/ingest` | External sensor override push into live enterprise simulator (`LiveIngestRequest`) | JSON `LiveIngestRequest` | `400`, `404`, `422` |
+
+*(Note: `POST /api/copilot/chat` also accepts `mode: "historical" | "live"` and `enterprise_id` so live queries inspect live simulator state, query `HybridRagEngine` per question, and check safety overrides across connected factories.)*
 
 ---
 

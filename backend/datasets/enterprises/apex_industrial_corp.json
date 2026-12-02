@@ -1,0 +1,78 @@
+{
+  "enterprise_id": "apex_industrial_corp",
+  "enterprise_name": "Apex Industrial Corp",
+  "industry": "Integrated Power, Chemical & Precision Assembly",
+  "description": "End-to-end 4-factory production chain connecting Power & Steam Utilities and Cooling Water into Chemical Processing and Precision Assembly.",
+  "factory_ids": [
+    "apex_utilities",
+    "skab_water_loop",
+    "apex_chemical",
+    "multistage_line"
+  ],
+  "factory_roles": {
+    "apex_utilities": "Power & Steam Utilities",
+    "skab_water_loop": "Cooling & Water Loop",
+    "apex_chemical": "Chemical Processing",
+    "multistage_line": "Assembly & Packaging"
+  },
+  "tick_offsets": {
+    "skab_water_loop": 353
+  },
+  "inter_system_links": [
+    {
+      "link_id": "link_steam_to_chem",
+      "label": "HP Steam Header",
+      "source_factory_id": "apex_utilities",
+      "source_asset_id": "Steam_Header_Temp",
+      "target_factory_id": "apex_chemical",
+      "target_asset_id": "Reactor_Feed_Temp",
+      "coupling_type": "thermal",
+      "gain": 0.45,
+      "lag_ticks": 1
+    },
+    {
+      "link_id": "link_power_to_assembly",
+      "label": "Plant Power Bus",
+      "source_factory_id": "apex_utilities",
+      "source_asset_id": "Turbine_Power_MW",
+      "target_factory_id": "multistage_line",
+      "target_asset_id": "Inlet_PID_Setpoint",
+      "coupling_type": "electrical",
+      "gain": 0.60,
+      "lag_ticks": 1
+    },
+    {
+      "link_id": "link_coolant_to_chem",
+      "label": "Chilled Coolant Feed",
+      "source_factory_id": "skab_water_loop",
+      "source_asset_id": "Volume Flow RateRMS",
+      "target_factory_id": "apex_chemical",
+      "target_asset_id": "Coolant_Flow_Rate",
+      "coupling_type": "mass_flow",
+      "gain": 0.80,
+      "lag_ticks": 1
+    },
+    {
+      "link_id": "link_coolant_to_oven",
+      "label": "Thermal Cooling Return",
+      "source_factory_id": "skab_water_loop",
+      "source_asset_id": "Temperature",
+      "target_factory_id": "multistage_line",
+      "target_asset_id": "Oven_Core_Temp",
+      "coupling_type": "thermal",
+      "gain": 0.35,
+      "lag_ticks": 1
+    },
+    {
+      "link_id": "link_chem_to_assembly",
+      "label": "Processed Feedstock Line",
+      "source_factory_id": "apex_chemical",
+      "source_asset_id": "Processed_Feed_Flow",
+      "target_factory_id": "multistage_line",
+      "target_asset_id": "Inlet_Flow_Rate",
+      "coupling_type": "mass_flow",
+      "gain": 0.55,
+      "lag_ticks": 1
+    }
+  ]
+}

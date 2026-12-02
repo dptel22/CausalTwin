@@ -180,6 +180,7 @@ class LagAlignedInvertibleSCM:
         interventions: dict[str, float],
         factual_row: pd.Series | dict[str, float],
         abducted_noise: dict[str, float] | None = None,
+        exogenous_offsets: dict[str, float] | None = None,
     ) -> dict[str, float]:
         """Steps 2-3 (Action & Prediction): exact deterministic topological counterfactual pass (<2ms)."""
         _ = abducted_noise
@@ -198,15 +199,21 @@ class LagAlignedInvertibleSCM:
                 )
                 continue
 
+            exo = float((exogenous_offsets or {}).get(node, 0.0))
             pa = self.parents.get(node, [])
             if not pa:
+                parent_shift = 0.0
+            else:
+                gamma = self.gammas.get(node, 1.0)
+                w_map = self.weights.get(node, {})
+                parent_shift = gamma * sum(w_map.get(p, 0.0) * deltas.get(p, 0.0) for p in pa)
+
+            lin_shift = parent_shift + exo
+            if lin_shift == 0.0:
                 cf_values[node] = factual_val
                 deltas[node] = 0.0
                 continue
 
-            gamma = self.gammas.get(node, 1.0)
-            w_map = self.weights.get(node, {})
-            lin_shift = gamma * sum(w_map.get(p, 0.0) * deltas.get(p, 0.0) for p in pa)
             deltas[node] = lin_shift
             if self.is_logit.get(node, False):
                 cf_values[node] = float(_sigmoid(_logit(factual_val) + lin_shift))
@@ -301,3 +308,44 @@ class LagAlignedInvertibleSCM:
 
         items.sort(key=lambda r: (r.attribution_share, r.z_score), reverse=True)
         return items
+
+
+def evaluate_scm_snapshot(
+    snapshot: ScmSnapshot,
+    interventions: dict[str, float],
+    exogenous_offsets: dict[str, float] | None = None,
+) -> dict[str, float]:
+    """Evaluate a serialized ScmSnapshot deterministically with optional exogenous offsets."""
+    deltas: dict[str, float] = {}
+    cf: dict[str, float] = {}
+
+    for node in snapshot.topo_order:
+        f_val = float(snapshot.factual_values.get(node, 0.0))
+        mech = snapshot.mechanisms.get(node)
+        if mech is None:
+            cf[node] = f_val
+            deltas[node] = 0.0
+            continue
+        if node in interventions:
+            n_val = float(interventions[node])
+            cf[node] = n_val
+            deltas[node] = float(_logit(n_val) - _logit(f_val)) if mech.is_logit else (n_val - f_val)
+            continue
+
+        exo = float((exogenous_offsets or {}).get(node, 0.0))
+        if not mech.weights:
+            parent_shift = 0.0
+        else:
+            weighted_sum = sum(weight * deltas.get(parent_id, 0.0) for parent_id, weight in mech.weights.items())
+            parent_shift = mech.gamma * weighted_sum
+
+        lin = parent_shift + exo
+        if lin == 0.0:
+            cf[node] = f_val
+            deltas[node] = 0.0
+            continue
+
+        deltas[node] = lin
+        cf[node] = float(_sigmoid(_logit(f_val) + lin)) if mech.is_logit else (f_val + lin)
+
+    return cf

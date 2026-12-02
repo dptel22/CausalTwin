@@ -133,14 +133,10 @@ class HybridRagEngine:
             return clone
 
     def _preload_bundled_sops(self, sops_dir: Path) -> None:
-        mapping = {
-            "skab_water_loop_sop.md": "skab_water_loop",
-            "multistage_line_sop.md": "multistage_line",
-        }
-        for fname, fid in mapping.items():
-            fpath = sops_dir / fname
-            if fpath.exists():
-                self.ingest_bytes(fid, fname, fpath.read_bytes())
+        for fpath in sorted(sops_dir.glob("*_sop.md")):
+            fid = fpath.stem.removesuffix("_sop")
+            if fid:
+                self.ingest_bytes(fid, fpath.name, fpath.read_bytes())
 
     def _parse_markdown_or_text(self, text: str) -> list[tuple[int, str, str]]:
         """Return list of (page_number, section_title, chunk_text) preserving line breaks."""

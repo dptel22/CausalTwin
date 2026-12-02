@@ -1,6 +1,6 @@
 # CausalTwin Architecture & 2D P&ID Spatial UI Specification
 
-This document explains the **implemented backend architecture (`M0–M4`)**, the **M4B/M5B backend upgrades (`backend/`)**, and the **2D Hallmark `Rim: night` frontend specification (`frontend/`)**. For the formal EGM design rationale and critical user journeys, see [designs/causaltwin_v2_design.md](designs/causaltwin_v2_design.md).
+This document explains the **implemented backend architecture (`M0–M5B`, `v3.2–v3.3`)** and the **2D Hallmark `Rim: night` frontend Control Room (`frontend/`)**. For the formal EGM design rationale and critical user journeys, see [designs/causaltwin_v2_design.md](designs/causaltwin_v2_design.md).
 
 ---
 
@@ -115,9 +115,11 @@ sequenceDiagram
 
 ---
 
-## 4. Planned Frontend Architecture (`frontend/`, Milestone 5), designed with Hallmark
+## 4. Implemented Frontend & Live Enterprise Control Room (`frontend/`, `M5` + `v3.2–v3.3`)
 
-> **EGM Consensus & Hallmark Selection:** Following our multi-lens Goldfish audit, the frontend builds a **2D Hallmark `Rim: night` Interactive Industrial P&ID / Causal Flow Schematic** using **SVG + HTML + client-side `dagre` auto-layout** with zero Three.js or WebGL. Stamp: `shape: app screen`, `scope: app`. Run `sloplint --scope app --render` before completion.
+> **EGM Consensus & Hallmark Selection:** Following our multi-lens Goldfish audit, the frontend implements a **2D Hallmark `Rim: night` Interactive Industrial P&ID & Multi-Factory Control Room** using **SVG + HTML + client-side `dagre` auto-layout** with zero Three.js or WebGL, plus Obsidian Dark Mode (`tokens.css` / `rim-night.css`).
+
+> **Post-M5 UI Components (`v3.2–v3.3`):** `TwinWorkspacePage.tsx` orchestrates a 3-pane Control Room with `EnterpriseSidebar.tsx`, `EnterpriseTopologyCanvas.tsx` (pinch-to-zoom `0.15x–2.50x` + live `TCN: XX%` factory chips), `LiveDemoStageBar.tsx` (`Live Autonomous` vs. `Historical Replay` toggle, chaos testbed, foil vs. causal live buttons, incident ground-truth scorecard), and `ControlDock.tsx` (Equipment Controls, Actions & Foil, and Copilot with firewall proof chips and `Run Live RAG & Safety Test`).
 
 ### 4.0 Core UI & Tooling Decisions
 | Topic | Decision |

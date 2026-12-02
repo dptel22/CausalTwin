@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
-import type { FactoryManifest, ScmSnapshot } from "../api/types";
-import { evaluateSafetyViolations, evaluateScmSnapshot } from "./scmEvaluator";
+import type { EnterpriseManifest, FactoryManifest, ScmSnapshot } from "../api/types";
+import {
+  evaluateEnterpriseSnapshots,
+  evaluateSafetyViolations,
+  evaluateScmSnapshot,
+} from "./scmEvaluator";
 
 const sampleSnapshot: ScmSnapshot = {
   topo_order: [
@@ -132,7 +136,7 @@ describe("evaluateScmSnapshot", () => {
 });
 
 describe("evaluateSafetyViolations", () => {
-  it("detects danger_above and danger_below limit breaches", () => {
+  it("detects high and low limit breaches using clean human labels", () => {
     const violations = evaluateSafetyViolations(
       {
         Inlet_PID_Setpoint: 75.0,
@@ -144,6 +148,86 @@ describe("evaluateSafetyViolations", () => {
     );
     expect(violations).toHaveLength(2);
     expect(violations[0]).toContain("Inlet PID");
+    expect(violations[0]).toContain("above high limit");
+    expect(violations[0]).not.toContain("danger_above");
     expect(violations[1]).toContain("Inlet Flow");
+    expect(violations[1]).toContain("below low limit");
+    expect(violations[1]).not.toContain("danger_below");
+  });
+});
+
+describe("evaluateEnterpriseSnapshots", () => {
+  it("propagates root-node exogenous offsets across connected factories", () => {
+    const upSnap: ScmSnapshot = {
+      topo_order: ["Src_Out", "failure_risk"],
+      factual_values: { Src_Out: 100.0, failure_risk: 0.8 },
+      mechanisms: {
+        Src_Out: { gamma: 1.0, is_logit: false, weights: {} },
+        failure_risk: { gamma: 1.0, is_logit: true, weights: { Src_Out: -0.2 } },
+      },
+    };
+    const downMan: FactoryManifest = {
+      ...sampleManifest,
+      factory_id: "downstream_plant",
+    };
+    const upMan: FactoryManifest = {
+      factory_id: "upstream_plant",
+      factory_name: "Upstream",
+      description: "",
+      target_metric: "failure_risk",
+      yield_metric: null,
+      sampling_interval_sec: 1.0,
+      pipes: [],
+      sop_docs: [],
+      is_auto_inferred: false,
+      assets: [
+        {
+          id: "Src_Out",
+          label: "Source Output",
+          csv_column: "Src_Out",
+          asset_type: "pipe_flow",
+          domain_type: "SOFTWARE_PLC_CONTROL",
+          stage: "start",
+          unit: "C",
+          bounds: { min: 50, max: 150, danger_above: 140, danger_below: null },
+          nominal_value: 110,
+          position_3d: [0, 0, 0],
+        },
+        sampleManifest.assets[3],
+      ],
+    };
+    const ent: EnterpriseManifest = {
+      enterprise_id: "ent_test",
+      enterprise_name: "Test Corp",
+      industry: "Demo",
+      description: "",
+      factory_ids: ["upstream_plant", "downstream_plant"],
+      factory_roles: {},
+      tick_offsets: {},
+      topo_order: ["upstream_plant", "downstream_plant"],
+      inter_system_links: [
+        {
+          link_id: "l_1",
+          label: "Feed Link",
+          source_factory_id: "upstream_plant",
+          source_asset_id: "Src_Out",
+          target_factory_id: "downstream_plant",
+          target_asset_id: "Inlet_PID_Setpoint",
+          coupling_type: "thermal",
+          gain: -0.5,
+          lag_ticks: 1,
+        },
+      ],
+    };
+
+    const res = evaluateEnterpriseSnapshots(
+      ent,
+      { upstream_plant: upSnap, downstream_plant: sampleSnapshot },
+      { upstream_plant: upMan, downstream_plant: downMan },
+      { upstream_plant: { Src_Out: 110.0 } }
+    );
+    expect(res.linkDeltas.l_1).toBeCloseTo(-5.0, 4);
+    expect(res.predictedStates.downstream_plant.Inlet_PID_Setpoint).toBeCloseTo(67.0, 4);
+    expect(res.predictedStates.downstream_plant.Inlet_Flow_Rate).toBeCloseTo(16.5, 4);
   });
 });

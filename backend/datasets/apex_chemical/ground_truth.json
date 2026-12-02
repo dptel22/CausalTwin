@@ -1,0 +1,18 @@
+{
+  "fault_onset_tick": 220,
+  "true_root_causes": [
+    {
+      "asset_id": "Reactor_Cooling_Valve",
+      "domain_type": "SOFTWARE_PLC_CONTROL",
+      "stage": "start"
+    },
+    {
+      "asset_id": "Reactor_Feed_Temp",
+      "domain_type": "PROCESS_OPTIMIZATION",
+      "stage": "start"
+    }
+  ],
+  "spurious_traps": [
+    "Separator_Level"
+  ]
+}
