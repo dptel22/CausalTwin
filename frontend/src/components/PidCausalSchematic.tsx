@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   FactoryAnalysisReport,
   FactoryManifest,
+  InterSystemLink,
   TelemetryTick,
 } from "../api/types";
 import { computePidLayout, getIsaGlyphKind, type LayoutNode } from "../lib/dagLayout";
@@ -28,6 +29,11 @@ export interface PidCausalSchematicProps {
   focusNodeRequest?: { assetId: string; seq: number } | null;
   viewMode?: SchematicViewMode;
   analyzing?: boolean;
+  outgoingLinks?: InterSystemLink[];
+  linkDeltas?: Record<string, number>;
+  factoryNames?: Record<string, string>;
+  onNavigateFactory?: (factoryId: string, assetId: string) => void;
+  predictedStateOverride?: Record<string, number>;
 }
 
 type SortKey = "label" | "stage" | "value" | "z_score" | "domain_type";
@@ -40,7 +46,7 @@ function buildPath(points: Array<{ x: number; y: number }>): string {
 }
 
 function clampZoom(z: number): number {
-  return Math.min(2.4, Math.max(0.45, z));
+  return Math.min(2.5, Math.max(0.15, z));
 }
 
 function getViewportBox(el: HTMLDivElement | null): { width: number; height: number } {
@@ -64,6 +70,11 @@ export function PidCausalSchematic({
   focusNodeRequest = null,
   viewMode = "schematic",
   analyzing = false,
+  outgoingLinks = [],
+  linkDeltas = {},
+  factoryNames = {},
+  onNavigateFactory,
+  predictedStateOverride,
 }: PidCausalSchematicProps) {
   const stageWrapRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<{
@@ -76,6 +87,8 @@ export function PidCausalSchematic({
   } | null>(null);
 
   const [zoom, setZoom] = useState<number>(1);
+  const zoomRef = useRef<number>(1);
+  zoomRef.current = zoom;
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 24, y: 24 });
   const [isPanning, setIsPanning] = useState<boolean>(false);
   const [sortKey, setSortKey] = useState<SortKey>("z_score");
@@ -100,18 +113,26 @@ export function PidCausalSchematic({
     setPan({ x: Math.round(x), y: Math.round(y) });
   }, [layout.height, layout.width]);
 
+  const resetZoom100 = useCallback(() => {
+    const box = getViewportBox(stageWrapRef.current);
+    const x = (box.width - layout.width) / 2;
+    const y = (box.height - layout.height) / 2;
+    setZoom(1);
+    setPan({ x: Math.round(x), y: Math.round(y) });
+  }, [layout.height, layout.width]);
+
   // Auto-fit whenever factory changes
   useEffect(() => {
     fitToViewport();
   }, [manifest.factory_id, fitToViewport]);
 
-  // Pan & zoom smoothly to a requested node (e.g. from bottom sensor strip)
+  // Pan & zoom smoothly to a requested node without re-centering on manual zoom
   useEffect(() => {
     if (!focusNodeRequest) return;
     const target = layout.nodes.find((n) => n.id === focusNodeRequest.assetId);
     if (!target) return;
     const box = getViewportBox(stageWrapRef.current);
-    const nextZoom = Math.max(zoom, 1.0);
+    const nextZoom = Math.max(zoomRef.current, 1.0);
     const cx = target.x + target.width / 2;
     const cy = target.y + target.height / 2;
     setZoom(nextZoom);
@@ -119,14 +140,17 @@ export function PidCausalSchematic({
       x: Math.round(box.width / 2 - cx * nextZoom),
       y: Math.round(box.height / 2 - cy * nextZoom),
     });
-  }, [focusNodeRequest, layout.nodes, zoom]);
+  }, [focusNodeRequest, layout.nodes]);
 
   const predictedState = useMemo(() => {
+    if (predictedStateOverride && Object.keys(predictedStateOverride).length > 0) {
+      return predictedStateOverride;
+    }
     if (report?.scm_snapshot && Object.keys(interventions).length > 0) {
       return evaluateScmSnapshot(report.scm_snapshot, interventions);
     }
     return tick?.values ?? report?.scm_snapshot.factual_values ?? {};
-  }, [report?.scm_snapshot, interventions, tick?.values]);
+  }, [predictedStateOverride, report?.scm_snapshot, interventions, tick?.values]);
 
   const baselineRisk = report?.factual_failure_risk ?? tick?.failure_risk ?? 0;
 
@@ -179,26 +203,57 @@ export function PidCausalSchematic({
     }
   };
 
-  const zoomAtPoint = useCallback(
-    (nextZoomRaw: number, clientX: number, clientY: number) => {
-      const nextZoom = clampZoom(nextZoomRaw);
-      const rect = stageWrapRef.current?.getBoundingClientRect();
-      const ox = rect && rect.width > 0 ? clientX - rect.left : 480;
-      const oy = rect && rect.height > 0 ? clientY - rect.top : 270;
-      const ratio = nextZoom / zoom;
-      setPan((prev) => ({
-        x: Math.round(ox - (ox - prev.x) * ratio),
-        y: Math.round(oy - (oy - prev.y) * ratio),
-      }));
-      setZoom(nextZoom);
-    },
-    [zoom]
-  );
+  const zoomAtPoint = useCallback((nextZoomRaw: number, clientX: number, clientY: number) => {
+    const prevZoom = zoomRef.current;
+    const nextZoom = clampZoom(nextZoomRaw);
+    const rect = stageWrapRef.current?.getBoundingClientRect();
+    const ox = rect && rect.width > 0 ? clientX - rect.left : 480;
+    const oy = rect && rect.height > 0 ? clientY - rect.top : 270;
+    const ratio = nextZoom / prevZoom;
+    setPan((prev) => ({
+      x: Math.round(ox - (ox - prev.x) * ratio),
+      y: Math.round(oy - (oy - prev.y) * ratio),
+    }));
+    setZoom(nextZoom);
+  }, []);
 
-  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    const factor = e.deltaY < 0 ? 1.12 : 0.89;
-    zoomAtPoint(zoom * factor, e.clientX, e.clientY);
-  };
+  useEffect(() => {
+    const el = stageWrapRef.current;
+    if (!el || viewMode !== "schematic") return;
+    const onNativeWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      if (e.ctrlKey) {
+        const factor = Math.exp(-e.deltaY * 0.01);
+        zoomAtPoint(zoomRef.current * factor, e.clientX, e.clientY);
+      } else {
+        const factor = e.deltaY < 0 ? 1.12 : 0.89;
+        zoomAtPoint(zoomRef.current * factor, e.clientX, e.clientY);
+      }
+    };
+    el.addEventListener("wheel", onNativeWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onNativeWheel);
+  }, [viewMode, zoomAtPoint]);
+
+  const rippleActiveIds = useMemo(() => {
+    const active = new Set<string>();
+    const hasCustomOverride =
+      Object.keys(interventions).length > 0 ||
+      Boolean(predictedStateOverride && Object.keys(predictedStateOverride).length > 0);
+    if (!hasCustomOverride) return active;
+
+    for (const asset of manifest.assets) {
+      const fVal =
+        tick?.values[asset.id] ??
+        report?.scm_snapshot.factual_values[asset.id] ??
+        asset.nominal_value;
+      const pVal = interventions[asset.id] ?? predictedState[asset.id] ?? fVal;
+      const span = Math.max(1e-6, asset.bounds.max - asset.bounds.min);
+      if (Math.abs(pVal - fVal) / span >= 0.01) {
+        active.add(asset.id);
+      }
+    }
+    return active;
+  }, [interventions, predictedStateOverride, manifest.assets, tick?.values, report?.scm_snapshot.factual_values, predictedState]);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
@@ -276,8 +331,7 @@ export function PidCausalSchematic({
             className="schematic-stage-wrap"
             data-panning={isPanning ? "true" : "false"}
             tabIndex={0}
-            aria-label={`Interactive schematic canvas for ${manifest.factory_name}. Scroll to zoom, drag to pan.`}
-            onWheel={handleWheel}
+            aria-label={`Interactive schematic canvas for ${manifest.factory_name}. Scroll or pinch to zoom, drag to pan.`}
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUp}
@@ -330,11 +384,15 @@ export function PidCausalSchematic({
                     edge.points[Math.floor(edge.points.length / 2)] ?? { x: 0, y: 0 };
                   const isCausal = edge.causalEdge?.status === "VERIFIED_CAUSAL";
                   const isAmbiguous = edge.causalEdge?.status === "AMBIGUOUS_MEC";
-                  const edgeClass = isCausal
-                    ? "pid-edge pid-edge--causal"
-                    : isAmbiguous
-                      ? "pid-edge pid-edge--ambiguous"
-                      : "pid-edge";
+                  const isRippling =
+                    rippleActiveIds.has(edge.source) && rippleActiveIds.has(edge.target);
+                  const edgeClass = [
+                    "pid-edge",
+                    isCausal ? "pid-edge--causal" : isAmbiguous ? "pid-edge--ambiguous" : "",
+                    isRippling ? "pid-edge--ripple" : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" ");
 
                   return (
                     <g key={edge.key}>
@@ -422,12 +480,17 @@ export function PidCausalSchematic({
                       ? "Downstream alarm"
                       : dev.label;
 
+                  const deltaVal = liveVal - factualVal;
+                  const showRippleBadge = rippleActiveIds.has(asset.id);
+                  const nodeOutgoing = outgoingLinks.filter((lnk) => lnk.source_asset_id === asset.id);
+
                   const nodeClass = [
                     "pid-html-node",
                     isRoot || isOverLimit ? "pid-html-node--fault" : "",
                     isSelected ? "pid-html-node--selected" : "",
                     isCausalNode && !isRoot && !isTrap ? "pid-html-node--causal" : "",
                     isTrap ? "pid-html-node--trap" : "",
+                    showRippleBadge ? "pid-html-node--ripple" : "",
                   ]
                     .filter(Boolean)
                     .join(" ");
@@ -457,6 +520,15 @@ export function PidCausalSchematic({
                         }
                       }}
                     >
+                      {showRippleBadge && (
+                        <span
+                          className={`ripple-badge measure ${isTweaked ? "ripple-badge--source" : ""}`}
+                          title={isTweaked ? "Intervened setpoint" : "Predicted downstream change"}
+                        >
+                          {deltaVal >= 0 ? "+" : ""}
+                          {deltaVal.toFixed(asset.bounds.max <= 2 ? 2 : 1)} {asset.unit}
+                        </span>
+                      )}
                       <div className="pid-html-node__head">
                         <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">
                           <IsaGlyph kind={getIsaGlyphKind(asset.asset_type)} />
@@ -560,6 +632,33 @@ export function PidCausalSchematic({
                           </span>
                         </div>
                       )}
+
+                      {nodeOutgoing.length > 0 && (
+                        <div
+                          className="tie-exit-row"
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          {nodeOutgoing.map((lnk) => {
+                            const targetName = factoryNames[lnk.target_factory_id] ?? lnk.target_factory_id;
+                            const ld = linkDeltas[lnk.link_id];
+                            const hasLd = ld !== undefined && Math.abs(ld) >= 0.05;
+                            return (
+                              <button
+                                key={lnk.link_id}
+                                type="button"
+                                className="tie-exit-badge"
+                                onClick={() =>
+                                  onNavigateFactory?.(lnk.target_factory_id, lnk.target_asset_id)
+                                }
+                              >
+                                &rarr; {targetName}
+                                {hasLd ? ` (${ld >= 0 ? "+" : ""}${ld.toFixed(1)})` : ""}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
                   );
                 })}
@@ -589,7 +688,10 @@ export function PidCausalSchematic({
               +
             </button>
             <button type="button" className="btn btn--sm" onClick={fitToViewport}>
-              Fit
+              Fit All
+            </button>
+            <button type="button" className="btn btn--sm" onClick={resetZoom100}>
+              100%
             </button>
           </div>
         </>

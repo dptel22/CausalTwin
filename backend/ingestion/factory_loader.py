@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import copy
 import csv
 import io
 import json
 import re
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -155,6 +157,8 @@ def list_bundled_factories(datasets_dir: Path | None = None) -> list[dict[str, A
 
 
 _SAFE_ID_RE = re.compile(r"\A[a-zA-Z0-9_-]+\Z")
+_BUNDLED_CACHE_LOCK = threading.Lock()
+_BUNDLED_CACHE: dict[tuple[str, str], tuple[FactoryManifest, pd.DataFrame, str, dict[str, Any] | None]] = {}
 
 
 def load_bundled_factory(factory_id: str, datasets_dir: Path | None = None) -> LoadedFactory:
@@ -162,25 +166,42 @@ def load_bundled_factory(factory_id: str, datasets_dir: Path | None = None) -> L
     if not _SAFE_ID_RE.match(factory_id):
         raise FileNotFoundError(f"Invalid factory_id '{factory_id}'.")
     root = (datasets_dir or settings.datasets_dir).resolve()
-    factory_dir = (root / factory_id).resolve()
-    if factory_dir.parent != root:
-        raise FileNotFoundError(f"Invalid factory path '{factory_id}'.")
-    manifest_path = factory_dir / "factory.json"
-    csv_path = factory_dir / "telemetry.csv"
-    if not manifest_path.exists() or not csv_path.exists():
-        raise FileNotFoundError(f"Bundled factory '{factory_id}' not found in {root}")
+    cache_key = (str(root), factory_id)
 
-    manifest = FactoryManifest.model_validate_json(manifest_path.read_text(encoding="utf-8-sig"))
-    df = _read_csv_bytes(csv_path.read_bytes())
-    if len(df) < 25:
-        raise ValueError(f"Bundled factory '{factory_id}' telemetry has fewer than 25 rows.")
-    df, ts_col = _ensure_timestamp_col(df)
-    _apply_yield_auto_detect(manifest)
-    df = _sanitize_numeric_columns(df, [a.csv_column for a in manifest.assets])
+    with _BUNDLED_CACHE_LOCK:
+        cached = _BUNDLED_CACHE.get(cache_key)
 
-    gt_path = factory_dir / "ground_truth.json"
-    ground_truth = json.loads(gt_path.read_text(encoding="utf-8-sig")) if gt_path.exists() else None
-    return LoadedFactory(manifest=manifest, df=df, timestamp_col=ts_col, ground_truth=ground_truth)
+    if cached is None:
+        factory_dir = (root / factory_id).resolve()
+        if factory_dir.parent != root:
+            raise FileNotFoundError(f"Invalid factory path '{factory_id}'.")
+        manifest_path = factory_dir / "factory.json"
+        csv_path = factory_dir / "telemetry.csv"
+        if not manifest_path.exists() or not csv_path.exists():
+            raise FileNotFoundError(f"Bundled factory '{factory_id}' not found in {root}")
+
+        manifest = FactoryManifest.model_validate_json(manifest_path.read_text(encoding="utf-8-sig"))
+        df = _read_csv_bytes(csv_path.read_bytes())
+        if len(df) < 25:
+            raise ValueError(f"Bundled factory '{factory_id}' telemetry has fewer than 25 rows.")
+        df, ts_col = _ensure_timestamp_col(df)
+        _apply_yield_auto_detect(manifest)
+        df = _sanitize_numeric_columns(df, [a.csv_column for a in manifest.assets])
+
+        gt_path = factory_dir / "ground_truth.json"
+        ground_truth = json.loads(gt_path.read_text(encoding="utf-8-sig")) if gt_path.exists() else None
+        cached = (manifest, df, ts_col, ground_truth)
+        with _BUNDLED_CACHE_LOCK:
+            _BUNDLED_CACHE[cache_key] = cached
+
+    c_manifest, c_df, c_ts, c_gt = cached
+    # Deep-copy mutable manifest/ground_truth per session while sharing immutable df read-only.
+    return LoadedFactory(
+        manifest=c_manifest.model_copy(deep=True),
+        df=c_df,
+        timestamp_col=c_ts,
+        ground_truth=copy.deepcopy(c_gt),
+    )
 
 
 def get_factory_template() -> dict[str, Any]:

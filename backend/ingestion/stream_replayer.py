@@ -93,3 +93,14 @@ class LiveFactoryReplayer:
             sub = sub.rename(columns=rename_map)
         cols = [a.id for a in self.manifest.assets]
         return sub[cols].reset_index(drop=True)
+
+    def get_recent_values(self, end_tick: int | None = None, window: int = 15) -> dict[str, list[float]]:
+        """Return trailing physical values per asset ID for compact inspector sparklines."""
+        win = max(1, window)
+        end = self.tick_index if end_tick is None else max(0, min(end_tick, self.total_ticks - 1))
+        start = max(0, end - win + 1)
+        sub = self.df.iloc[start : end + 1]
+        return {
+            asset.id: [round(float(v), 4) for v in sub[asset.csv_column].to_numpy(dtype=float)]
+            for asset in self.manifest.assets
+        }

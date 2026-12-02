@@ -22,6 +22,67 @@ DEFAULT_ONNX_PATH = Path(__file__).resolve().parent / "causal_tcn.onnx"
 
 _SESSION_LOCK = threading.Lock()
 _SESSION_CACHE: dict[tuple[str, int], tuple[ort.InferenceSession, str]] = {}
+_DEFAULT_SESSION_CACHE: dict[str, tuple[ort.InferenceSession, str]] = {}
+
+
+def _get_session_cached(model_path: Path) -> tuple[ort.InferenceSession, str]:
+    key = str(model_path)
+    with _SESSION_LOCK:
+        hit = _DEFAULT_SESSION_CACHE.get(key)
+        if hit is not None:
+            return hit
+    session, input_name = _get_session(model_path)
+    with _SESSION_LOCK:
+        _DEFAULT_SESSION_CACHE[key] = (session, input_name)
+    return session, input_name
+
+
+def score_latest_window(
+    recent_df: pd.DataFrame,
+    sensor_cols: Sequence[str],
+    baselines: dict[str, tuple[float, float]],
+    model_path: Path | None = None,
+) -> float | None:
+    """Score only the trailing (1, C, 2, 30) window with frozen healthy baselines (<1 ms)."""
+    cols = list(sensor_cols)
+    if len(recent_df) < WINDOW_LEN or len(cols) < MIN_CHANNELS_FOR_TCN:
+        return None
+    path = model_path if model_path is not None else DEFAULT_ONNX_PATH
+    if not path.exists():
+        return None
+
+    try:
+        tail = recent_df.iloc[-WINDOW_LEN:]
+        n_cols = len(cols)
+        z = np.zeros((WINDOW_LEN, n_cols), dtype=np.float32)
+        for idx, col in enumerate(cols):
+            med, scale = baselines.get(col, (0.0, 1.0))
+            safe_scale = max(float(scale), 1e-4)
+            vals = (
+                pd.to_numeric(tail[col], errors="coerce")
+                .ffill()
+                .bfill()
+                .fillna(med)
+                .to_numpy(dtype=np.float32)
+            )
+            z[:, idx] = np.clip((vals - np.float32(med)) / np.float32(safe_scale), -10.0, 10.0)
+
+        dz = np.zeros_like(z)
+        dz[1:] = np.clip(z[1:] - z[:-1], -10.0, 10.0)
+        # Model expects (1, C, 2, WINDOW_LEN)
+        tensor = np.ascontiguousarray(
+            np.stack([z.T, dz.T], axis=1)[None, :, :, :],
+            dtype=np.float32,
+        )
+        session, input_name = _get_session_cached(path)
+        out = session.run(None, {input_name: tensor})[0]
+        prob = float(np.asarray(out, dtype=np.float64).reshape(-1)[0])
+        if not np.isfinite(prob):
+            return None
+        return float(np.clip(prob, 0.01, 0.99))
+    except Exception as exc:  # pragma: no cover - defensive runtime fallback
+        LOGGER.warning("CausalTCN single-window inference fallback triggered: %s", exc)
+        return None
 
 
 def build_tcn_windows(

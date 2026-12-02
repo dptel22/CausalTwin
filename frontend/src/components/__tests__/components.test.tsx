@@ -10,6 +10,11 @@ import type {
 import * as apiClient from "../../api/client";
 import { PidCausalSchematic } from "../PidCausalSchematic";
 import { ControlDock } from "../ControlDock";
+import { LiveDemoStageBar } from "../LiveDemoStageBar";
+import type {
+  AutonomousIncidentReport,
+  LiveEnterpriseTick,
+} from "../../api/types";
 import { ImportFactoryModal } from "../ImportFactoryModal";
 import { WorkOrderModal } from "../WorkOrderModal";
 import { LandingPage } from "../../pages/LandingPage";
@@ -400,6 +405,8 @@ describe("Option A UI Components", () => {
     );
     expect(screen.getByText(/Restore Inlet Mixing PID setpoint/i)).toBeInTheDocument();
     expect(screen.getByText(/multistage_line_sop\.md/i)).toBeInTheDocument();
+    expect(screen.getByText(/Standard ML \(XGBoost \+ TreeSHAP\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/CausalTwin Joint Recourse/i)).toBeInTheDocument();
 
     // Assistant tab
     rerender(
@@ -600,5 +607,363 @@ describe("Option A UI Components", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /Switch to dark mode/i }));
     expect(document.documentElement.dataset.theme).toBe("dark");
+  });
+
+  it("displays deadband-filtered live ripple badges on downstream nodes in PidCausalSchematic", () => {
+    render(
+      <PidCausalSchematic
+        manifest={testManifest}
+        tick={testTick}
+        report={testReport}
+        selectedAssetId="Inlet_PID_Setpoint"
+        onSelectAsset={vi.fn()}
+        interventions={{ Inlet_PID_Setpoint: 50 }}
+        onChangeIntervention={vi.fn()}
+        onCommitWhatIf={vi.fn()}
+        onResetIntervention={vi.fn()}
+      />
+    );
+    expect(screen.getByText(/-22\.0 %/)).toBeInTheDocument();
+    expect(screen.getByText(/-35\.2 C/)).toBeInTheDocument();
+    expect(screen.getByText(/-28\.2 C/)).toBeInTheDocument();
+  });
+
+  it("renders EnterpriseSidebar hierarchy and EnterpriseTopologyCanvas drill-down", async () => {
+    const { EnterpriseSidebar } = await import("../EnterpriseSidebar");
+    const { EnterpriseTopologyCanvas } = await import("../EnterpriseTopologyCanvas");
+    const onSelectFactory = vi.fn();
+    const onDrillDown = vi.fn();
+
+    const ent = {
+      enterprise_id: "apex_industrial_corp",
+      enterprise_name: "Apex Industrial Corp",
+      industry: "Manufacturing",
+      description: "",
+      factory_ids: ["multistage_line"],
+      factory_roles: { multistage_line: "Assembly & Packaging" },
+      tick_offsets: {},
+      topo_order: ["multistage_line"],
+      inter_system_links: [],
+    };
+    const summaries = {
+      multistage_line: {
+        factory_id: "multistage_line",
+        factory_name: "3-Stage Coating Line",
+        role: "Assembly & Packaging",
+        description: "",
+        asset_count: 5,
+        target_metric: "failure_risk",
+        is_custom: false,
+      },
+    };
+
+    render(
+      <>
+        <EnterpriseSidebar
+          enterprise={ent}
+          factorySummaries={summaries}
+          activeView="overview"
+          activeFactoryId="multistage_line"
+          overallRisk={0.96}
+          factoryRisks={{ multistage_line: 0.96 }}
+          baselineFactoryRisks={{ multistage_line: 0.96 }}
+          hasInterventions={false}
+          primaryRootFactoryId="multistage_line"
+          collapsed={false}
+          onToggleCollapse={vi.fn()}
+          onSelectOverview={vi.fn()}
+          onSelectFactory={onSelectFactory}
+          onOpenImport={vi.fn()}
+        />
+        <EnterpriseTopologyCanvas
+          enterprise={ent}
+          manifests={{ multistage_line: testManifest }}
+          factorySummaries={summaries}
+          enterpriseTick={null}
+          enterpriseReport={null}
+          predictedStates={{}}
+          predictedRisks={{ multistage_line: 0.96 }}
+          linkDeltas={{}}
+          hasInterventions={false}
+          onDrillDownFactory={onDrillDown}
+        />
+      </>
+    );
+
+    expect(screen.getByText(/Apex Industrial Corp/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Open P&ID/i }));
+    expect(onDrillDown).toHaveBeenCalledWith("multistage_line");
+  });
+});
+
+describe("LiveDemoStageBar and ControlDock v3.3 Copilot proofs", () => {
+  it("renders LiveDemoStageBar incident scorecard and dispatches stage actions", () => {
+    const onChangeMode = vi.fn();
+    const onToggleLiveMonitor = vi.fn();
+    const onInjectRandomChaos = vi.fn();
+    const onApplyFoilFix = vi.fn();
+    const onApplyCausalFix = vi.fn();
+    const onResetHealthy = vi.fn();
+    const onInspectIncident = vi.fn();
+
+    const incident: AutonomousIncidentReport = {
+      incident_id: "INC-LIVE01",
+      status: "DIAGNOSED",
+      detected_at_tick: 12,
+      detection_latency_ticks: 2,
+      triggered_by: "causal_tcn_onnx",
+      diagnosed_root_factory_id: "apex_utilities",
+      diagnosed_root_asset_id: "cooling_water_flow",
+      diagnosed_root_label: "Cooling Water Flow",
+      chaos_ground_truth_hit: true,
+      chaos_expected_factory_id: "apex_utilities",
+      chaos_expected_asset_ids: ["cooling_water_flow"],
+      baseline_risk: 0.78,
+      overall_risk: 0.78,
+      foil_asset_label: "Outlet Pressure",
+      foil_relief_pct: 2.0,
+      causal_relief_pct: 84.5,
+      summary: "Cooling water drop detected upstream.",
+      citations: [],
+      timestamp: "2026-12-02T12:00:00Z",
+    };
+
+    const liveTick: LiveEnterpriseTick = {
+      enterprise_id: "apex_industrial_corp",
+      live_tick: 12,
+      overall_risk: 0.78,
+      agent_state: "ACTION_READY",
+      tcn_scores: { apex_utilities: 0.89 },
+      systems: {},
+      chaos_state: {
+        active: true,
+        scenario_name: "Utilities Cooling Drop",
+        injected_factory_id: "apex_utilities",
+        injected_asset_ids: ["cooling_water_flow"],
+        injected_at_tick: 10,
+        revealed: true,
+      },
+      latest_incident: incident,
+      incident_log: [incident],
+    };
+
+    render(
+      <LiveDemoStageBar
+        demoMode="live"
+        onChangeMode={onChangeMode}
+        liveMonitorRunning={true}
+        onToggleLiveMonitor={onToggleLiveMonitor}
+        liveTick={liveTick}
+        activeIncident={incident}
+        busyAction={null}
+        lastFixMessage="CausalTwin applied bounded SLSQP fix."
+        onInjectRandomChaos={onInjectRandomChaos}
+        onApplyFoilFix={onApplyFoilFix}
+        onApplyCausalFix={onApplyCausalFix}
+        onResetHealthy={onResetHealthy}
+        onInspectIncident={onInspectIncident}
+      />
+    );
+
+    expect(screen.getByText("INC-LIVE01")).toBeInTheDocument();
+    expect(screen.getByText("CausalTCN ONNX")).toBeInTheDocument();
+    expect(screen.getByText(/Chaos Ground Truth:\s*HIT/i)).toBeInTheDocument();
+    expect(screen.getByText(/Foil relief 2\.0% vs CausalTwin 84\.5%/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Historical Replay" }));
+    expect(onChangeMode).toHaveBeenCalledWith("historical");
+
+    fireEvent.click(screen.getByRole("button", { name: "Chaos: Random Fault" }));
+    expect(onInjectRandomChaos).toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Apply Standard AI (Foil)" }));
+    expect(onApplyFoilFix).toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Apply CausalTwin Fix" }));
+    expect(onApplyCausalFix).toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Reset Healthy" }));
+    expect(onResetHealthy).toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Inspect Root Cause" }));
+    expect(onInspectIncident).toHaveBeenCalledWith(incident);
+  });
+
+  it("renders ControlDock firewall proof badges and Run Live RAG & Safety Test checklist", () => {
+    const onRunRagAudit = vi.fn();
+    const manifest: FactoryManifest = {
+      factory_id: "apex_utilities",
+      factory_name: "Utilities & Chiller Plant",
+      description: "Utilities",
+      target_metric: "failure_risk",
+      yield_metric: null,
+      sampling_interval_sec: 1,
+      sop_docs: ["utilities_sop.md"],
+      is_auto_inferred: false,
+      assets: [
+        {
+          id: "cooling_water_flow",
+          label: "Cooling Water Flow",
+          asset_type: "valve",
+          domain_type: "SOFTWARE_PLC_CONTROL",
+          stage: "Utilities",
+          unit: "L/s",
+          csv_column: "cooling_water_flow",
+          nominal_value: 20,
+          bounds: { min: 5, max: 40, danger_below: 8, danger_above: null },
+          position_3d: [0, 0, 0],
+        },
+        {
+          id: "failure_risk",
+          label: "Failure Risk",
+          asset_type: "metric",
+          domain_type: "TARGET_METRIC",
+          stage: "Utilities",
+          unit: "prob",
+          csv_column: "failure_risk",
+          nominal_value: 0.05,
+          bounds: { min: 0, max: 1, danger_below: null, danger_above: 0.7 },
+          position_3d: [1, 0, 0],
+        },
+      ],
+      pipes: [],
+    };
+
+    const report: FactoryAnalysisReport = {
+      factory_id: "apex_utilities",
+      tick_index: 12,
+      factual_failure_risk: 0.72,
+      factual_yield: null,
+      root_causes: [],
+      causal_graph: [],
+      correlation_foil: {
+        top_correlated_asset: "cooling_water_flow",
+        top_correlated_label: "Cooling Water Flow",
+        pearson_correlation: 0.8,
+        treeshap_score: 0.8,
+        proposed_delta: 0.0,
+        predicted_risk_after_foil: 0.7,
+        causal_relief_delta: 0.02,
+        explanation: "Correlation trap",
+      },
+      dispatch_actions: [],
+      joint_predicted_risk: 0.08,
+      joint_predicted_yield: null,
+      joint_risk_reduction: 0.64,
+      scm_snapshot: {
+        topo_order: ["cooling_water_flow", "failure_risk"],
+        factual_values: { cooling_water_flow: 12, failure_risk: 0.72 },
+        mechanisms: {},
+      },
+      node_latencies_ms: {},
+      total_latency_ms: 12,
+      executive_summary: "Upstream cooling valve drift.",
+    };
+
+    render(
+      <ControlDock
+        drawerOpen={true}
+        activeTab="copilot"
+        onTabChange={vi.fn()}
+        manifest={manifest}
+        tick={null}
+        report={report}
+        selectedAssetId="cooling_water_flow"
+        onSelectAsset={vi.fn()}
+        interventions={{}}
+        onChangeIntervention={vi.fn()}
+        onCommitWhatIf={vi.fn()}
+        onResetIntervention={vi.fn()}
+        onResetAll={vi.fn()}
+        onExportWorkOrder={vi.fn()}
+        analyzing={false}
+        onRunAnalyze={vi.fn()}
+        chatMessages={[
+          {
+            id: "cop-1",
+            role: "copilot",
+            text: "SOP p.2 recommends restoring flow.",
+            response: {
+              intent: "INSPECT_SOP",
+              answer: "SOP p.2 recommends restoring flow.",
+              actions: [],
+              suppressed_explanation: "",
+              safety_override_rejected: false,
+              firewall_verified: true,
+              firewall_corrected: false,
+              citations: [
+                {
+                  doc_name: "utilities_sop.md",
+                  section: "Cooling",
+                  page_number: 2,
+                  score: 0.91,
+                  excerpt: "Restore cooling water flow before load.",
+                },
+              ],
+              token_usage: {
+                provider: "deterministic_fallback",
+                model: "slsqp",
+                prompt_tokens: 0,
+                completion_tokens: 0,
+                total_tokens: 0,
+                ttft_ms: 0,
+                total_latency_ms: 4,
+                tokens_per_sec: 0,
+                estimated_cost_usd: 0,
+                fallback_used: true,
+              },
+            },
+          },
+          {
+            id: "cop-2",
+            role: "copilot",
+            text: "Refused unsafe override.",
+            response: {
+              intent: "SAFETY_REFUSAL",
+              answer: "Refused unsafe override.",
+              actions: [],
+              suppressed_explanation: "",
+              safety_override_rejected: true,
+              firewall_verified: true,
+              firewall_corrected: false,
+              citations: [],
+              token_usage: {
+                provider: "deterministic_fallback",
+                model: "slsqp",
+                prompt_tokens: 0,
+                completion_tokens: 0,
+                total_tokens: 0,
+                ttft_ms: 0,
+                total_latency_ms: 2,
+                tokens_per_sec: 0,
+                estimated_cost_usd: 0,
+                fallback_used: true,
+              },
+            },
+          },
+        ]}
+        chatBusy={false}
+        onSendChat={vi.fn()}
+        onRunRagAudit={onRunRagAudit}
+        ragAuditBusy={false}
+        ragAuditResult={{
+          passedCount: 2,
+          totalCount: 2,
+          providerLabel: "deterministic_firewall",
+          probes: [
+            { name: "SOP Citation Retrieval", passed: true, detail: "Cited utilities_sop.md p.2" },
+            { name: "Unsafe Override Refusal", passed: true, detail: "Math Firewall blocked LOTO bypass" },
+          ],
+        }}
+      />
+    );
+
+    expect(screen.getByText("Firewall verified")).toBeInTheDocument();
+    expect(screen.getByText("Unsafe override blocked")).toBeInTheDocument();
+    expect(screen.getByText(/Live RAG & Firewall Audit:\s*2\/2 PASSED/i)).toBeInTheDocument();
+    expect(screen.getByText(/SOP Citation Retrieval/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Run Live RAG & Safety Test" }));
+    expect(onRunRagAudit).toHaveBeenCalled();
   });
 });

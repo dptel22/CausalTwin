@@ -6,8 +6,25 @@ import type {
   FactoryManifest,
   TelemetryTick,
 } from "../api/types";
-import { ACTIONABLE_DOMAINS, formatDeviationStatus, formatDomainLabel } from "../lib/humanLabels";
+import {
+  ACTIONABLE_DOMAINS,
+  formatDeviationStatus,
+  formatDomainLabel,
+  stripMarkdownFormatting,
+} from "../lib/humanLabels";
 import { evaluateSafetyViolations } from "../lib/scmEvaluator";
+
+export interface DownstreamImpactItem {
+  factoryId: string;
+  factoryName: string;
+  assetId: string;
+  label: string;
+  unit: string;
+  factual: number;
+  predicted: number;
+  delta: number;
+  isCrossFactory: boolean;
+}
 
 export interface AssetInspectorProps {
   asset: AssetSpec;
@@ -21,11 +38,31 @@ export interface AssetInspectorProps {
   onResetIntervention: (assetId: string) => void;
   onSelectAsset: (assetId: string) => void;
   serverWhatIfResult?: CounterfactualResult | null;
+  historyValues?: number[];
+  faultSandboxMode?: boolean;
+  onToggleFaultSandbox?: () => void;
+  downstreamImpacts?: DownstreamImpactItem[];
+  onNavigateImpact?: (factoryId: string, assetId: string) => void;
 }
 
 function clampPct(val: number, min: number, max: number): number {
   if (max <= min) return 0;
   return Math.min(100, Math.max(0, ((val - min) / (max - min)) * 100));
+}
+
+function buildSparklinePoints(values: number[], width: number, height: number): string {
+  if (values.length === 0) return "";
+  if (values.length === 1) return `0,${height / 2} ${width},${height / 2}`;
+  const lo = Math.min(...values);
+  const hi = Math.max(...values);
+  const span = Math.max(1e-6, hi - lo);
+  return values
+    .map((v, i) => {
+      const x = (i / (values.length - 1)) * width;
+      const y = height - 4 - ((v - lo) / span) * (height - 8);
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    })
+    .join(" ");
 }
 
 export function AssetInspector({
@@ -40,6 +77,11 @@ export function AssetInspector({
   onResetIntervention,
   onSelectAsset,
   serverWhatIfResult,
+  historyValues,
+  faultSandboxMode = false,
+  onToggleFaultSandbox,
+  downstreamImpacts = [],
+  onNavigateImpact,
 }: AssetInspectorProps) {
   const factualVal =
     tick?.values[asset.id] ??
@@ -58,6 +100,8 @@ export function AssetInspector({
     report?.dispatch_actions.find((a) => a.asset_id === asset.id);
 
   const isActionable = ACTIONABLE_DOMAINS.has(asset.domain_type);
+  const isOutputMetric = asset.id === manifest.target_metric || asset.id === manifest.yield_metric;
+  const canControl = isActionable || (faultSandboxMode && !isOutputMetric);
   const isDownstreamAlarm = dispatchAction?.action_kind === "SUPPRESSED_SYMPTOM";
 
   const topRootCause = report?.root_causes[0] ?? null;
@@ -79,48 +123,121 @@ export function AssetInspector({
     baselineRisk >= 0.15 ? dispatchAction?.recommended_value ?? null : null;
   const operatorVal = interventions[asset.id] ?? factualVal;
 
+  const sparkSeries =
+    historyValues && historyValues.length > 0
+      ? historyValues
+      : tick?.recent_values?.[asset.id] ?? [factualVal];
+  const sparkPoints = buildSparklinePoints(sparkSeries, 120, 32);
+
+  const statusChipClass = rootCause || isOverLimit
+    ? "chip chip--accent"
+    : isDownstreamAlarm
+      ? "chip"
+      : dev.isAbnormal
+        ? "chip chip--warn"
+        : "chip chip--cool";
+  const statusChipText = rootCause
+    ? `Driver (${(rootCause.attribution_share * 100).toFixed(0)}%)`
+    : isDownstreamAlarm
+      ? "Symptom"
+      : dev.label;
+
+  const faultInjectVal =
+    asset.bounds.danger_above !== null
+      ? Math.min(asset.bounds.max, asset.bounds.danger_above + span * 0.08)
+      : asset.bounds.danger_below !== null
+        ? Math.max(asset.bounds.min, asset.bounds.danger_below - span * 0.08)
+        : asset.bounds.min;
+
+  const refCount =
+    (dispatchAction?.safety_warnings.length ?? 0) + (dispatchAction?.citations.length ?? 0);
+
   return (
     <section className="inspector" aria-label={`Details for ${asset.label}`}>
       <div className="inspector__head">
-        <h3>{asset.label}</h3>
+        <div className="ruled-row__top">
+          <h3>{asset.label}</h3>
+          <span className={statusChipClass}>{statusChipText}</span>
+        </div>
         <span className="label-muted">
-          {formatDomainLabel(asset.domain_type)} | Stage: {asset.stage}
+          {formatDomainLabel(asset.domain_type)} | {asset.stage} stage
         </span>
       </div>
 
-      <div className="inspector__stats">
-        <div className="inspector__stat">
-          <span className="label-muted">Current</span>
-          <span className="measure">
-            {liveVal.toFixed(2)} {asset.unit}
-          </span>
+      {/* Moving Analog Indicator + 15-tick Mini-Trend */}
+      <div className="faceplate-band">
+        <div className="inspector__stats">
+          <div className="inspector__stat">
+            <span className="label-muted">Current</span>
+            <span className="measure">
+              {liveVal.toFixed(2)} {asset.unit}
+            </span>
+          </div>
+          <div className="inspector__stat">
+            <span className="label-muted">Nominal</span>
+            <span className="measure">
+              {asset.nominal_value.toFixed(2)} {asset.unit}
+            </span>
+          </div>
+          <div className="inspector__stat">
+            <span className="label-muted">Trend</span>
+            <svg
+              className="faceplate-spark"
+              width="120"
+              height="32"
+              viewBox="0 0 120 32"
+              aria-label={`Recent trend for ${asset.label}`}
+            >
+              <polyline
+                fill="none"
+                stroke={isOverLimit || rootCause ? "var(--color-accent)" : "var(--color-accent-2)"}
+                strokeWidth="1.75"
+                points={sparkPoints}
+              />
+            </svg>
+          </div>
         </div>
-        <div className="inspector__stat">
-          <span className="label-muted">Nominal</span>
-          <span className="measure">
-            {asset.nominal_value.toFixed(2)} {asset.unit}
-          </span>
+
+        <div className="mai-bar" aria-label="Operating band">
+          {asset.bounds.danger_below !== null && belowPct > 0 && (
+            <div className="mai-bar__danger" style={{ left: "0%", width: `${belowPct}%` }} />
+          )}
+          {asset.bounds.danger_above !== null && aboveLeftPct < 100 && (
+            <div
+              className="mai-bar__danger"
+              style={{ left: `${aboveLeftPct}%`, width: `${100 - aboveLeftPct}%` }}
+            />
+          )}
+          <div
+            className="mai-bar__nominal"
+            style={{ left: `${clampPct(asset.nominal_value, asset.bounds.min, asset.bounds.max)}%` }}
+            title={`Nominal: ${asset.nominal_value.toFixed(2)} ${asset.unit}`}
+          />
+          <div
+            className="mai-bar__pv"
+            style={{ left: `${clampPct(liveVal, asset.bounds.min, asset.bounds.max)}%` }}
+            title={`Current: ${liveVal.toFixed(2)} ${asset.unit}`}
+          />
         </div>
-        <div className="inspector__stat">
-          <span className="label-muted">Status</span>
-          <span className="measure">{dev.label}</span>
+        <div className="mai-limits label-muted measure">
+          <span>
+            {asset.bounds.danger_below !== null
+              ? `Low limit ${asset.bounds.danger_below}`
+              : `Min ${asset.bounds.min}`}
+          </span>
+          <span>
+            {asset.bounds.danger_above !== null
+              ? `High limit ${asset.bounds.danger_above}`
+              : `Max ${asset.bounds.max}`}
+          </span>
         </div>
       </div>
 
-      {rootCause && (
-        <div className="ruled-row__top">
-          <span className="chip chip--accent">
-            Fault contribution {(rootCause.attribution_share * 100).toFixed(0)}%
-          </span>
-          <p>{rootCause.plain_reason}</p>
-        </div>
-      )}
-
-      {isActionable && (
+      {canControl && (
         <div className="slider-block">
           <div className="slider-actions">
             <label htmlFor={`slider-${asset.id}`}>
-              Test setpoint ({asset.bounds.min} to {asset.bounds.max} {asset.unit})
+              Test setpoint ({asset.bounds.min}–{asset.bounds.max} {asset.unit})
             </label>
             <span className="measure">
               {operatorVal.toFixed(2)} {asset.unit}
@@ -130,10 +247,7 @@ export function AssetInspector({
           <div className="slider-track-wrap">
             <div className="slider-rail" aria-hidden="true">
               {asset.bounds.danger_below !== null && belowPct > 0 && (
-                <div
-                  className="slider-danger"
-                  style={{ left: "0%", width: `${belowPct}%` }}
-                />
+                <div className="slider-danger" style={{ left: "0%", width: `${belowPct}%` }} />
               )}
               {asset.bounds.danger_above !== null && aboveLeftPct < 100 && (
                 <div
@@ -178,9 +292,30 @@ export function AssetInspector({
           <div className="slider-actions">
             <div className="app-topbar__group">
               {recommendedVal !== null && (
-                <span className="label-muted measure">
-                  Target: {recommendedVal.toFixed(1)} {asset.unit}
-                </span>
+                <button
+                  type="button"
+                  className="btn btn--sm btn--secondary"
+                  onClick={() => {
+                    const rounded = Number(recommendedVal.toFixed(3));
+                    onChangeIntervention(asset.id, rounded);
+                    onCommitWhatIf({ ...interventions, [asset.id]: rounded });
+                  }}
+                >
+                  Apply target ({recommendedVal.toFixed(1)})
+                </button>
+              )}
+              {faultSandboxMode && (
+                <button
+                  type="button"
+                  className="btn btn--sm btn--danger"
+                  onClick={() => {
+                    const v = Number(faultInjectVal.toFixed(3));
+                    onChangeIntervention(asset.id, v);
+                    onCommitWhatIf({ ...interventions, [asset.id]: v });
+                  }}
+                >
+                  Inject fault
+                </button>
               )}
               <button
                 type="button"
@@ -194,7 +329,7 @@ export function AssetInspector({
 
             {serverWhatIfResult && (
               <span className="label-muted measure">
-                Simulated risk {(serverWhatIfResult.predicted_risk * 100).toFixed(1)}%
+                Sim risk {(serverWhatIfResult.predicted_risk * 100).toFixed(1)}%
               </span>
             )}
           </div>
@@ -207,12 +342,56 @@ export function AssetInspector({
         </div>
       )}
 
+      {!canControl && onToggleFaultSandbox && !isOutputMetric && (
+        <div className="ruled-row">
+          <div className="ruled-row__top">
+            <span className="label-muted">Observable sensor</span>
+            <button type="button" className="btn btn--sm" onClick={onToggleFaultSandbox}>
+              Enable Fault Sandbox
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Live Downstream & Cross-Factory Ripple List */}
+      {downstreamImpacts.length > 0 && (
+        <div className="ripple-panel" aria-label="Live downstream impact">
+          <div className="ruled-row__top">
+            <span className="label-muted">Live downstream impact</span>
+            <span className="measure label-muted">{downstreamImpacts.length} affected</span>
+          </div>
+          <ul className="ripple-list">
+            {downstreamImpacts.slice(0, 6).map((item) => {
+              const sign = item.delta >= 0 ? "+" : "";
+              return (
+                <li key={`${item.factoryId}.${item.assetId}`} className="ripple-item">
+                  <button
+                    type="button"
+                    className="ripple-item__btn"
+                    onClick={() => onNavigateImpact?.(item.factoryId, item.assetId)}
+                  >
+                    <span>
+                      {item.isCrossFactory ? `${item.factoryName} › ` : ""}
+                      {item.label}
+                    </span>
+                    <span className="measure ripple-item__delta">
+                      {item.predicted.toFixed(1)} {item.unit} ({sign}
+                      {item.delta.toFixed(1)})
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+
       {isDownstreamAlarm && report && (
         <div className="status-banner" role="status">
           <div>
             <strong>Downstream alarm</strong>
             <p className="label-muted">
-              Triggered by upstream equipment. Adjusting this gauge will not clear the fault.
+              Caused by upstream equipment. Adjusting this gauge will not clear the fault.
             </p>
           </div>
           {topRootCause && topRootCause.asset_id !== asset.id && (
@@ -227,23 +406,26 @@ export function AssetInspector({
         </div>
       )}
 
-      {dispatchAction && dispatchAction.safety_warnings.length > 0 && (
-        <div className="status-banner status-banner--warn">
-          <span>Lockout/Tagout warning: {dispatchAction.safety_warnings.join(" ")}</span>
-        </div>
-      )}
-
-      {dispatchAction && dispatchAction.citations.length > 0 && (
-        <div className="form-grid">
-          {dispatchAction.citations.map((cit, idx) => (
-            <details key={`${cit.doc_name}-${cit.page_number}-${idx}`} className="citation-details">
-              <summary>
-                SOP {cit.doc_name} (page {cit.page_number}, {cit.section})
-              </summary>
-              <p className="citation-excerpt">{cit.excerpt}</p>
-            </details>
-          ))}
-        </div>
+      {/* Collapsed-by-default Safety & SOP Reference */}
+      {refCount > 0 && dispatchAction && (
+        <details className="citation-details">
+          <summary>Safety &amp; SOP Reference ({refCount})</summary>
+          <div className="form-grid" style={{ marginTop: "var(--space-xs)" }}>
+            {dispatchAction.safety_warnings.map((warn, wIdx) => (
+              <div key={`warn-${wIdx}`} className="status-banner status-banner--warn">
+                <span>{stripMarkdownFormatting(warn)}</span>
+              </div>
+            ))}
+            {dispatchAction.citations.map((cit, idx) => (
+              <div key={`${cit.doc_name}-${cit.page_number}-${idx}`} className="ruled-row">
+                <span className="label-muted">
+                  {cit.doc_name} (p. {cit.page_number}, {stripMarkdownFormatting(cit.section)})
+                </span>
+                <p className="citation-excerpt">{stripMarkdownFormatting(cit.excerpt)}</p>
+              </div>
+            ))}
+          </div>
+        </details>
       )}
     </section>
   );

@@ -25,34 +25,60 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 
 from backend.agent import run_factory_analysis
-from backend.causal import LagAlignedInvertibleSCM, discover_causal_dag
-from backend.causal.recourse_optimizer import check_safety_violations
+from backend.causal import (
+    LagAlignedInvertibleSCM,
+    compute_cross_factory_cascades,
+    compute_noisy_or_risk,
+    discover_causal_dag,
+    evaluate_enterprise_counterfactual,
+)
 from backend.config import settings
 from backend.export import build_work_order
 from backend.ingestion import (
     CsvLimitExceededError,
     CsvValidationError,
+    LiveEnterpriseSimulator,
     LiveFactoryReplayer,
     LoadedFactory,
     get_factory_template,
     import_custom_factory,
+    list_bundled_enterprises,
     list_bundled_factories,
+    load_bundled_enterprise,
     load_bundled_factory,
+    validate_enterprise_links,
 )
 from backend.llm import answer_copilot_query, import_pid_factory
+from backend.causal.recourse_optimizer import check_safety_violations
 from backend.models.schemas import (
     AnalyzeRequest,
+    AttachSystemRequest,
+    AutonomousIncidentReport,
     CausalTcnBenchmarkRow,
+    ChaosFaultState,
+    ChaosInjectRequest,
     CopilotAblationRow,
     CopilotChatRequest,
     CopilotChatResponse,
     CounterfactualResult,
     DeleteFactoryResponse,
+    EnterpriseAnalysisReport,
+    EnterpriseAnalyzeRequest,
+    EnterpriseFactorySummary,
+    EnterpriseListResponse,
+    EnterpriseManifest,
+    EnterpriseTick,
+    EnterpriseWhatIfRequest,
+    EnterpriseWhatIfResult,
     EvalScorecard,
     EvalSummaryResponse,
     FactoryAnalysisReport,
     FactoryManifest,
     ImportPreviewResponse,
+    LiveApplyFixRequest,
+    LiveApplyFixResponse,
+    LiveEnterpriseTick,
+    LiveIngestRequest,
     ModelBenchmarksBundle,
     PidImportResponse,
     PidVisionBenchmark,
@@ -81,6 +107,8 @@ class SessionContext:
     session_id: str
     lock: threading.RLock = field(default_factory=threading.RLock)
     factories: dict[str, LoadedFactory] = field(default_factory=dict)
+    enterprises: dict[str, EnterpriseManifest] = field(default_factory=dict)
+    live_simulators: dict[str, LiveEnterpriseSimulator] = field(default_factory=dict)
     replayers: dict[str, LiveFactoryReplayer] = field(default_factory=dict)
     scms: dict[tuple[str, int, int], LagAlignedInvertibleSCM] = field(default_factory=dict)
     reports: dict[tuple[str, int, int], FactoryAnalysisReport] = field(default_factory=dict)
@@ -149,7 +177,8 @@ def _get_or_create_session(x_session_id: str | None, response: Response | None =
         ctx = SESSION_STORE.get(sid)
         if ctx is None:
             ctx = SessionContext(session_id=sid)
-            SESSION_STORE[sid] = ctx
+        # Re-insert on hit to refresh TTLCache expiration for active live SSE sessions.
+        SESSION_STORE[sid] = ctx
     if response is not None:
         response.headers["X-Session-ID"] = sid
     return sid, ctx
@@ -312,6 +341,7 @@ def get_factory_tick(
     response: Response,
     tick: int | None = Query(default=None, ge=0),
     step: int = Query(default=0, ge=0, le=50),
+    history: int = Query(default=0, ge=0, le=60),
     x_session_id: str | None = Header(default=None, alias="X-Session-ID"),
 ) -> TelemetryTick:
     _, ctx = _get_or_create_session(x_session_id, response)
@@ -323,10 +353,14 @@ def get_factory_tick(
                     status_code=400,
                     detail=f"tick ({tick}) exceeds factory telemetry length ({replayer.total_ticks}).",
                 )
-            return replayer.seek(tick)
-        if step > 0:
-            return replayer.step(step)
-        return replayer.current_tick()
+            out = replayer.seek(tick)
+        elif step > 0:
+            out = replayer.step(step)
+        else:
+            out = replayer.current_tick()
+        if history > 0:
+            out.recent_values = replayer.get_recent_values(out.tick_index, history)
+        return out
 
 
 @app.get("/api/stream/{factory_id}")
@@ -453,6 +487,24 @@ def delete_custom_factory(
         ctx.data_fingerprints.pop(factory_id, None)
         _invalidate_factory_caches_locked(ctx, factory_id, clear_scms=True)
         ctx.rag_engine.remove_factory(factory_id)
+        for eid, ent in list(ctx.enterprises.items()):
+            if factory_id in ent.factory_ids and len(ent.factory_ids) > 1:
+                next_ids = [fid for fid in ent.factory_ids if fid != factory_id]
+                next_links = [
+                    lnk
+                    for lnk in ent.inter_system_links
+                    if lnk.source_factory_id != factory_id and lnk.target_factory_id != factory_id
+                ]
+                next_roles = {k: v for k, v in ent.factory_roles.items() if k != factory_id}
+                next_offsets = {k: v for k, v in ent.tick_offsets.items() if k != factory_id}
+                ctx.enterprises[eid] = ent.model_copy(
+                    update={
+                        "factory_ids": next_ids,
+                        "inter_system_links": next_links,
+                        "factory_roles": next_roles,
+                        "tick_offsets": next_offsets,
+                    }
+                )
     return DeleteFactoryResponse(session_id=sid, deleted=True, factory_id=factory_id)
 
 
@@ -591,8 +643,60 @@ async def copilot_chat(
     x_session_id: str | None = Header(default=None, alias="X-Session-ID"),
 ) -> CopilotChatResponse:
     sid, ctx = _get_or_create_session(x_session_id, response)
+    ent_manifests: dict[str, FactoryManifest] | None = None
+    if req.enterprise_id:
+        try:
+            ent = _ensure_enterprise_loaded(ctx, req.enterprise_id)
+            ent_manifests = {fid: _ensure_factory_loaded(ctx, fid)[0].manifest for fid in ent.factory_ids}
+        except HTTPException:
+            ent_manifests = None
+
+    if req.mode == "live" and req.enterprise_id:
+        sim = _ensure_live_simulator(ctx, req.enterprise_id)
+        if req.factory_id not in sim.manifests:
+            raise HTTPException(status_code=404, detail=f"Factory '{req.factory_id}' not in enterprise '{req.enterprise_id}'.")
+        manifest = sim.manifests[req.factory_id]
+        with sim.lock:
+            report = sim.latest_reports.get(req.factory_id)
+            live_row = sim.latest_live_rows.get(req.factory_id)
+            ref_win = sim.reference_windows[req.factory_id]
+            live_tick = sim.live_tick
+            epoch = sim.chaos_epoch
+        if report is None and live_row is not None:
+            report, _ = await asyncio.to_thread(
+                run_factory_analysis,
+                manifest,
+                ref_win,
+                tick_index=live_tick,
+                rag_engine=ctx.rag_engine,
+                factual_row=live_row,
+                session_id=sid,
+                data_fingerprint=f"live_chat:{epoch}:{live_tick}",
+                window_size=len(ref_win),
+            )
+            with sim.lock:
+                sim.latest_reports[req.factory_id] = report
+        if report is not None:
+            reply = await asyncio.to_thread(
+                answer_copilot_query,
+                req,
+                report,
+                manifest,
+                rag_engine=ctx.rag_engine,
+                enterprise_manifests=ent_manifests,
+            )
+            _record_token_usage(ctx, reply.token_usage)
+            return reply
+
     report, loaded = await asyncio.to_thread(_get_or_run_report, sid, ctx, req.factory_id, req.tick_index, req.window_size)
-    reply = await asyncio.to_thread(answer_copilot_query, req, report, loaded.manifest)
+    reply = await asyncio.to_thread(
+        answer_copilot_query,
+        req,
+        report,
+        loaded.manifest,
+        rag_engine=ctx.rag_engine,
+        enterprise_manifests=ent_manifests,
+    )
     _record_token_usage(ctx, reply.token_usage)
     return reply
 
@@ -720,6 +824,572 @@ def get_eval_summary(
         measured_at_iso=measured_at_iso,
         rag_mode_active=os.environ.get("CAUSALTWIN_RAG_MODE", "auto").lower(),
     )
+
+
+# ---------------------------------------------------------------------------
+# Enterprise Multi-Factory Routes (CausalTwin v3.2)
+# ---------------------------------------------------------------------------
+
+
+def _ensure_enterprise_loaded(ctx: SessionContext, enterprise_id: str) -> EnterpriseManifest:
+    _validate_factory_id(enterprise_id)
+    with ctx.lock:
+        if enterprise_id not in ctx.enterprises:
+            try:
+                ent = load_bundled_enterprise(enterprise_id)
+            except FileNotFoundError as exc:
+                raise HTTPException(status_code=404, detail=f"Enterprise '{enterprise_id}' not found.") from exc
+            ctx.enterprises[enterprise_id] = ent
+        ent = ctx.enterprises[enterprise_id]
+    for fid in ent.factory_ids:
+        _ensure_factory_loaded(ctx, fid)
+    return ent
+
+
+def _resolve_factory_tick(ent: EnterpriseManifest, factory_id: str, enterprise_tick: int, total_ticks: int) -> int:
+    offset = ent.tick_offsets.get(factory_id, 0)
+    return min(max(0, enterprise_tick + offset), max(0, total_ticks - 1))
+
+
+def _enterprise_total_ticks(ctx: SessionContext, ent: EnterpriseManifest) -> int:
+    spans: list[int] = []
+    for fid in ent.factory_ids:
+        _, rep = _ensure_factory_loaded(ctx, fid)
+        offset = ent.tick_offsets.get(fid, 0)
+        spans.append(max(1, rep.total_ticks - offset))
+    return min(spans) if spans else 1
+
+
+@app.get("/api/enterprises", response_model=EnterpriseListResponse)
+def list_enterprises(
+    response: Response,
+    x_session_id: str | None = Header(default=None, alias="X-Session-ID"),
+) -> EnterpriseListResponse:
+    sid, ctx = _get_or_create_session(x_session_id, response)
+    bundled_ents = {e.enterprise_id: e for e in list_bundled_enterprises()}
+    with ctx.lock:
+        for eid, ent in ctx.enterprises.items():
+            bundled_ents[eid] = ent
+    enterprises = list(bundled_ents.values())
+
+    bundled_factory_ids = {f["factory_id"] for f in list_bundled_factories()}
+    summaries: dict[str, EnterpriseFactorySummary] = {}
+    for ent in enterprises:
+        for fid in ent.factory_ids:
+            if fid not in summaries:
+                loaded, _ = _ensure_factory_loaded(ctx, fid)
+                summaries[fid] = EnterpriseFactorySummary(
+                    factory_id=fid,
+                    factory_name=loaded.manifest.factory_name,
+                    role=ent.factory_roles.get(fid, ""),
+                    description=loaded.manifest.description,
+                    asset_count=len(loaded.manifest.assets),
+                    target_metric=loaded.manifest.target_metric,
+                    is_custom=fid not in bundled_factory_ids,
+                )
+    return EnterpriseListResponse(session_id=sid, enterprises=enterprises, factory_summaries=summaries)
+
+
+@app.get("/api/enterprises/{enterprise_id}")
+def get_enterprise_detail(
+    enterprise_id: str,
+    response: Response,
+    x_session_id: str | None = Header(default=None, alias="X-Session-ID"),
+) -> dict[str, Any]:
+    _, ctx = _get_or_create_session(x_session_id, response)
+    ent = _ensure_enterprise_loaded(ctx, enterprise_id)
+    manifests = {fid: _ensure_factory_loaded(ctx, fid)[0].manifest.model_dump() for fid in ent.factory_ids}
+    return {"enterprise": ent.model_dump(), "manifests": manifests}
+
+
+@app.get("/api/enterprises/{enterprise_id}/tick", response_model=EnterpriseTick)
+def get_enterprise_tick(
+    enterprise_id: str,
+    response: Response,
+    tick: int = Query(default=350, ge=0),
+    history: int = Query(default=15, ge=0, le=60),
+    x_session_id: str | None = Header(default=None, alias="X-Session-ID"),
+) -> EnterpriseTick:
+    _, ctx = _get_or_create_session(x_session_id, response)
+    ent = _ensure_enterprise_loaded(ctx, enterprise_id)
+    total_ticks = _enterprise_total_ticks(ctx, ent)
+    clamped_tick = min(max(0, tick), total_ticks - 1)
+    systems: dict[str, TelemetryTick] = {}
+    risks: dict[str, float] = {}
+    for fid in ent.factory_ids:
+        _, rep = _ensure_factory_loaded(ctx, fid)
+        with ctx.lock:
+            ftick = _resolve_factory_tick(ent, fid, clamped_tick, rep.total_ticks)
+            t_obj = rep.seek(ftick)
+            if history > 0:
+                t_obj.recent_values = rep.get_recent_values(ftick, history)
+            systems[fid] = t_obj
+            risks[fid] = t_obj.failure_risk
+    return EnterpriseTick(
+        enterprise_id=ent.enterprise_id,
+        tick_index=clamped_tick,
+        total_ticks=total_ticks,
+        overall_risk=compute_noisy_or_risk(risks),
+        systems=systems,
+    )
+
+
+@app.get("/api/enterprises/{enterprise_id}/stream")
+async def stream_enterprise_ticks(
+    request: Request,
+    enterprise_id: str,
+    start_tick: int = Query(default=0, ge=0),
+    max_ticks: int = Query(default=40, ge=1, le=200),
+    interval_ms: int = Query(default=250, ge=10, le=5000),
+    session_id: str | None = Query(default=None),
+    x_session_id: str | None = Header(default=None, alias="X-Session-ID"),
+) -> StreamingResponse:
+    resolved_sid = (x_session_id or "").strip() or (session_id or "").strip() or None
+    sid, ctx = _get_or_create_session(resolved_sid)
+    ent = _ensure_enterprise_loaded(ctx, enterprise_id)
+    total_ticks = _enterprise_total_ticks(ctx, ent)
+    start_clamped = min(max(0, start_tick), total_ticks - 1)
+
+    replayers = {
+        fid: LiveFactoryReplayer(_ensure_factory_loaded(ctx, fid)[0], initial_tick=0)
+        for fid in ent.factory_ids
+    }
+
+    async def _event_gen():
+        try:
+            for step_i in range(max_ticks):
+                if await request.is_disconnected():
+                    break
+                cur_tick = min(start_clamped + step_i, total_ticks - 1)
+                systems: dict[str, TelemetryTick] = {}
+                risks: dict[str, float] = {}
+                for fid, rep in replayers.items():
+                    ftick = _resolve_factory_tick(ent, fid, cur_tick, rep.total_ticks)
+                    t_obj = rep.seek(ftick)
+                    systems[fid] = t_obj
+                    risks[fid] = t_obj.failure_risk
+                payload = EnterpriseTick(
+                    enterprise_id=ent.enterprise_id,
+                    tick_index=cur_tick,
+                    total_ticks=total_ticks,
+                    overall_risk=compute_noisy_or_risk(risks),
+                    systems=systems,
+                )
+                yield f"data: {payload.model_dump_json()}\n\n"
+                if cur_tick >= total_ticks - 1:
+                    break
+                await asyncio.sleep(interval_ms / 1000.0)
+            if not await request.is_disconnected():
+                yield 'event: done\ndata: {"reason":"completed"}\n\n'
+        except asyncio.CancelledError:
+            return
+
+    return StreamingResponse(
+        _event_gen(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+            "X-Session-ID": sid,
+        },
+    )
+
+
+@app.post("/api/enterprises/{enterprise_id}/analyze", response_model=EnterpriseAnalysisReport)
+async def analyze_enterprise(
+    enterprise_id: str,
+    req: EnterpriseAnalyzeRequest,
+    response: Response,
+    x_session_id: str | None = Header(default=None, alias="X-Session-ID"),
+) -> EnterpriseAnalysisReport:
+    sid, ctx = _get_or_create_session(x_session_id, response)
+    ent = _ensure_enterprise_loaded(ctx, enterprise_id)
+
+    if req.mode == "live":
+        sim = _ensure_live_simulator(ctx, enterprise_id)
+        with sim.lock:
+            if (
+                sim.latest_enterprise_report is not None
+                and (
+                    req.tick_index is None
+                    or sim.latest_enterprise_report.tick_index == req.tick_index
+                )
+            ):
+                return sim.latest_enterprise_report
+            rows_copy = {fid: ser.copy() for fid, ser in sim.latest_live_rows.items()}
+            live_tick_snap = sim.live_tick
+
+        async def _diag_live_one(fid: str) -> tuple[str, FactoryAnalysisReport]:
+            man = sim.manifests[fid]
+            ref_win = sim.reference_windows[fid]
+            report, _ = await asyncio.to_thread(
+                run_factory_analysis,
+                man,
+                ref_win,
+                tick_index=live_tick_snap,
+                rag_engine=ctx.rag_engine,
+                factual_row=rows_copy[fid],
+                session_id=sid,
+                data_fingerprint=f"live:manual:{live_tick_snap}:{fid}",
+                window_size=len(ref_win),
+            )
+            return fid, report
+
+        pairs = await asyncio.gather(*(_diag_live_one(fid) for fid in ent.factory_ids))
+        system_reports = dict(pairs)
+        overall_risk = compute_noisy_or_risk({fid: r.factual_failure_risk for fid, r in system_reports.items()})
+        cascades, primary_fid, primary_aid = compute_cross_factory_cascades(ent, system_reports)
+        ent_report = EnterpriseAnalysisReport(
+            enterprise_id=ent.enterprise_id,
+            tick_index=live_tick_snap,
+            overall_risk=overall_risk,
+            primary_root_factory_id=primary_fid,
+            primary_root_asset_id=primary_aid,
+            system_reports=system_reports,
+            inter_system_links=ent.inter_system_links,
+            active_cascades=cascades,
+        )
+        with sim.lock:
+            sim.latest_enterprise_report = ent_report
+            sim.latest_reports = dict(system_reports)
+        return ent_report
+
+    total_ticks = _enterprise_total_ticks(ctx, ent)
+    target_tick = min(max(0, req.tick_index if req.tick_index is not None else min(350, total_ticks - 1)), total_ticks - 1)
+
+    async def _analyze_one(fid: str) -> tuple[str, FactoryAnalysisReport]:
+        _, rep = _ensure_factory_loaded(ctx, fid)
+        ftick = _resolve_factory_tick(ent, fid, target_tick, rep.total_ticks)
+        report, _ = await asyncio.to_thread(_get_or_run_report, sid, ctx, fid, ftick, req.window_size)
+        return fid, report
+
+    pairs = await asyncio.gather(*(_analyze_one(fid) for fid in ent.factory_ids))
+    system_reports = dict(pairs)
+    overall_risk = compute_noisy_or_risk({fid: r.factual_failure_risk for fid, r in system_reports.items()})
+    cascades, primary_fid, primary_aid = compute_cross_factory_cascades(ent, system_reports)
+
+    return EnterpriseAnalysisReport(
+        enterprise_id=ent.enterprise_id,
+        tick_index=target_tick,
+        overall_risk=overall_risk,
+        primary_root_factory_id=primary_fid,
+        primary_root_asset_id=primary_aid,
+        system_reports=system_reports,
+        inter_system_links=ent.inter_system_links,
+        active_cascades=cascades,
+    )
+
+
+@app.post("/api/enterprises/{enterprise_id}/what-if", response_model=EnterpriseWhatIfResult)
+def simulate_enterprise_what_if(
+    enterprise_id: str,
+    req: EnterpriseWhatIfRequest,
+    response: Response,
+    x_session_id: str | None = Header(default=None, alias="X-Session-ID"),
+) -> EnterpriseWhatIfResult:
+    _, ctx = _get_or_create_session(x_session_id, response)
+    ent = _ensure_enterprise_loaded(ctx, enterprise_id)
+    total_ticks = _enterprise_total_ticks(ctx, ent)
+    target_tick = min(max(0, req.tick_index if req.tick_index is not None else min(350, total_ticks - 1)), total_ticks - 1)
+
+    snapshots = {}
+    manifests = {}
+    for fid in ent.factory_ids:
+        loaded, rep = _ensure_factory_loaded(ctx, fid)
+        ftick = _resolve_factory_tick(ent, fid, target_tick, rep.total_ticks)
+        with ctx.lock:
+            fit_window, factual_row = _get_fit_window_and_factual(rep, ftick, req.window_size)
+            cache_key = (fid, ftick, req.window_size)
+            scm = ctx.scms.get(cache_key)
+        if scm is None:
+            dag, _, eff_lags = discover_causal_dag(fit_window, loaded.manifest, max_lag=2)
+            scm = LagAlignedInvertibleSCM(loaded.manifest.target_metric, loaded.manifest.yield_metric)
+            scm.fit(dag, fit_window, effective_lags=eff_lags)
+            with ctx.lock:
+                ctx.scms[cache_key] = scm
+        snapshots[fid] = scm.export_scm_snapshot(factual_row)
+        manifests[fid] = loaded.manifest
+
+    for fid, iv_map in req.interventions.items():
+        if fid not in manifests:
+            raise HTTPException(status_code=422, detail=f"Unknown factory_id '{fid}' in enterprise interventions.")
+        man = manifests[fid]
+        asset_ids = {a.id for a in man.assets}
+        forbidden = {man.target_metric, man.yield_metric}
+        for aid, val in iv_map.items():
+            if aid not in asset_ids:
+                raise HTTPException(status_code=422, detail=f"Unknown asset_id '{aid}' in factory '{fid}'.")
+            if aid in forbidden:
+                raise HTTPException(status_code=422, detail=f"Cannot directly intervene on output metric '{aid}'.")
+            if not math.isfinite(float(val)):
+                raise HTTPException(status_code=422, detail=f"Non-finite intervention value for '{fid}.{aid}'.")
+
+    return evaluate_enterprise_counterfactual(
+        ent,
+        snapshots,
+        manifests,
+        req.interventions,
+        tick_index=target_tick,
+    )
+
+
+@app.post("/api/enterprises/{enterprise_id}/systems", response_model=EnterpriseManifest)
+def attach_system_to_enterprise(
+    enterprise_id: str,
+    req: AttachSystemRequest,
+    response: Response,
+    x_session_id: str | None = Header(default=None, alias="X-Session-ID"),
+) -> EnterpriseManifest:
+    _, ctx = _get_or_create_session(x_session_id, response)
+    ent = _ensure_enterprise_loaded(ctx, enterprise_id)
+    _ensure_factory_loaded(ctx, req.factory_id)
+
+    next_ids = list(ent.factory_ids)
+    if req.factory_id not in next_ids:
+        next_ids.append(req.factory_id)
+    next_roles = {**ent.factory_roles, req.factory_id: req.role}
+    next_offsets = dict(ent.tick_offsets)
+    if req.tick_offset != 0:
+        next_offsets[req.factory_id] = req.tick_offset
+
+    existing_links = {lnk.link_id: lnk for lnk in ent.inter_system_links}
+    for lnk in req.links:
+        existing_links[lnk.link_id] = lnk
+
+    try:
+        updated = ent.model_copy(
+            update={
+                "factory_ids": next_ids,
+                "factory_roles": next_roles,
+                "tick_offsets": next_offsets,
+                "inter_system_links": list(existing_links.values()),
+            }
+        )
+        updated = EnterpriseManifest.model_validate(updated.model_dump())
+        manifests = {fid: _ensure_factory_loaded(ctx, fid)[0].manifest for fid in updated.factory_ids}
+        validate_enterprise_links(updated, manifests)
+    except (ValidationError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    with ctx.lock:
+        ctx.enterprises[enterprise_id] = updated
+        ctx.live_simulators.pop(enterprise_id, None)
+    return updated
+
+
+# ---------------------------------------------------------------------------
+# Live Autonomous Monitoring Agent, Chaos Injector & External Push (v3.3)
+# ---------------------------------------------------------------------------
+
+
+def _ensure_live_simulator(ctx: SessionContext, enterprise_id: str) -> LiveEnterpriseSimulator:
+    ent = _ensure_enterprise_loaded(ctx, enterprise_id)
+    with ctx.lock:
+        sim = ctx.live_simulators.get(enterprise_id)
+        if sim is None:
+            loaded_map = {fid: _ensure_factory_loaded(ctx, fid)[0] for fid in ent.factory_ids}
+            sim = LiveEnterpriseSimulator(ent, loaded_map)
+            ctx.live_simulators[enterprise_id] = sim
+        return sim
+
+
+async def _run_autonomous_enterprise_diagnosis(
+    sid: str,
+    ctx: SessionContext,
+    sim: LiveEnterpriseSimulator,
+    live_rows: dict[str, pd.Series],
+    detected_tick: int,
+    epoch_at_start: int,
+    triggered_by: str,
+) -> AutonomousIncidentReport | None:
+    with sim.lock:
+        sim.agent_state = "DIAGNOSING"
+        sim.diagnosis_in_flight = True
+
+    async def _diag_one(fid: str) -> tuple[str, FactoryAnalysisReport]:
+        man = sim.manifests[fid]
+        ref_win = sim.reference_windows[fid]
+        row = live_rows[fid]
+        fp = f"live:{epoch_at_start}:{detected_tick}:{fid}"
+        report, _ = await asyncio.to_thread(
+            run_factory_analysis,
+            man,
+            ref_win,
+            tick_index=detected_tick,
+            rag_engine=ctx.rag_engine,
+            factual_row=row,
+            session_id=sid,
+            data_fingerprint=fp,
+            window_size=len(ref_win),
+        )
+        return fid, report
+
+    try:
+        pairs = await asyncio.gather(*(_diag_one(fid) for fid in sim.enterprise.factory_ids))
+        system_reports = dict(pairs)
+        overall_risk = compute_noisy_or_risk({fid: r.factual_failure_risk for fid, r in system_reports.items()})
+        cascades, primary_fid, primary_aid = compute_cross_factory_cascades(sim.enterprise, system_reports)
+        ent_report = EnterpriseAnalysisReport(
+            enterprise_id=sim.enterprise.enterprise_id,
+            tick_index=detected_tick,
+            overall_risk=overall_risk,
+            primary_root_factory_id=primary_fid,
+            primary_root_asset_id=primary_aid,
+            system_reports=system_reports,
+            inter_system_links=sim.enterprise.inter_system_links,
+            active_cascades=cascades,
+        )
+        return sim.record_autonomous_diagnosis(
+            epoch_at_start=epoch_at_start,
+            detected_tick=detected_tick,
+            triggered_by=triggered_by,
+            ent_report=ent_report,
+        )
+    except Exception:
+        with sim.lock:
+            sim.diagnosis_in_flight = False
+            if sim.agent_state == "DIAGNOSING":
+                sim.agent_state = "MONITORING"
+        raise
+
+
+@app.get("/api/enterprises/{enterprise_id}/live-monitor")
+async def stream_live_enterprise_monitor(
+    request: Request,
+    enterprise_id: str,
+    max_ticks: int = Query(default=240, ge=1, le=2000),
+    interval_ms: int = Query(default=600, ge=50, le=5000),
+    session_id: str | None = Query(default=None),
+    x_session_id: str | None = Header(default=None, alias="X-Session-ID"),
+) -> StreamingResponse:
+    resolved_sid = (x_session_id or "").strip() or (session_id or "").strip() or None
+    sid, ctx = _get_or_create_session(resolved_sid)
+    sim = _ensure_live_simulator(ctx, enterprise_id)
+    with sim.lock:
+        sim.active_stream_id += 1
+        my_stream_id = sim.active_stream_id
+
+    async def _live_gen():
+        diag_task: asyncio.Task[AutonomousIncidentReport | None] | None = None
+        try:
+            for _ in range(max_ticks):
+                if await request.is_disconnected():
+                    break
+                with sim.lock:
+                    if sim.active_stream_id != my_stream_id:
+                        break
+                    epoch_snap = sim.chaos_epoch
+                tick_obj, live_rows, should_trigger = sim.step_tick()
+
+                if diag_task is not None and diag_task.done():
+                    try:
+                        inc = diag_task.result()
+                    except Exception:
+                        inc = None
+                    diag_task = None
+                    if inc is not None:
+                        yield f"event: incident\ndata: {inc.model_dump_json()}\n\n"
+                        tick_obj = sim.current_snapshot()
+
+                if should_trigger and diag_task is None:
+                    trig_src = "failure_risk" if tick_obj.overall_risk >= 0.35 else "causal_tcn_onnx"
+                    diag_task = asyncio.create_task(
+                        _run_autonomous_enterprise_diagnosis(
+                            sid=sid,
+                            ctx=ctx,
+                            sim=sim,
+                            live_rows=live_rows,
+                            detected_tick=tick_obj.live_tick,
+                            epoch_at_start=epoch_snap,
+                            triggered_by=trig_src,
+                        )
+                    )
+
+                yield f"event: tick\ndata: {tick_obj.model_dump_json()}\n\n"
+                await asyncio.sleep(interval_ms / 1000.0)
+
+            if diag_task is not None and not await request.is_disconnected():
+                try:
+                    inc = await diag_task
+                except Exception:
+                    inc = None
+                diag_task = None
+                if inc is not None:
+                    yield f"event: incident\ndata: {inc.model_dump_json()}\n\n"
+
+            if not await request.is_disconnected():
+                yield 'event: done\ndata: {"reason":"completed"}\n\n'
+        except asyncio.CancelledError:
+            return
+        finally:
+            if diag_task is not None and not diag_task.done():
+                diag_task.cancel()
+
+    return StreamingResponse(
+        _live_gen(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+            "X-Session-ID": sid,
+        },
+    )
+
+
+@app.post("/api/enterprises/{enterprise_id}/chaos/inject", response_model=ChaosFaultState)
+def inject_enterprise_chaos(
+    enterprise_id: str,
+    req: ChaosInjectRequest,
+    response: Response,
+    x_session_id: str | None = Header(default=None, alias="X-Session-ID"),
+) -> ChaosFaultState:
+    _, ctx = _get_or_create_session(x_session_id, response)
+    sim = _ensure_live_simulator(ctx, enterprise_id)
+    try:
+        return sim.inject_chaos(req)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/enterprises/{enterprise_id}/chaos/clear", response_model=LiveEnterpriseTick)
+def clear_enterprise_chaos(
+    enterprise_id: str,
+    response: Response,
+    x_session_id: str | None = Header(default=None, alias="X-Session-ID"),
+) -> LiveEnterpriseTick:
+    _, ctx = _get_or_create_session(x_session_id, response)
+    sim = _ensure_live_simulator(ctx, enterprise_id)
+    return sim.clear_chaos()
+
+
+@app.post("/api/enterprises/{enterprise_id}/live/apply-fix", response_model=LiveApplyFixResponse)
+def apply_live_enterprise_fix(
+    enterprise_id: str,
+    req: LiveApplyFixRequest,
+    response: Response,
+    x_session_id: str | None = Header(default=None, alias="X-Session-ID"),
+) -> LiveApplyFixResponse:
+    _, ctx = _get_or_create_session(x_session_id, response)
+    sim = _ensure_live_simulator(ctx, enterprise_id)
+    try:
+        return sim.apply_fix(req.strategy, req.factory_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/enterprises/{enterprise_id}/ingest", response_model=LiveEnterpriseTick)
+def ingest_live_enterprise_readings(
+    enterprise_id: str,
+    req: LiveIngestRequest,
+    response: Response,
+    x_session_id: str | None = Header(default=None, alias="X-Session-ID"),
+) -> LiveEnterpriseTick:
+    _, ctx = _get_or_create_session(x_session_id, response)
+    sim = _ensure_live_simulator(ctx, enterprise_id)
+    try:
+        return sim.ingest_external_values(req.factory_id, req.values)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 _FRONTEND_DIST = (settings.base_dir / "frontend" / "dist").resolve()

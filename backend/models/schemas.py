@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import deque
 from enum import Enum
 from typing import Any, Literal
 
@@ -111,6 +112,7 @@ class TelemetryTick(BaseModel):
     anomalous_assets: list[str]
     is_fault_active: bool
     failure_risk: float = Field(ge=0.0, le=1.0)
+    recent_values: dict[str, list[float]] = Field(default_factory=dict)
 
 
 class CausalEdge(BaseModel):
@@ -305,6 +307,8 @@ class CopilotChatRequest(BaseModel):
     window_size: int = Field(default=260, ge=30, le=1000)
     message: str = Field(min_length=1, max_length=2000)
     model_preference: Literal["auto", "cloud_meta", "local_gguf", "deterministic"] = "auto"
+    mode: Literal["historical", "live"] = "historical"
+    enterprise_id: str | None = None
 
 
 class CopilotChatResponse(BaseModel):
@@ -501,3 +505,257 @@ class EvalSummaryResponse(BaseModel):
     session_token_totals: SessionTokenTotals
     measured_at_iso: str | None = None
     rag_mode_active: str
+
+
+# ---------------------------------------------------------------------------
+# Enterprise Multi-Factory Contracts (CausalTwin v3.2)
+# ---------------------------------------------------------------------------
+
+
+class InterSystemLink(BaseModel):
+    """Directed physical or control coupling between an upstream and downstream factory."""
+
+    link_id: str = Field(pattern=r"^[a-zA-Z0-9_-]+$")
+    label: str
+    source_factory_id: str
+    source_asset_id: str
+    target_factory_id: str
+    target_asset_id: str
+    coupling_type: Literal["mass_flow", "thermal", "electrical", "control_signal"] = "mass_flow"
+    gain: float
+    lag_ticks: int = Field(default=1, ge=0)
+
+
+class EnterpriseManifest(BaseModel):
+    """A company/enterprise composed of interconnected factories in a strict DAG."""
+
+    enterprise_id: str = Field(pattern=r"^[a-zA-Z0-9_-]+$")
+    enterprise_name: str
+    industry: str = "Industrial Manufacturing"
+    description: str = ""
+    factory_ids: list[str] = Field(min_length=1)
+    factory_roles: dict[str, str] = Field(default_factory=dict)
+    tick_offsets: dict[str, int] = Field(default_factory=dict)
+    inter_system_links: list[InterSystemLink] = Field(default_factory=list)
+    topo_order: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _validate_enterprise(self) -> EnterpriseManifest:
+        if len(self.factory_ids) != len(set(self.factory_ids)):
+            raise ValueError("EnterpriseManifest contains duplicate factory_ids.")
+        fid_set = set(self.factory_ids)
+        adj: dict[str, list[str]] = {fid: [] for fid in self.factory_ids}
+        indegree: dict[str, int] = {fid: 0 for fid in self.factory_ids}
+        link_ids: set[str] = set()
+        for link in self.inter_system_links:
+            if link.link_id in link_ids:
+                raise ValueError(f"Duplicate link_id '{link.link_id}'.")
+            link_ids.add(link.link_id)
+            if link.source_factory_id not in fid_set:
+                raise ValueError(f"Link '{link.link_id}' references unknown source_factory_id '{link.source_factory_id}'.")
+            if link.target_factory_id not in fid_set:
+                raise ValueError(f"Link '{link.link_id}' references unknown target_factory_id '{link.target_factory_id}'.")
+            if link.source_factory_id == link.target_factory_id:
+                raise ValueError(f"Link '{link.link_id}' cannot connect a factory to itself.")
+            adj[link.source_factory_id].append(link.target_factory_id)
+            indegree[link.target_factory_id] += 1
+
+        queue = deque([fid for fid in self.factory_ids if indegree[fid] == 0])
+        order: list[str] = []
+        while queue:
+            cur = queue.popleft()
+            order.append(cur)
+            for nxt in adj[cur]:
+                indegree[nxt] -= 1
+                if indegree[nxt] == 0:
+                    queue.append(nxt)
+
+        if len(order) != len(self.factory_ids):
+            raise ValueError("Enterprise inter_system_links contain a cycle; a strict factory DAG is required.")
+        self.topo_order = order
+        return self
+
+
+class EnterpriseFactorySummary(BaseModel):
+    """Lightweight factory metadata returned alongside enterprise listings."""
+
+    factory_id: str
+    factory_name: str
+    role: str = ""
+    description: str = ""
+    asset_count: int
+    target_metric: str
+    is_custom: bool = False
+
+
+class EnterpriseListResponse(BaseModel):
+    """Session-scoped list of available enterprises and member factory summaries."""
+
+    session_id: str
+    enterprises: list[EnterpriseManifest]
+    factory_summaries: dict[str, EnterpriseFactorySummary]
+
+
+class EnterpriseTick(BaseModel):
+    """Synchronized telemetry snapshot across all factories in an enterprise."""
+
+    enterprise_id: str
+    tick_index: int = Field(ge=0)
+    total_ticks: int = Field(ge=1)
+    overall_risk: float = Field(ge=0.0, le=1.0)
+    systems: dict[str, TelemetryTick]
+
+
+class CrossFactoryCascade(BaseModel):
+    """Active fault propagation edge between two connected factories."""
+
+    link_id: str
+    label: str
+    source_factory_id: str
+    source_asset_id: str
+    target_factory_id: str
+    target_asset_id: str
+    coupling_type: str
+    source_risk: float = Field(ge=0.0, le=1.0)
+    target_risk: float = Field(ge=0.0, le=1.0)
+    gain: float
+
+
+class EnterpriseAnalysisReport(BaseModel):
+    """Full enterprise causal diagnosis combining per-factory reports and cross-factory cascades."""
+
+    enterprise_id: str
+    tick_index: int = Field(ge=0)
+    overall_risk: float = Field(ge=0.0, le=1.0)
+    primary_root_factory_id: str | None = None
+    primary_root_asset_id: str | None = None
+    system_reports: dict[str, FactoryAnalysisReport]
+    inter_system_links: list[InterSystemLink]
+    active_cascades: list[CrossFactoryCascade] = Field(default_factory=list)
+
+
+class EnterpriseAnalyzeRequest(BaseModel):
+    """Request payload for running enterprise-wide diagnosis at an aligned tick."""
+
+    tick_index: int | None = Field(default=None, ge=0)
+    window_size: int = Field(default=260, ge=30, le=1000)
+    mode: Literal["historical", "live"] = "historical"
+
+
+class EnterpriseWhatIfRequest(BaseModel):
+    """Cross-factory counterfactual simulation request."""
+
+    tick_index: int | None = Field(default=None, ge=0)
+    window_size: int = Field(default=260, ge=30, le=1000)
+    interventions: dict[str, dict[str, float]] = Field(default_factory=dict)
+
+
+class EnterpriseWhatIfResult(BaseModel):
+    """Cross-factory counterfactual simulation output with per-factory risks and tie-line deltas."""
+
+    enterprise_id: str
+    tick_index: int = Field(ge=0)
+    overall_risk: float = Field(ge=0.0, le=1.0)
+    predicted_states: dict[str, dict[str, float]]
+    predicted_risks: dict[str, float]
+    link_deltas: dict[str, float]
+    safety_violations: dict[str, list[str]]
+
+
+class AttachSystemRequest(BaseModel):
+    """Attach an imported/custom factory and optional tie-lines into a session's enterprise."""
+
+    factory_id: str
+    role: str = "Custom System"
+    tick_offset: int = 0
+    links: list[InterSystemLink] = Field(default_factory=list)
+
+
+# ---------------------------------------------------------------------------
+# Live Autonomous Monitor & Chaos Fault-Injection Contracts (CausalTwin v3.3)
+# ---------------------------------------------------------------------------
+
+
+class LiveIngestRequest(BaseModel):
+    """External live sensor push payload for a factory inside an enterprise."""
+
+    factory_id: str
+    values: dict[str, float]
+
+
+class ChaosInjectRequest(BaseModel):
+    """Request to inject either a random multi-root/cascade fault or a targeted fault."""
+
+    mode: Literal["random", "targeted"] = "random"
+    factory_id: str | None = None
+    asset_id: str | None = None
+    severity: float = Field(default=1.0, ge=0.2, le=2.0)
+
+
+class ChaosFaultState(BaseModel):
+    """Current active chaos injection state (ground truth hidden until agent diagnoses)."""
+
+    active: bool = False
+    scenario_name: str = ""
+    injected_factory_id: str | None = None
+    injected_asset_ids: list[str] = Field(default_factory=list)
+    injected_at_tick: int = 0
+    revealed: bool = False
+
+
+class LiveApplyFixRequest(BaseModel):
+    """Apply either the standard correlation AI recommendation (foil) or CausalTwin SLSQP fix."""
+
+    strategy: Literal["foil", "causal"]
+    factory_id: str | None = None
+
+
+class LiveApplyFixResponse(BaseModel):
+    """Outcome of applying a fix strategy onto the running live enterprise simulator."""
+
+    strategy: Literal["foil", "causal"]
+    factory_id: str
+    applied_interventions: dict[str, float] = Field(default_factory=dict)
+    physically_actuatable: bool = True
+    risk_before: float = Field(ge=0.0, le=1.0)
+    risk_after: float = Field(ge=0.0, le=1.0)
+    overall_risk_after: float = Field(ge=0.0, le=1.0)
+    summary: str
+
+
+class AutonomousIncidentReport(BaseModel):
+    """Autonomous monitoring incident emitted when the live agent detects and diagnoses a fault."""
+
+    incident_id: str
+    status: Literal["DETECTED", "DIAGNOSED", "FOIL_TESTED", "REMEDIATED"]
+    detected_at_tick: int = Field(ge=0)
+    detection_latency_ticks: int | None = None
+    triggered_by: Literal["failure_risk", "causal_tcn_onnx"] = "failure_risk"
+    diagnosed_root_factory_id: str | None = None
+    diagnosed_root_asset_id: str | None = None
+    diagnosed_root_label: str | None = None
+    chaos_ground_truth_hit: bool | None = None
+    chaos_expected_factory_id: str | None = None
+    chaos_expected_asset_ids: list[str] = Field(default_factory=list)
+    baseline_risk: float = Field(ge=0.0, le=1.0)
+    overall_risk: float = Field(ge=0.0, le=1.0)
+    foil_asset_label: str = ""
+    foil_relief_pct: float = 0.0
+    causal_relief_pct: float = 0.0
+    summary: str = ""
+    citations: list[RagCitation] = Field(default_factory=list)
+    timestamp: str = ""
+
+
+class LiveEnterpriseTick(BaseModel):
+    """Live autonomous monitor tick with calibrated CausalTCN scores, chaos state, and incidents."""
+
+    enterprise_id: str
+    live_tick: int = Field(ge=0)
+    overall_risk: float = Field(ge=0.0, le=1.0)
+    agent_state: Literal["MONITORING", "ANOMALY_DETECTED", "DIAGNOSING", "ACTION_READY", "RESOLVED"]
+    tcn_scores: dict[str, float] = Field(default_factory=dict)
+    systems: dict[str, TelemetryTick]
+    chaos_state: ChaosFaultState
+    latest_incident: AutonomousIncidentReport | None = None
+    incident_log: list[AutonomousIncidentReport] = Field(default_factory=list)

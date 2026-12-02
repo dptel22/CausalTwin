@@ -35,3 +35,12 @@ export function formatDeviationStatus(zScore: number, isOverLimit: boolean): {
   }
   return { label: "Normal", isAbnormal: false };
 }
+
+export function stripMarkdownFormatting(text: string): string {
+  return text
+    .replace(/`([^`]*)`/g, "$1")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/danger_above\s*=?\s*/gi, "high limit ")
+    .replace(/danger_below\s*=?\s*/gi, "low limit ")
+    .trim();
+}

@@ -10,21 +10,21 @@ CausalTwin isolates upstream drivers from downstream symptoms using time-lagged 
 
 ```mermaid
 flowchart TB
-    subgraph FE["Planned Client Layer (frontend/ — Hallmark Rim: night 2D P&ID UI)"]
+    subgraph FE["Client Layer (frontend/ — Hallmark Rim: night 2D Control Room)"]
         LAND["/ Landing Page<br/>Correlation vs. Causation Visual Hook"]
-        PID["/app 2D Interactive P&ID Causal Schematic<br/>SVG + dagre + On-Node Danger-Zone Sliders"]
-        TERM["Recovery & Copilot Terminal<br/>Slash Commands + Cited Dispatch + Export WO"]
+        PID["/app Enterprise Map & 2D P&ID Control Room<br/>SVG + dagre + Live Demo Stage Bar + TCN Chips"]
+        TERM["Inspector & Copilot Dock<br/>Levers + Live RAG/Safety Audit + Export WO"]
         EVAL_UI["/about Live AI Evaluation Page<br/>Hydrated via GET /api/eval/summary"]
     end
 
     subgraph API["FastAPI Gateway (backend/main.py — --workers 1)"]
-        HTTP["REST + SSE (?session_id= + event: end)<br/>X-Session-ID TTLCache Isolation"]
+        HTTP["REST + SSE (?session_id= + live-monitor)<br/>X-Session-ID TTLCache Isolation"]
     end
 
-    subgraph ING["1. Ingestion & Temporal ML (backend/ingestion/, backend/ml/)"]
-        LOAD["factory_loader.py<br/>Bundled Factories + CSV Caps (50k/64) + Preview"]
-        TCN["causal_tcn_infer.py [M5B]<br/>Channel-Independent ONNX Risk Encoder"]
-        REP["stream_replayer.py<br/>Tick Cursor & Robust MAD Z-Scores"]
+    subgraph ING["1. Ingestion, Live Simulator & Temporal ML"]
+        LOAD["factory_loader.py & enterprise_loader.py<br/>Bundled Enterprise + CSV Caps (50k/64) + Preview"]
+        TCN["causal_tcn_infer.py<br/>Channel-Independent ONNX Risk Encoder + Live Sliding Window"]
+        REP["stream_replayer.py & live_signal.py<br/>Replay + Live AR(1) Simulator & Random Chaos Engine"]
     end
 
     subgraph CAUSAL["2. Deterministic Causal Core (backend/causal/)"]
@@ -70,30 +70,31 @@ flowchart TB
 | **M2 — Causal & Recourse Core** | `PC (Fisher-Z)` + lag scan + `DirectLiNGAM`, lag-aligned SCM, `<2 KB` `ScmSnapshot`, `SciPy SLSQP` solver, `XGBoost` native TreeSHAP foil | **Complete** | [backend/causal/discovery.py](backend/causal/discovery.py), [backend/causal/scm_engine.py](backend/causal/scm_engine.py), [backend/causal/recourse_optimizer.py](backend/causal/recourse_optimizer.py), [backend/causal/correlation_foil.py](backend/causal/correlation_foil.py) |
 | **M3 — Hybrid RAG & LangGraph** | Page-aware `pypdf`/Markdown ingestion, `BM25` + `FastEmbed`/TF-IDF RRF + Cross-Encoder reranking, `LangGraph Send()` dispatch | **Complete** | [backend/rag/hybrid_rag.py](backend/rag/hybrid_rag.py), [backend/agent/workflow.py](backend/agent/workflow.py) |
 | **M4 — FastAPI, Eval & Docker** | Session-isolated API (`X-Session-ID` `TTLCache`), SSE tick stream, `/api/what-if`, deterministic eval harness, non-root `Dockerfile` | **Complete** | [backend/main.py](backend/main.py), [backend/eval/harness.py](backend/eval/harness.py), [Dockerfile](Dockerfile) |
-| **M4B — Meta Llama API & Hardening** | SSE `?session_id=`, CSV `?preview=true` + `50k/64` caps, `DELETE`, pre-baked `FastEmbed`, `Llama-4-Maverick` P&ID vision, firewalled Copilot, CMMS export, `/api/eval/summary` | **Active (Backend)** | Planned under `backend/llm/`, `backend/export/`, `backend/main.py` ([ROADMAP.md](docs/ROADMAP.md)) |
-| **M5 — 2D Hallmark P&ID UI** | React + TypeScript 3-route app (`/`, `/app`, `/about`), SVG + `dagre` P&ID schematic, `<0.2 ms` target sliders, Recovery & Copilot terminal, Import & WO modals | **Active (Frontend)** | Planned under `frontend/` ([ARCHITECTURE.md](docs/ARCHITECTURE.md) §4) |
-| **M5B — `CausalTCN` & Colab QLoRA** | Channel-independent ONNX `CausalTCN` (35 `SKAB` files, RTX 4050) + Colab T4 QLoRA `Llama-3.2-3B-Instruct` (`Q4_K_M` GGUF) + 6-layer evaluation scorecard | **Active (Backend)** | See [docs/MODEL_TRAINING_PLAN.md](docs/MODEL_TRAINING_PLAN.md) & [docs/EVALUATION_SPEC.md](docs/EVALUATION_SPEC.md) |
-| **M6 — Packaging & Demo** | Multi-stage full-stack build, multi-session Playwright verification, 5-section SNH'26 deck & 3-min demo | **Planned** | See [docs/ROADMAP.md](docs/ROADMAP.md) & [docs/SUBMISSION_DECK_GUIDE.md](docs/SUBMISSION_DECK_GUIDE.md) |
+| **M4B — Meta Llama API & Hardening** | SSE `?session_id=`, CSV `?preview=true` + `50k/64` caps, `DELETE`, pre-baked `FastEmbed`, `Llama-4-Maverick` P&ID vision, firewalled Copilot, CMMS export, `/api/eval/summary` | **Complete** | [backend/llm/](backend/llm/), [backend/export/work_order.py](backend/export/work_order.py), [backend/main.py](backend/main.py) |
+| **M5 — 2D Hallmark P&ID UI** | React + TypeScript 3-route app (`/`, `/app`, `/about`), SVG + `dagre` P&ID schematic, `<0.2 ms` target sliders, Inspector & Copilot Dock, Import & WO modals | **Complete** | [frontend/](frontend/) ([ARCHITECTURE.md](docs/ARCHITECTURE.md) §4) |
+| **M5B — `CausalTCN` & 6-Layer Eval** | Channel-independent ONNX `CausalTCN` (35 `SKAB` files, RTX 4050) + SFT dataset & Colab notebook + 6-layer evaluation scorecard (`scripts/run_eval_harness.py`) | **Complete** *(Colab T4 QLoRA weights optional)* | [scripts/train_causal_tcn.py](scripts/train_causal_tcn.py), [backend/ml/causal_tcn_infer.py](backend/ml/causal_tcn_infer.py), [artifacts/eval_scorecard.json](artifacts/eval_scorecard.json) |
+| **v3.2 — Enterprise Multi-Factory Twin** | 4-factory connected enterprise DAG (`apex_industrial_corp`: Utilities -> Coating Line -> Curing/SKAB -> Chemical Reactor), tie-line cascades, 3-pane Obsidian Dark Mode Control Room | **Complete** | [backend/causal/enterprise_scm.py](backend/causal/enterprise_scm.py), [backend/ingestion/enterprise_loader.py](backend/ingestion/enterprise_loader.py), [frontend/src/components/EnterpriseTopologyCanvas.tsx](frontend/src/components/EnterpriseTopologyCanvas.tsx) |
+| **v3.3 — Live Monitor, Chaos & RAG Proofs** | Continuous live `CausalTCN` ONNX + AR(1) enterprise stream, hidden-ground-truth random chaos testbed, foil vs. causal live remediation, external `/ingest`, live RAG/Firewall audit UI | **Complete** | [backend/ingestion/live_signal.py](backend/ingestion/live_signal.py), [frontend/src/components/LiveDemoStageBar.tsx](frontend/src/components/LiveDemoStageBar.tsx), [tests/test_live_monitor_and_chaos.py](tests/test_live_monitor_and_chaos.py) |
+| **M6 — Packaging & Demo** | Single-container FastAPI SPA serving (`frontend/dist`), live E2E probe, 5-section SNH'26 deck | **In Progress** *(SPA serving & probe verified; pitch deck pending)* | See [docs/ROADMAP.md](docs/ROADMAP.md) & [docs/SUBMISSION_DECK_GUIDE.md](docs/SUBMISSION_DECK_GUIDE.md) |
 
 ---
 
-## Measured Verification Scorecard (`M0–M4` Baseline)
+## Measured Verification Scorecard (`v3.3`)
 
-Every value below comes directly from running `pytest -v` and `python -m scripts.run_eval_harness` under **`CAUSALTWIN_RAG_MODE=bm25_tfidf`** offline deterministic mode:
+Every value below comes directly from running `pytest -v`, `vitest`, and `python -m scripts.run_eval_harness` under deterministic offline verification:
 
-- **Unit & Integration Tests (`pytest -v`):** **`11 / 11` passed** in `6.16s` covering ingestion edge cases, causal discovery, client-side SCM parity, Hybrid RAG PDF/Markdown deduplication, LangGraph parallel dispatch, and multi-tenant FastAPI isolation.
-- **Evaluation Harness (`python -m scripts.run_eval_harness`):**
+- **Backend Unit & Integration Tests (`.\.venv\Scripts\python.exe -m pytest -v`):** **`45 / 45` passed** in `11.09s` across 10 test modules (including `test_enterprise_engine.py`, `test_enterprise_api.py`, `test_live_monitor_and_chaos.py`, `test_causal_tcn.py`, `test_llm_firewall.py`, `test_m4b_api.py`, `test_m5b_eval.py`).
+- **Frontend Verification (`npx tsc --noEmit`, `npm test -- --run`, `npm run build`):** `0` TypeScript errors, **`25 / 25` Vitest tests passed** across 4 test files, and clean Vite production bundle built to `frontend/dist/`.
+- **Evaluation Harness (`.\.venv\Scripts\python.exe -m scripts.run_eval_harness`):**
   - `schema_pass_rate`: **`1.00`** (`100%` Pydantic v2 serialization validity)
   - `mean_root_cause_recall`: **`1.00`** (`100%` across fault & healthy negative controls)
-  - `mean_latency_ms`: **`82.98 ms`** (`process_rss_mb: 370.07 MB`)
+  - `mean_latency_ms`: **`86.49 ms`** (`process_rss_mb: 386.47 MB`)
 
 | Benchmark Case | Risk Before | Risk After Joint SLSQP Fix | Root-Cause Recall | Trap Suppressed | Client SCM Max Abs Error | Latency (`bm25_tfidf`) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **`multistage_line@t350`** *(Concurrent PLC + Pump + Oven)* | `96.53%` | **`5.01%`** | `1.00` | `True` (`8` SOP citations) | `2.5e-07` | `173.85 ms` |
-| **`multistage_line@t80`** *(Healthy negative control)* | `2.46%` | **`2.46%`** *(0 false fixes)* | `1.00` | `True` | `0.0` | `37.99 ms` |
-| **`skab_water_loop@t650`** *(Real Skoltech SKAB physical fault)* | `100.0%` | **`5.00%`** | `1.00` | `True` (`4` SOP citations) | `4.0e-07` | `37.09 ms` |
-
-*(Real Neural `FastEmbed` latencies, 3-way `CausalTCN` F1/PR-AUC, 3-way QLoRA ablations, and Meta Llama API token metrics will populate here automatically after completing M4B/M5B.)*
+| **`multistage_line@t350`** *(Concurrent PLC + Pump + Oven)* | `96.53%` | **`5.01%`** | `1.00` | `True` (`8` SOP citations) | `2.5e-07` | `178.88 ms` |
+| **`multistage_line@t80`** *(Healthy negative control)* | `2.46%` | **`2.46%`** *(0 false fixes)* | `1.00` | `True` | `0.0` | `37.55 ms` |
+| **`skab_water_loop@t650`** *(Real Skoltech SKAB physical fault)* | `100.0%` | **`5.00%`** | `1.00` | `True` (`4` SOP citations) | `4.0e-07` | `43.04 ms` |
 
 ---
 
@@ -108,7 +109,7 @@ Every value below comes directly from running `pytest -v` and `python -m scripts
 .\.venv\Scripts\python.exe -m scripts.run_eval_harness
 
 # Start session-isolated FastAPI server (single worker required for in-process TTLCache)
-.\.venv\Scripts\uvicorn.exe backend.main:app --host 0.0.0.0 --port 8000 --workers 1
+.\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 0.0.0.0 --port 8000 --workers 1
 ```
 Interactive OpenAPI docs live at `http://127.0.0.1:8000/docs`.
 

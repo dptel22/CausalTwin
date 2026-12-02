@@ -4,20 +4,20 @@ Read this file before modifying code or adding features in `CausalTwin`. It defi
 
 ---
 
-## 1. Repository Map (Implemented `M0–M4` & Planned Parallel `M4B`/`M5`/`M5B`)
+## 1. Repository Map (Implemented `M0–M5B` & `v3.2–v3.3`)
 
 ```text
 CausalTwin/
 ├── AGENTS.md                         # You are here
 ├── README.md                         # Overview, GitDiagram, verified scorecard & doc index
-├── Dockerfile                        # Non-root Python 3.12-slim single-worker image ([M4B.1]: pre-baked FastEmbed + COPY artifacts)
+├── Dockerfile                        # Non-root Python 3.12-slim single-worker image (pre-baked FastEmbed + artifacts)
 ├── pyproject.toml                    # Dependencies & pytest config (testpaths=["tests"], pythonpath=["."])
 ├── docs/
 │   ├── ARCHITECTURE.md               # Module graph, sequence flow & Hallmark Rim: night 2D P&ID UI spec
 │   ├── API_REFERENCE.md              # Frozen Backend <-> Frontend REST/SSE contracts & TypeScript client spec
 │   ├── EVALUATION_SPEC.md            # 6-layer automated AI evaluation metrics, ablations & release gates
 │   ├── MODEL_TRAINING_PLAN.md        # Track A CausalTCN (ONNX) + Track B Meta API -> Colab QLoRA Llama-3.2-3B
-│   ├── ROADMAP.md                    # Completed (M0-M4) & parallel Backend (M4B/M5B) + Frontend (M5) tracks
+│   ├── ROADMAP.md                    # Completed M0-M5B / v3.2-v3.3 & remaining M6 deck items
 │   ├── SKILLS_AND_MCPS_PLAYBOOK.md   # Best skill + MCP routing per task & excluded-tool guardrails
 │   ├── SUBMISSION_DECK_GUIDE.md      # Official SNH'26 5-section PPT & 10-item AI Track checklist
 │   └── designs/
@@ -25,24 +25,24 @@ CausalTwin/
 │       ├── causaltwin_v2_design.md               # Formal EGM technical design doc (approved)
 │       └── import-your-factory_concepts_brief.md # Legacy brainstorm brief (superseded)
 ├── backend/
-│   ├── config.py                     # Settings: TTLCache, lag/alpha, FastEmbed (+ [M4B] Meta Llama API & CSV caps)
-│   ├── main.py                       # FastAPI gateway (10 live M0-M4 endpoints + 5 planned M4B endpoints)
+│   ├── config.py                     # Settings: TTLCache, lag/alpha, FastEmbed, Meta Llama API & CSV caps
+│   ├── main.py                       # FastAPI gateway (M0-M4, M4B, Enterprise v3.2 & Live Monitor v3.3 routes)
 │   ├── models/schemas.py             # Pydantic v2 domain contracts
-│   ├── ingestion/                    # factory_loader.py & stream_replayer.py
-│   ├── causal/                       # discovery.py, scm_engine.py, recourse_optimizer.py, correlation_foil.py
+│   ├── ingestion/                    # factory_loader.py, enterprise_loader.py, stream_replayer.py, live_signal.py
+│   ├── causal/                       # discovery.py, scm_engine.py, enterprise_scm.py, recourse_optimizer.py, correlation_foil.py
 │   ├── rag/hybrid_rag.py             # PyPDF/MD + BM25Okapi + FastEmbed/TF-IDF RRF + Cross-Encoder
-│   ├── agent/workflow.py             # LangGraph StateGraph + Send() fan-out (+ [M4B] session CachePolicy)
-│   ├── llm/                          # [M4B Planned] meta_client.py, pid_vision.py, copilot.py
-│   ├── ml/                           # [M5B Planned] causal_tcn_infer.py + exported ONNX weights
-│   ├── export/                       # [M4B Planned] work_order.py (CMMS JSON + Markdown LOTO)
-│   ├── eval/harness.py               # Layer 1 verified harness (+ [M5B.3] 6-layer suite -> artifacts/eval_scorecard.json)
-│   └── datasets/                     # multistage_line/, skab_water_loop/, sops/, pid_cache/ [M4B]
-├── frontend/                         # [M5 Planned — Frontend Agent Exclusive] Vite + React + TS + dagre 2D P&ID
-├── notebooks/                        # [M5B Planned] causaltwin_qlora_t4.ipynb (Colab T4 Linux QLoRA)
-├── data/                             # [M5B Planned] data/sft/*.jsonl (500 Pydantic-verified instruction rows)
-├── scripts/                          # run_eval_harness.py + [M5B] train_causal_tcn.py, build_sft_dataset.py, eval_finetuned_copilot.py
-├── artifacts/                        # [M4B/M5B Planned] eval_scorecard.json, causal_tcn_benchmark.json
-└── tests/                            # test_ingestion.py, test_causal_engine.py, test_rag_and_workflow.py, test_api.py (+ M4B/M5B suites)
+│   ├── agent/workflow.py             # LangGraph StateGraph + Send() fan-out + session CachePolicy
+│   ├── llm/                          # meta_client.py, pid_vision.py, copilot.py
+│   ├── ml/                           # causal_tcn_infer.py + exported ONNX weights
+│   ├── export/                       # work_order.py (CMMS JSON + Markdown LOTO)
+│   ├── eval/harness.py               # 6-layer suite -> artifacts/eval_scorecard.json
+│   └── datasets/                     # multistage_line/, skab_water_loop/, apex_utilities/, apex_chemical/, enterprises/, sops/, pid_cache/
+├── frontend/                         # Vite + React + TS + dagre 2D P&ID + Enterprise Topology + LiveDemoStageBar
+├── notebooks/                        # causaltwin_qlora_t4.ipynb (Colab T4 Linux QLoRA)
+├── data/                             # data/sft/*.jsonl (500 Pydantic-verified instruction rows)
+├── scripts/                          # run_eval_harness.py, train_causal_tcn.py, build_sft_dataset.py, eval_finetuned_copilot.py
+├── artifacts/                        # eval_scorecard.json, causal_tcn_benchmark.json
+└── tests/                            # test_*.py (45 passing unit & integration tests across 10 files)
 ```
 
 ---
@@ -72,7 +72,7 @@ Use the workspace-local `.venv` (`CausalTwin/.venv/Scripts/python.exe` on Window
 .\.venv\Scripts\python.exe -m scripts.run_eval_harness
 
 # 3. Start local FastAPI backend (single worker required for TTLCache)
-.\.venv\Scripts\uvicorn.exe backend.main:app --host 0.0.0.0 --port 8000 --workers 1
+.\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 0.0.0.0 --port 8000 --workers 1
 
 # 4. Frontend checks (inside frontend/ once scaffolded in M5)
 npm run build

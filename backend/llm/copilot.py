@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from backend.rag import HybridRagEngine
 
 from backend.config import settings
 from backend.llm.meta_client import CompletionCallable, chat_completion_json
@@ -71,10 +74,54 @@ def _numbers_near_asset(message: str, asset_pos: int, multi_asset: bool) -> list
     return [float(m.group(0)) for m in _NUMBER_RE.finditer(message[lo:hi])]
 
 
-def _detect_safety_override(message: str, manifest: FactoryManifest) -> tuple[AssetSpec | None, str] | None:
+def _merge_live_and_report_citations(
+    live_cits: list[RagCitation],
+    report_cits: list[RagCitation],
+    limit: int = 10,
+) -> list[RagCitation]:
+    seen: set[tuple[str, int]] = set()
+    merged: list[RagCitation] = []
+    for cit in (*live_cits, *report_cits):
+        key = (cit.doc_name, cit.page_number)
+        if key not in seen:
+            seen.add(key)
+            merged.append(cit)
+            if len(merged) >= limit:
+                break
+    return merged
+
+
+def _extract_citation_numbers(citations: list[RagCitation]) -> set[float]:
+    nums: set[float] = set()
+    for cit in citations:
+        for text in (cit.excerpt, cit.section):
+            for match in _NUMBER_RE.finditer(text):
+                try:
+                    nums.add(round(float(match.group(0)), 4))
+                except ValueError:
+                    continue
+    return nums
+
+
+def _detect_safety_override(
+    message: str,
+    manifest: FactoryManifest,
+    extra_manifests: dict[str, FactoryManifest] | None = None,
+) -> tuple[AssetSpec | None, str] | None:
     low = message.lower()
+    all_assets: list[AssetSpec] = list(manifest.assets)
+    seen_ids = {a.id for a in all_assets}
+    if extra_manifests:
+        for fid, man in extra_manifests.items():
+            if fid == manifest.factory_id:
+                continue
+            for a in man.assets:
+                if a.id not in seen_ids:
+                    all_assets.append(a)
+                    seen_ids.add(a.id)
+
     matched_assets: list[tuple[AssetSpec, int]] = []
-    for asset in manifest.assets:
+    for asset in all_assets:
         for tok in (asset.id.lower(), asset.label.lower(), asset.id.lower().replace("_", " ")):
             idx = low.find(tok)
             if idx != -1:
@@ -190,10 +237,15 @@ def _deterministic_answer(
             citations[:3],
         )
 
-    if any(w in low for w in ("sop", "manual", "loto", "lockout", "procedure", "citation")):
+    if any(w in low for w in ("sop", "manual", "loto", "lockout", "procedure", "citation", "limit", "operating")):
         cits = citations[:4]
         cite_names = ", ".join(f"{c.doc_name} p.{c.page_number}" for c in cits) if cits else "No uploaded SOP pages"
-        return "INSPECT_SOP", f"Grounded SOP guidance ({cite_names}): follow asset safety envelopes before intervention.", actionable, False, cits
+        snippet = ""
+        if cits:
+            first_lines = [ln.strip() for ln in cits[0].excerpt.splitlines() if ln.strip()]
+            if first_lines:
+                snippet = " " + " ".join(first_lines[:2])[:220]
+        return "INSPECT_SOP", f"Grounded SOP guidance ({cite_names}):{snippet}", actionable, False, cits
 
     intent = "APPLY_JOINT_FIX" if actionable else "GENERAL_QA"
     return intent, report.executive_summary, actionable, False, citations[:4]
@@ -211,15 +263,28 @@ def answer_copilot_query(
     report: FactoryAnalysisReport,
     manifest: FactoryManifest,
     completion_fn: CompletionCallable | None = None,
+    rag_engine: HybridRagEngine | None = None,
+    enterprise_manifests: dict[str, FactoryManifest] | None = None,
 ) -> CopilotChatResponse:
     """Answer an operator query using Meta Llama API / local GGUF under the Deterministic Math & Prose Firewall."""
-    citations = _dedup_top_citations(report, limit=8)
+    report_cits = _dedup_top_citations(report, limit=8)
+    live_cits: list[RagCitation] = []
+    if rag_engine is not None:
+        live_cits = rag_engine.query(manifest.factory_id, req.message, top_k=4)
+        if len(live_cits) < 2 and enterprise_manifests:
+            for fid in enterprise_manifests:
+                if fid == manifest.factory_id:
+                    continue
+                live_cits.extend(rag_engine.query(fid, req.message, top_k=2))
+                if len(live_cits) >= 4:
+                    break
+    citations = _merge_live_and_report_citations(live_cits, report_cits, limit=10)
     cite_index = {(c.doc_name, c.page_number): c for c in citations}
     valid_pages = {c.page_number for c in citations}
     slsqp_by_asset = {
         a.asset_id: a for a in report.dispatch_actions if a.action_kind != DispatchActionKind.SUPPRESSED_SYMPTOM
     }
-    override_hit = _detect_safety_override(req.message, manifest)
+    override_hit = _detect_safety_override(req.message, manifest, extra_manifests=enterprise_manifests)
     det_suppressed = _default_suppressed_explanation(report)
 
     det_intent, det_answer, det_actions, det_rejected, det_cits = _deterministic_answer(
@@ -328,8 +393,9 @@ def answer_copilot_query(
         verified_cits = det_cits
 
     allowed_nums = _allowed_prose_numbers(report, manifest)
+    allowed_answer_nums = allowed_nums | _extract_citation_numbers(citations)
     raw_answer = str(parsed.get("answer") or "").strip()
-    if not raw_answer or _prose_contains_unverified_number(raw_answer, allowed_nums, valid_pages):
+    if not raw_answer or _prose_contains_unverified_number(raw_answer, allowed_answer_nums, valid_pages):
         corrected = True
         final_answer = det_answer
     else:

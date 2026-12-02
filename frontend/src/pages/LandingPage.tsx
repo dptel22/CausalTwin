@@ -124,7 +124,7 @@ export function LandingPage() {
               <div>
                 <h2>Before and after: root cause vs. symptom trap</h2>
                 <p className="label-muted">
-                  Measured on multistage_line at tick 350 (96.53% baseline failure risk)
+                  Measured on 3-Stage Precision Coating Line at tick 350 (96.53% baseline failure risk)
                 </p>
               </div>
               <div className="segmented" role="group" aria-label="Comparison method">
@@ -262,7 +262,7 @@ export function LandingPage() {
 
             <p className="bento-tile__note">
               {mode === "causal"
-                ? "Tracing the process upstream points directly to Inlet Mixing PID, dropping failure risk from 96.53% to 5.01%."
+                ? "Tracing the process upstream fixes all causal drivers together, dropping failure risk from 96.53% to 5.01% (91.5% relief vs. 65.1% for single-feature XGBoost TreeSHAP)."
                 : "Chasing the loudest downstream gauge (Exhaust Temp) leaves the upstream heat fault active with 0% fault reduction."}
             </p>
           </article>

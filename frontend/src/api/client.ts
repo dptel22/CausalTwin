@@ -1,9 +1,20 @@
 import type {
   AnalyzeRequest,
+  AttachSystemRequest,
+  AutonomousIncidentReport,
+  ChaosFaultState,
+  ChaosInjectRequest,
   CopilotChatRequest,
   CopilotChatResponse,
   CounterfactualResult,
   DeleteFactoryResponse,
+  EnterpriseAnalysisReport,
+  EnterpriseDetailResponse,
+  EnterpriseListResponse,
+  EnterpriseManifest,
+  EnterpriseTick,
+  EnterpriseWhatIfRequest,
+  EnterpriseWhatIfResult,
   EvalSummaryResponse,
   FactoryAnalysisReport,
   FactoryListResponse,
@@ -12,6 +23,10 @@ import type {
   HealthResponse,
   ImportFactoryResponse,
   ImportPreviewResponse,
+  LiveApplyFixRequest,
+  LiveApplyFixResponse,
+  LiveEnterpriseTick,
+  LiveIngestRequest,
   PidImportResponse,
   SopUploadResponse,
   TelemetryTick,
@@ -137,11 +152,12 @@ export function getFactoryManifest(factoryId: string): Promise<FactoryManifest> 
 
 export function getFactoryTick(
   factoryId: string,
-  params: { tick?: number; step?: number } = {}
+  params: { tick?: number; step?: number; history?: number } = {}
 ): Promise<TelemetryTick> {
   const qs = new URLSearchParams();
   if (params.tick !== undefined) qs.set("tick", String(params.tick));
   if (params.step !== undefined) qs.set("step", String(params.step));
+  if (params.history !== undefined) qs.set("history", String(params.history));
   const suffix = qs.toString() ? `?${qs.toString()}` : "";
   return apiFetch<TelemetryTick>(`/api/factories/${encodeURIComponent(factoryId)}/tick${suffix}`);
 }
@@ -301,4 +317,236 @@ export function exportWorkOrder(req: WorkOrderExportRequest): Promise<WorkOrderE
 
 export function getEvalSummary(): Promise<EvalSummaryResponse> {
   return apiFetch<EvalSummaryResponse>("/api/eval/summary");
+}
+
+export function listEnterprises(): Promise<EnterpriseListResponse> {
+  return apiFetch<EnterpriseListResponse>("/api/enterprises");
+}
+
+export function getEnterprise(enterpriseId: string): Promise<EnterpriseDetailResponse> {
+  return apiFetch<EnterpriseDetailResponse>(`/api/enterprises/${encodeURIComponent(enterpriseId)}`);
+}
+
+export function getEnterpriseTick(
+  enterpriseId: string,
+  params: { tick?: number; history?: number } = {}
+): Promise<EnterpriseTick> {
+  const qs = new URLSearchParams();
+  if (params.tick !== undefined) qs.set("tick", String(params.tick));
+  if (params.history !== undefined) qs.set("history", String(params.history));
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return apiFetch<EnterpriseTick>(`/api/enterprises/${encodeURIComponent(enterpriseId)}/tick${suffix}`);
+}
+
+export interface StreamEnterpriseTicksOptions {
+  enterpriseId: string;
+  startTick: number;
+  maxTicks?: number;
+  intervalMs?: number;
+  onTick: (tick: EnterpriseTick) => void;
+  onDone: () => void;
+  onError: (msg: string) => void;
+}
+
+export function streamEnterpriseTicks(opts: StreamEnterpriseTicksOptions): () => void {
+  const sid = getSessionId();
+  const maxTicks = opts.maxTicks ?? 40;
+  const intervalMs = opts.intervalMs ?? 250;
+  const qs = new URLSearchParams({
+    session_id: sid,
+    start_tick: String(opts.startTick),
+    max_ticks: String(maxTicks),
+    interval_ms: String(intervalMs),
+  });
+  const url = `${API_BASE}/api/enterprises/${encodeURIComponent(opts.enterpriseId)}/stream?${qs.toString()}`;
+  const es = new EventSource(url);
+
+  let count = 0;
+  let closed = false;
+
+  const stop = () => {
+    if (closed) return;
+    closed = true;
+    es.close();
+  };
+
+  es.addEventListener("done", () => {
+    stop();
+    opts.onDone();
+  });
+
+  es.onmessage = (ev: MessageEvent<string>) => {
+    if (closed) return;
+    try {
+      const tick = JSON.parse(ev.data) as EnterpriseTick;
+      count += 1;
+      opts.onTick(tick);
+      if (count >= maxTicks || tick.tick_index >= tick.total_ticks - 1) {
+        stop();
+        opts.onDone();
+      }
+    } catch {
+      stop();
+      opts.onError("Malformed enterprise telemetry tick from stream.");
+    }
+  };
+
+  es.onerror = () => {
+    if (closed) return;
+    stop();
+    opts.onError("Enterprise live telemetry stream interrupted.");
+  };
+
+  return stop;
+}
+
+export function analyzeEnterprise(
+  enterpriseId: string,
+  req: { tick_index?: number | null; window_size?: number; mode?: "historical" | "live" } = {}
+): Promise<EnterpriseAnalysisReport> {
+  return apiFetch<EnterpriseAnalysisReport>(
+    `/api/enterprises/${encodeURIComponent(enterpriseId)}/analyze`,
+    {
+      method: "POST",
+      body: JSON.stringify(req),
+    }
+  );
+}
+
+export function simulateEnterpriseWhatIf(
+  enterpriseId: string,
+  req: EnterpriseWhatIfRequest
+): Promise<EnterpriseWhatIfResult> {
+  return apiFetch<EnterpriseWhatIfResult>(
+    `/api/enterprises/${encodeURIComponent(enterpriseId)}/what-if`,
+    {
+      method: "POST",
+      body: JSON.stringify(req),
+    }
+  );
+}
+
+export function attachSystemToEnterprise(
+  enterpriseId: string,
+  req: AttachSystemRequest
+): Promise<EnterpriseManifest> {
+  return apiFetch<EnterpriseManifest>(
+    `/api/enterprises/${encodeURIComponent(enterpriseId)}/systems`,
+    {
+      method: "POST",
+      body: JSON.stringify(req),
+    }
+  );
+}
+
+export interface StreamLiveMonitorOptions {
+  enterpriseId: string;
+  maxTicks?: number;
+  intervalMs?: number;
+  onTick: (tick: LiveEnterpriseTick) => void;
+  onIncident: (incident: AutonomousIncidentReport) => void;
+  onDone: () => void;
+  onError: (msg: string) => void;
+}
+
+export function streamLiveEnterpriseMonitor(opts: StreamLiveMonitorOptions): () => void {
+  const sid = getSessionId();
+  const maxTicks = opts.maxTicks ?? 240;
+  const intervalMs = opts.intervalMs ?? 600;
+  const qs = new URLSearchParams({
+    session_id: sid,
+    max_ticks: String(maxTicks),
+    interval_ms: String(intervalMs),
+  });
+  const url = `${API_BASE}/api/enterprises/${encodeURIComponent(opts.enterpriseId)}/live-monitor?${qs.toString()}`;
+  const es = new EventSource(url);
+
+  let closed = false;
+  const stop = () => {
+    if (closed) return;
+    closed = true;
+    es.close();
+  };
+
+  es.addEventListener("done", () => {
+    stop();
+    opts.onDone();
+  });
+
+  es.addEventListener("tick", (ev: Event) => {
+    if (closed) return;
+    try {
+      const msgEv = ev as MessageEvent<string>;
+      const tick = JSON.parse(msgEv.data) as LiveEnterpriseTick;
+      opts.onTick(tick);
+    } catch {
+      stop();
+      opts.onError("Malformed live monitor tick payload.");
+    }
+  });
+
+  es.addEventListener("incident", (ev: Event) => {
+    if (closed) return;
+    try {
+      const msgEv = ev as MessageEvent<string>;
+      const inc = JSON.parse(msgEv.data) as AutonomousIncidentReport;
+      opts.onIncident(inc);
+    } catch {
+      // ignore malformed secondary incident frame
+    }
+  });
+
+  es.onerror = () => {
+    if (closed) return;
+    stop();
+    opts.onError("Live autonomous monitor disconnected.");
+  };
+
+  return stop;
+}
+
+export function injectEnterpriseChaos(
+  enterpriseId: string,
+  req: ChaosInjectRequest = { mode: "random" }
+): Promise<ChaosFaultState> {
+  return apiFetch<ChaosFaultState>(
+    `/api/enterprises/${encodeURIComponent(enterpriseId)}/chaos/inject`,
+    {
+      method: "POST",
+      body: JSON.stringify(req),
+    }
+  );
+}
+
+export function clearEnterpriseChaos(enterpriseId: string): Promise<LiveEnterpriseTick> {
+  return apiFetch<LiveEnterpriseTick>(
+    `/api/enterprises/${encodeURIComponent(enterpriseId)}/chaos/clear`,
+    { method: "POST" }
+  );
+}
+
+export function applyLiveEnterpriseFix(
+  enterpriseId: string,
+  req: LiveApplyFixRequest
+): Promise<LiveApplyFixResponse> {
+  return apiFetch<LiveApplyFixResponse>(
+    `/api/enterprises/${encodeURIComponent(enterpriseId)}/live/apply-fix`,
+    {
+      method: "POST",
+      body: JSON.stringify(req),
+    }
+  );
+}
+
+export function ingestLiveSensorPush(
+  enterpriseId: string,
+  req: LiveIngestRequest
+): Promise<LiveEnterpriseTick> {
+  return apiFetch<LiveEnterpriseTick>(
+    `/api/enterprises/${encodeURIComponent(enterpriseId)}/ingest`,
+    {
+      method: "POST",
+      body: JSON.stringify(req),
+    }
+  );
 }
