@@ -521,6 +521,49 @@
   box-shadow: inset 0 -2px 0 var(--color-accent-2);
 }
 
+.physical-twin-view {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+}
+
+.physical-twin-view__switcher {
+  display: inline-flex;
+}
+
+.physical-twin-view__content {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.physical-twin-view__loading,
+.physical-twin-3d__fallback {
+  display: grid;
+  min-height: 320px;
+  place-items: center;
+  padding: var(--space-lg);
+  color: var(--color-ink-2);
+  background: var(--color-paper-3);
+}
+
+.physical-twin-3d {
+  width: 100%;
+  min-height: 420px;
+  height: 100%;
+  overflow: hidden;
+  background: #10191b;
+}
+
+.physical-twin-3d canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
 .schematic-svg-wrap {
   flex: 1;
   min-height: 0;

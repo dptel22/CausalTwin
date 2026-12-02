@@ -109,7 +109,7 @@ npx tsc --noEmit
    - Preserve `_SAFE_ID_RE`, upload limits (`15 MB` CSV/SOP, `1 MB` JSON, `10 MB` P&ID image), and `[M4B]` CSV dimension limits (`MAX_CSV_ROWS = 50_000`, `MAX_CSV_COLS = 64`).
 6. **Deterministic Math & Prose Firewall (`backend/llm/`):**
    - LLMs (`Meta Llama API` or distilled `Q4_K_M` GGUF) NEVER invent causal edges, modify `SLSQP` setpoints, or invent `(doc_name, page_number)` SOP citations. Always overwrite or strip unverified outputs (`firewall_corrected`) and guarantee deterministic fallback when offline.
-7. **No Three.js / WebGL in M5 (`frontend/`):**
-   - Build the UI strictly as a **Hallmark `Rim: night` 2D Interactive P&ID Causal Schematic** (SVG + HTML + client-side `dagre` layout across `/`, `/app`, `/about`). Zero `three`, `@react-three/fiber`, or GLB dependencies.
+7. **Lazy 3D Twin with a 2D P&ID primary view (`frontend/`):**
+   - Keep the **Hallmark `Rim: night` 2D Interactive P&ID Causal Schematic** as the instant default across `/`, `/app`, and `/about`. The `/app` factory view may lazy-load raw `three` for its optional 3D Twin; use `GLTFLoader`, `OrbitControls`, and `InstancedMesh` imperatively, with WebGL fallback and full animation/resource cleanup. Do not use `@react-three/fiber` or `@react-three/drei`.
 8. **Zero Fabricated Metrics (`docs/EVALUATION_SPEC.md`, `docs/SUBMISSION_DECK_GUIDE.md`):**
    - Never guess, copy, or extrapolate unrun M4B/M5/M5B numbers; cite only outputs directly observed from test/harness runs.

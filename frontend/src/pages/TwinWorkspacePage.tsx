@@ -42,6 +42,11 @@ import {
   PidCausalSchematic,
   type SchematicViewMode,
 } from "../components/PidCausalSchematic";
+import {
+  PhysicalTwinView,
+  PhysicalTwinViewSwitcher,
+  type PhysicalTwinViewMode,
+} from "../components/PhysicalTwinView";
 import { RiskSparklineScrubber } from "../components/RiskSparklineScrubber";
 import { WorkOrderModal } from "../components/WorkOrderModal";
 import { useTheme } from "../hooks/useTheme";
@@ -925,24 +930,10 @@ export function TwinWorkspacePage() {
               {faultSandboxMode ? "Sandbox: ON" : "Fault Sandbox"}
             </button>
             {activeView === "factory" && (
-              <div className="segmented" role="group" aria-label="View mode">
-                <button
-                  type="button"
-                  className="segmented__btn"
-                  aria-pressed={viewMode === "schematic"}
-                  onClick={() => setViewMode("schematic")}
-                >
-                  Schematic
-                </button>
-                <button
-                  type="button"
-                  className="segmented__btn"
-                  aria-pressed={viewMode === "table"}
-                  onClick={() => setViewMode("table")}
-                >
-                  Table
-                </button>
-              </div>
+              <PhysicalTwinViewSwitcher
+                mode={(viewMode === "schematic" ? "pid" : viewMode) as PhysicalTwinViewMode}
+                onModeChange={(mode) => setViewMode(mode === "pid" ? "schematic" : mode)}
+              />
             )}
             <button
               type="button"
@@ -1051,29 +1042,52 @@ export function TwinWorkspacePage() {
             />
           ) : activeManifest ? (
             <div className="enterprise-pid-wrap">
-              <PidCausalSchematic
-                manifest={activeManifest}
-                tick={activeTick}
-                report={activeReport}
-                selectedAssetId={selectedAssetId}
-                onSelectAsset={(id) => {
-                  setSelectedAssetId(id);
-                  setDrawerOpen(true);
-                  setActiveTab("inspect");
-                  syncUrl("factory", activeFactoryId, enterpriseTick?.tick_index ?? null, id);
-                }}
-                interventions={activeInterventions}
-                onChangeIntervention={handleChangeIntervention}
-                onCommitWhatIf={handleCommitFactoryWhatIf}
-                onResetIntervention={handleResetIntervention}
-                focusNodeRequest={focusNodeRequest}
-                viewMode={viewMode}
-                analyzing={analyzing}
-                outgoingLinks={outgoingLinks}
-                linkDeltas={clientEnterpriseEval?.linkDeltas ?? {}}
-                factoryNames={factoryNamesMap}
-                onNavigateFactory={(fid, aid) => handleSelectFactory(fid, aid)}
-                predictedStateOverride={activePredictedState}
+              <PhysicalTwinView
+                mode={viewMode === "schematic" ? "pid" : viewMode}
+                onModeChange={(mode) => setViewMode(mode === "pid" ? "schematic" : mode)}
+                telemetry={activeTick?.values}
+                schematic={
+                  <PidCausalSchematic
+                    manifest={activeManifest}
+                    tick={activeTick}
+                    report={activeReport}
+                    selectedAssetId={selectedAssetId}
+                    onSelectAsset={(id) => {
+                      setSelectedAssetId(id);
+                      setDrawerOpen(true);
+                      setActiveTab("inspect");
+                      syncUrl("factory", activeFactoryId, enterpriseTick?.tick_index ?? null, id);
+                    }}
+                    interventions={activeInterventions}
+                    onChangeIntervention={handleChangeIntervention}
+                    onCommitWhatIf={handleCommitFactoryWhatIf}
+                    onResetIntervention={handleResetIntervention}
+                    focusNodeRequest={focusNodeRequest}
+                    viewMode="schematic"
+                    renderMode="schematic"
+                    analyzing={analyzing}
+                    outgoingLinks={outgoingLinks}
+                    linkDeltas={clientEnterpriseEval?.linkDeltas ?? {}}
+                    factoryNames={factoryNamesMap}
+                    onNavigateFactory={(fid, aid) => handleSelectFactory(fid, aid)}
+                    predictedStateOverride={activePredictedState}
+                  />
+                }
+                table={<PidCausalSchematic
+                  manifest={activeManifest}
+                  tick={activeTick}
+                  report={activeReport}
+                  selectedAssetId={selectedAssetId}
+                  onSelectAsset={setSelectedAssetId}
+                  interventions={activeInterventions}
+                  onChangeIntervention={handleChangeIntervention}
+                  onCommitWhatIf={handleCommitFactoryWhatIf}
+                  onResetIntervention={handleResetIntervention}
+                  viewMode="table"
+                  renderMode="table"
+                  analyzing={analyzing}
+                  predictedStateOverride={activePredictedState}
+                />}
               />
               {!hudHidden && bottomSensors.length > 0 && (
                 <footer className="hud-bottom-strip" aria-label="Key sensor readouts">

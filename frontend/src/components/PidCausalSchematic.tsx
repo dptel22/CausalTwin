@@ -34,6 +34,7 @@ export interface PidCausalSchematicProps {
   factoryNames?: Record<string, string>;
   onNavigateFactory?: (factoryId: string, assetId: string) => void;
   predictedStateOverride?: Record<string, number>;
+  renderMode?: "schematic" | "table";
 }
 
 type SortKey = "label" | "stage" | "value" | "z_score" | "domain_type";
@@ -75,6 +76,7 @@ export function PidCausalSchematic({
   factoryNames = {},
   onNavigateFactory,
   predictedStateOverride,
+  renderMode,
 }: PidCausalSchematicProps) {
   const stageWrapRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<{
@@ -324,7 +326,7 @@ export function PidCausalSchematic({
 
   return (
     <section className="schematic-stage-shell" aria-label="Interactive process schematic">
-      {viewMode === "schematic" ? (
+      {(renderMode ?? viewMode) === "schematic" ? (
         <>
           <div
             ref={stageWrapRef}
