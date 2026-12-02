@@ -15,6 +15,9 @@ import {
   simulateEnterpriseWhatIf,
   streamEnterpriseTicks,
   streamLiveEnterpriseMonitor,
+  runEnterpriseStressTest,
+  setEnterpriseAutonomy,
+  setEnterpriseStochasticMode,
 } from "../api/client";
 import type {
   AutonomousIncidentReport,
@@ -79,6 +82,7 @@ export function TwinWorkspacePage() {
   const [liveMonitorRunning, setLiveMonitorRunning] = useState<boolean>(false);
   const [liveActionBusy, setLiveActionBusy] = useState<string | null>(null);
   const [lastFixMessage, setLastFixMessage] = useState<string | null>(null);
+  const [stressTestResult, setStressTestResult] = useState<Record<string, unknown> | null>(null);
 
   const [enterpriseId] = useState<string>(DEFAULT_ENTERPRISE_ID);
   const [enterprise, setEnterprise] = useState<EnterpriseManifest | null>(null);
@@ -494,6 +498,28 @@ export function TwinWorkspacePage() {
     } finally {
       setLiveActionBusy(null);
     }
+  };
+
+  const handleChangeAutonomy = async (mode: "supervised" | "autopilot") => {
+    setLiveActionBusy("autonomy");
+    try { setLiveTick(await setEnterpriseAutonomy(enterpriseId, mode)); }
+    catch (err) { setError(err instanceof ApiError ? `${err.detail} (${err.guidance})` : "Autonomy update failed."); }
+    finally { setLiveActionBusy(null); }
+  };
+
+  const handleToggleStochastic = async (enabled: boolean) => {
+    setLiveActionBusy("stochastic");
+    try { setLiveTick(await setEnterpriseStochasticMode(enterpriseId, enabled)); }
+    catch (err) { setError(err instanceof ApiError ? `${err.detail} (${err.guidance})` : "Stochastic mode update failed."); }
+    finally { setLiveActionBusy(null); }
+  };
+
+  const handleStressTest = async () => {
+    setLiveActionBusy("stress-test");
+    setStressTestResult(null);
+    try { setStressTestResult(await runEnterpriseStressTest(enterpriseId)); }
+    catch (err) { setError(err instanceof ApiError ? `${err.detail} (${err.guidance})` : "Stress test failed."); }
+    finally { setLiveActionBusy(null); }
   };
 
   const handleResetHealthy = async () => {
@@ -981,6 +1007,11 @@ export function TwinWorkspacePage() {
           onApplyCausalFix={() => void handleApplyLiveFix("causal")}
           onResetHealthy={() => void handleResetHealthy()}
           onInspectIncident={handleInspectIncident}
+          onChangeAutonomy={handleChangeAutonomy}
+          onToggleStochastic={handleToggleStochastic}
+          onApprove={() => void handleApplyLiveFix("causal")}
+          onStressTest={() => void handleStressTest()}
+          stressTestResult={stressTestResult}
         />
       )}
 
@@ -1019,6 +1050,34 @@ export function TwinWorkspacePage() {
         )}
 
         <main className="enterprise-center">
+          {activeView === "factory" && enterprise && (
+            <div className="factory-v4-nav">
+              <nav className="factory-v4-tabs" aria-label="Factory tabs">
+                {enterprise.topo_order.map((fid) => {
+                  const risk = liveFactoryRisks[fid] ?? 0;
+                  const tcn = liveTick?.tcn_scores[fid];
+                  const margin = enterpriseReport?.system_reports[fid]?.dispatch_actions
+                    .map((a) => a.min_cbf_margin).filter((v): v is number => v != null).sort((a, b) => a - b)[0];
+                  return <button key={fid} type="button" className="factory-v4-tab" aria-current={fid === activeFactoryId ? "page" : undefined}
+                    onClick={() => handleSelectFactory(fid)}>
+                    <strong>{factorySummaries[fid]?.role ?? manifests[fid]?.factory_name ?? fid}</strong>
+                    <span>Risk {(risk * 100).toFixed(1)}%{tcn == null ? "" : ` · TCN ${(tcn * 100).toFixed(0)}%`}{margin == null ? "" : ` · CBF ${(margin * 100).toFixed(1)}%`}</span>
+                  </button>;
+                })}
+              </nav>
+              {(enterprise.inter_system_links.some((l) => l.target_factory_id === activeFactoryId) || outgoingLinks.length > 0) && (
+                <details className="factory-v4-supply"><summary>Factory supply links</summary>
+                  {enterprise.inter_system_links.filter((l) => l.target_factory_id === activeFactoryId).map((link) =>
+                    <button key={link.link_id} type="button" className="chip" onClick={() => handleSelectFactory(link.source_factory_id, link.source_asset_id)}>
+                      ← Supplied By {factoryNamesMap[link.source_factory_id] ?? link.source_factory_id} · {link.source_asset_id}
+                    </button>)}
+                  {outgoingLinks.map((link) => <button key={link.link_id} type="button" className="chip" onClick={() => handleSelectFactory(link.target_factory_id, link.target_asset_id)}>
+                    → Supplements Into {factoryNamesMap[link.target_factory_id] ?? link.target_factory_id} · {link.target_asset_id}
+                  </button>)}
+                </details>
+              )}
+            </div>
+          )}
           {loading && !enterprise ? (
             <div className="container" style={{ paddingBlock: "var(--space-xl)" }}>
               <div className="skeleton" style={{ minHeight: "420px" }} />

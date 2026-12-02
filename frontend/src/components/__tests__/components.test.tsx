@@ -697,6 +697,47 @@ describe("Option A UI Components", () => {
 });
 
 describe("LiveDemoStageBar and ControlDock v3.3 Copilot proofs", () => {
+  it("renders optional v4 autonomy, stochastic, blackboard, episode, and CBF fields", () => {
+    const onChangeAutonomy = vi.fn();
+    const onToggleStochastic = vi.fn();
+    const onApprove = vi.fn();
+    const onStressTest = vi.fn();
+    const incident: AutonomousIncidentReport = {
+      incident_id: "INC-V4", status: "DIAGNOSED", detected_at_tick: 1,
+      detection_latency_ticks: 1, triggered_by: "failure_risk", diagnosed_root_factory_id: "plant_a",
+      diagnosed_root_asset_id: "pump", diagnosed_root_label: "Pump", chaos_ground_truth_hit: null,
+      chaos_expected_factory_id: null, chaos_expected_asset_ids: [], baseline_risk: 0.7,
+      overall_risk: 0.7, foil_asset_label: "Gauge", foil_relief_pct: 0, causal_relief_pct: 50,
+      summary: "Fault", citations: [], timestamp: "2026-12-02T00:00:00Z",
+    };
+    render(<LiveDemoStageBar
+      demoMode="live" onChangeMode={vi.fn()} liveMonitorRunning={false} onToggleLiveMonitor={vi.fn()}
+      liveTick={{
+        enterprise_id: "plant", live_tick: 2, overall_risk: 0.7, agent_state: "ACTION_READY",
+        tcn_scores: {}, systems: {}, chaos_state: { active: false, scenario_name: "", injected_factory_id: null, injected_asset_ids: [], injected_at_tick: 0, revealed: false },
+        latest_incident: incident, incident_log: [incident], autonomy_mode: "supervised", spontaneous_shocks: true,
+        blackboard_trace: [{ msg_type: "ACK_SAFE", factory_id: "plant_a", detail: "Safe" }],
+        episode_ledger: [{ incident_id: "INC-V4", predicted_risk_after: 0.2, observed_risk_after: 0.25, falsification_error: 0.05 }],
+        cbf_margins: { pump: 0.12 },
+      }}
+      activeIncident={incident} busyAction={null} lastFixMessage={null} onInjectRandomChaos={vi.fn()}
+      onApplyFoilFix={vi.fn()} onApplyCausalFix={vi.fn()} onResetHealthy={vi.fn()} onInspectIncident={vi.fn()}
+      onChangeAutonomy={onChangeAutonomy} onToggleStochastic={onToggleStochastic}
+      onApprove={onApprove} onStressTest={onStressTest}
+    />);
+    expect(screen.getByText(/Blackboard Trace/i)).toBeInTheDocument();
+    expect(screen.getByText(/Episode Ledger/i)).toBeInTheDocument();
+    expect(screen.getByText(/CBF.*12\.0%/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Auto-Pilot/i }));
+    expect(onChangeAutonomy).toHaveBeenCalledWith("autopilot");
+    fireEvent.click(screen.getByRole("button", { name: /Approve & Execute Plan/i }));
+    expect(onApprove).toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: /Monte Carlo Stress-Test/i }));
+    expect(onStressTest).toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: /Stochastic Mode/i }));
+    expect(onToggleStochastic).toHaveBeenCalledWith(false);
+  });
+
   it("renders LiveDemoStageBar incident scorecard and dispatches stage actions", () => {
     const onChangeMode = vi.fn();
     const onToggleLiveMonitor = vi.fn();
