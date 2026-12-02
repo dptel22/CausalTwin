@@ -169,6 +169,10 @@ class AgentDispatchAction(BaseModel):
     assignee_role: str | None = None
     safety_warnings: list[str] = Field(default_factory=list)
     citations: list[RagCitation] = Field(default_factory=list)
+    cbf_certified: bool = False
+    min_cbf_margin: float | None = None
+    cbf_warnings: list[str] = Field(default_factory=list)
+    ramp_schedule: dict[str, float] = Field(default_factory=dict)
 
 
 class ScmMechanismSpec(BaseModel):
@@ -211,6 +215,10 @@ class CounterfactualResult(BaseModel):
     predicted_yield: float | None = None
     predicted_state: dict[str, float]
     safety_violations: list[str] = Field(default_factory=list)
+    cbf_certified: bool = False
+    min_cbf_margin: float | None = None
+    cbf_warnings: list[str] = Field(default_factory=list)
+    ramp_schedule: dict[str, float] = Field(default_factory=dict)
 
 
 class FactoryAnalysisReport(BaseModel):

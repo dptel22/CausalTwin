@@ -3,7 +3,8 @@ import React from "react";
 import { describe, expect, it, vi } from "vitest";
 import { PhysicalTwinView, PhysicalTwinViewSwitcher, type PhysicalTwinViewMode } from "./PhysicalTwinView";
 
-vi.mock("./PhysicalTwin3DCanvas", () => ({
+vi.mock("./PhysicalTwin3DCanvas", async (importOriginal) => ({
+  ...await importOriginal<typeof import("./PhysicalTwin3DCanvas")>(),
   PhysicalTwin3DCanvas: () => <div>3D canvas</div>,
 }));
 

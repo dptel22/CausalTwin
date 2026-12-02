@@ -38,10 +38,7 @@ import { EnterpriseSidebar } from "../components/EnterpriseSidebar";
 import { EnterpriseTopologyCanvas } from "../components/EnterpriseTopologyCanvas";
 import { ImportFactoryModal } from "../components/ImportFactoryModal";
 import { LiveDemoStageBar } from "../components/LiveDemoStageBar";
-import {
-  PidCausalSchematic,
-  type SchematicViewMode,
-} from "../components/PidCausalSchematic";
+import { PidCausalSchematic } from "../components/PidCausalSchematic";
 import {
   PhysicalTwinView,
   PhysicalTwinViewSwitcher,
@@ -106,7 +103,7 @@ export function TwinWorkspacePage() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
   const [drawerOpen, setDrawerOpen] = useState<boolean>(true);
   const [hudHidden, setHudHidden] = useState<boolean>(false);
-  const [viewMode, setViewMode] = useState<SchematicViewMode>("schematic");
+  const [viewMode, setViewMode] = useState<PhysicalTwinViewMode>("pid");
   const [activeTab, setActiveTab] = useState<DockTab>("inspect");
   const [faultSandboxMode, setFaultSandboxMode] = useState<boolean>(false);
 
@@ -931,8 +928,8 @@ export function TwinWorkspacePage() {
             </button>
             {activeView === "factory" && (
               <PhysicalTwinViewSwitcher
-                mode={(viewMode === "schematic" ? "pid" : viewMode) as PhysicalTwinViewMode}
-                onModeChange={(mode) => setViewMode(mode === "pid" ? "schematic" : mode)}
+                mode={viewMode}
+                onModeChange={setViewMode}
               />
             )}
             <button
@@ -1043,8 +1040,8 @@ export function TwinWorkspacePage() {
           ) : activeManifest ? (
             <div className="enterprise-pid-wrap">
               <PhysicalTwinView
-                mode={viewMode === "schematic" ? "pid" : viewMode}
-                onModeChange={(mode) => setViewMode(mode === "pid" ? "schematic" : mode)}
+                mode={viewMode}
+                onModeChange={setViewMode}
                 telemetry={activeTick?.values}
                 schematic={
                   <PidCausalSchematic
