@@ -30,7 +30,7 @@ export function RiskSparklineScrubber({
       : "0,18 148,18";
 
   return (
-    <div className="spark-scrubber" aria-label="Telemetry timeline scrubber">
+    <div className="spark-scrubber" aria-label="History playback">
       <button
         type="button"
         className="btn btn--sm"
@@ -49,7 +49,7 @@ export function RiskSparklineScrubber({
           />
         </svg>
         <input
-          aria-label="Telemetry tick scrubber"
+          aria-label="History playback sample"
           className="spark-scrubber__input"
           type="range"
           min={0}
@@ -59,10 +59,10 @@ export function RiskSparklineScrubber({
         />
       </div>
 
-      <span className="label-muted measure">t={tickIndex}</span>
+      <span className="label-muted measure">Sample #{tickIndex}</span>
 
       <button type="button" className="btn btn--sm" onClick={onJumpFault}>
-        Fault
+        Jump to fault
       </button>
     </div>
   );

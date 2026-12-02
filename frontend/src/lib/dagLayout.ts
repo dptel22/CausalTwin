@@ -27,8 +27,8 @@ export interface PidLayoutResult {
   edges: LayoutEdge[];
 }
 
-export const NODE_WIDTH = 208;
-export const NODE_HEIGHT = 86;
+export const NODE_WIDTH = 268;
+export const NODE_HEIGHT = 122;
 
 export function getIsaGlyphKind(assetType: string): IsaGlyphKind {
   switch (assetType) {

@@ -235,7 +235,7 @@ export function ImportFactoryModal({ open, onClose, onImported }: ImportFactoryM
             setError(null);
           }}
         >
-          P&amp;ID Vision + CSV
+          From P&amp;ID diagram
         </button>
       </div>
 
@@ -308,7 +308,7 @@ export function ImportFactoryModal({ open, onClose, onImported }: ImportFactoryM
                   disabled={busy}
                   onClick={handleCommitCsv}
                 >
-                  Commit factory
+                  Save &amp; open line
                 </button>
               )}
             </div>
@@ -317,7 +317,7 @@ export function ImportFactoryModal({ open, onClose, onImported }: ImportFactoryM
 
         {tab === "csv" && preview && (
           <div className="form-grid">
-            <h3>What we assumed (stateless preview)</h3>
+            <h3>Inferred line setup</h3>
             <table className="data-table">
               <tbody>
                 <tr>
@@ -426,23 +426,20 @@ export function ImportFactoryModal({ open, onClose, onImported }: ImportFactoryM
         {tab === "pid" && pidDraft && (
           <div className="form-grid">
             <div className="status-banner status-banner--ok">
-              <span>
-                Model {pidDraft.vision_model_used} | Cache hit: {String(pidDraft.cache_hit)} |
-                Fallback: {String(pidDraft.fallback_used)}
-              </span>
-              {pidDraft.token_usage && (
-                <span className="measure">{pidDraft.token_usage.total_tokens} tok</span>
-              )}
+              <span>Diagram parsed and ready to save.</span>
             </div>
-            <div className="form-row">
-              <label htmlFor="pid-draft-json">Editable draft manifest JSON</label>
-              <textarea
-                id="pid-draft-json"
-                className="code-area"
-                value={draftJsonText}
-                onChange={(e) => setDraftJsonText(e.target.value)}
-              />
-            </div>
+            <details className="citation-details">
+              <summary>Advanced: edit inferred equipment configuration</summary>
+              <div className="form-row" style={{ marginTop: "var(--space-xs)" }}>
+                <label htmlFor="pid-draft-json">Equipment configuration (JSON)</label>
+                <textarea
+                  id="pid-draft-json"
+                  className="code-area"
+                  value={draftJsonText}
+                  onChange={(e) => setDraftJsonText(e.target.value)}
+                />
+              </div>
+            </details>
           </div>
         )}
       </div>

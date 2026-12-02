@@ -81,10 +81,10 @@ export function AboutEvalPage() {
             <div>
               <h2>Separate root causes from noisy alarms</h2>
               <p>
-                Standard correlation models often rank downstream gauges highest because passive
-                sensors swing dramatically during a trip. CausalTwin runs lagged causal discovery to
-                trace faults back to upstream PLC setpoints and actuators, suppressing symptom traps
-                with 0% causal relief.
+                Standard correlation alerts often flag downstream gauges highest because passive
+                sensors swing dramatically during a trip. CausalTwin traces faults back to upstream
+                PLC setpoints and actuators, labeling passive downstream sensors clearly so you do
+                not waste time tuning the wrong valve.
               </p>
             </div>
           </article>
@@ -92,12 +92,11 @@ export function AboutEvalPage() {
           <article className="guide-step">
             <span className="guide-step__num measure">03</span>
             <div>
-              <h2>Tinker safely with live sliders</h2>
+              <h2>Adjust levers directly on the schematic</h2>
               <p>
-                Every controllable lever appears directly below the 2D P&amp;ID schematic. Drag any
-                slider to propagate changes downstream in real time at 60 FPS before writing a
-                single PLC register. Automated SLSQP recommendations maintain a 2% margin inside
-                danger limits and remain silent whenever failure risk is below 15%.
+                Zoom and pan across your 2D P&amp;ID diagram and drag sliders or fine-steppers right
+                inside each controllable machine node before touching a live PLC. Suggested targets
+                keep a 2% margin inside danger limits and stay silent whenever risk is below 15%.
               </p>
             </div>
           </article>
@@ -121,24 +120,24 @@ export function AboutEvalPage() {
             <div className="guide-role">
               <h3>Controllable levers</h3>
               <p>
-                <code>SOFTWARE_PLC_CONTROL</code>, <code>PROCESS_OPTIMIZATION</code>, and{" "}
-                <code>HARDWARE_MAINTENANCE</code> assets expose interactive sliders in the Live
-                Levers deck so you can test interventions directly.
+                <strong>PLC Control</strong>, <strong>Process Tuning</strong>, and{" "}
+                <strong>Maintenance</strong> equipment expose interactive sliders and steppers
+                directly inside their schematic cards.
               </p>
             </div>
             <div className="guide-role">
               <h3>Observable gauges</h3>
               <p>
-                <code>OBSERVABLE_ONLY</code> sensors (such as exhaust temperature or pressure
-                gauges) track downstream effects and cannot be dragged directly, preventing false
-                symptom fixes.
+                <strong>Sensor Only</strong> gauges (such as exhaust temperature or pressure
+                sensors) track downstream effects and cannot be dragged directly, preventing false
+                alarm chasing.
               </p>
             </div>
             <div className="guide-role">
-              <h3>Safety &amp; Copilot firewall</h3>
+              <h3>Safety &amp; SOP verification</h3>
               <p>
-                The Copilot never invents causal edges, alters SLSQP setpoints, or fabricates SOP
-                page numbers. Unverified claims are stripped before reaching the operator.
+                The Assistant never invents process links, overrides safe physical limits, or
+                fabricates SOP page numbers. Unverified claims are stripped before reaching you.
               </p>
             </div>
           </div>

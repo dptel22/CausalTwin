@@ -135,7 +135,7 @@ export function LandingPage() {
                   aria-pressed={mode === "causal"}
                   onClick={() => setMode("causal")}
                 >
-                  CausalTwin SLSQP
+                  Upstream cause
                 </button>
                 <button
                   type="button"
@@ -144,7 +144,7 @@ export function LandingPage() {
                   aria-pressed={mode === "foil"}
                   onClick={() => setMode("foil")}
                 >
-                  Correlation ML
+                  Downstream alarm
                 </button>
               </div>
             </div>
@@ -256,23 +256,23 @@ export function LandingPage() {
                 Exhaust Gauge
               </text>
               <text x="166" y="139" fill="var(--color-ink-2)" fontSize="10">
-                {mode === "foil" ? "Foil target (0.0% causal relief)" : "Symptom suppressed"}
+                {mode === "foil" ? "Alarm target (0% fault reduction)" : "Downstream alarm"}
               </text>
             </svg>
 
             <p className="bento-tile__note">
               {mode === "causal"
-                ? "CausalTwin traces the lagged mechanism back to Inlet_PID_Setpoint and drops failure risk from 96.53% to 5.01%."
-                : "Correlation ML ranks Exhaust_Temp_Gauge highest by TreeSHAP, delivering 0.0% causal relief when perturbed."}
+                ? "Tracing the process upstream points directly to Inlet Mixing PID, dropping failure risk from 96.53% to 5.01%."
+                : "Chasing the loudest downstream gauge (Exhaust Temp) leaves the upstream heat fault active with 0% fault reduction."}
             </p>
           </article>
 
           {/* 1x1 Direct Tinkering */}
           <article className="bento-tile">
-            <h2>Direct multi-lever tinkering</h2>
+            <h2>Control levers inside the schematic</h2>
             <p>
-              Every controllable PLC setpoint, valve, and feed rate sits in one live strip under
-              the 2D P&amp;ID schematic. Drag any slider and watch downstream sensors update at 60 FPS.
+              Zoom and pan across your 2D P&amp;ID diagram and adjust PLC setpoints, valves, and
+              drive voltages directly on each machine card.
             </p>
             <Link to="/app" className="bento-link">
               Try live levers
@@ -283,8 +283,8 @@ export function LandingPage() {
           <article className="bento-tile">
             <h2>Bounded inside physical limits</h2>
             <p>
-              SLSQP never suggests setpoints past danger thresholds, keeping a 2% margin inside
-              bounds and staying silent whenever baseline risk is below 15%.
+              Suggested targets always stay inside a 2% margin of danger thresholds and stay silent
+              whenever baseline risk is below 15%.
             </p>
             <Link to="/about" className="bento-link">
               Read safety rules

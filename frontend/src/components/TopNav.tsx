@@ -1,7 +1,9 @@
 import { Link, useLocation } from "react-router-dom";
+import { useTheme } from "../hooks/useTheme";
 
 export function TopNav() {
   const { pathname } = useLocation();
+  const { theme, toggleTheme } = useTheme();
 
   return (
     <header className="topbar">
@@ -31,6 +33,14 @@ export function TopNav() {
           >
             How it works
           </Link>
+          <button
+            type="button"
+            className="btn btn--sm"
+            aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
+            onClick={toggleTheme}
+          >
+            {theme === "dark" ? "Light mode" : "Dark mode"}
+          </button>
         </nav>
       </div>
     </header>

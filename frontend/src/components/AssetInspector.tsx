@@ -6,6 +6,7 @@ import type {
   FactoryManifest,
   TelemetryTick,
 } from "../api/types";
+import { ACTIONABLE_DOMAINS, formatDeviationStatus, formatDomainLabel } from "../lib/humanLabels";
 import { evaluateSafetyViolations } from "../lib/scmEvaluator";
 
 export interface AssetInspectorProps {
@@ -20,7 +21,6 @@ export interface AssetInspectorProps {
   onResetIntervention: (assetId: string) => void;
   onSelectAsset: (assetId: string) => void;
   serverWhatIfResult?: CounterfactualResult | null;
-  foilHighlightedAssetId?: string | null;
 }
 
 function clampPct(val: number, min: number, max: number): number {
@@ -40,7 +40,6 @@ export function AssetInspector({
   onResetIntervention,
   onSelectAsset,
   serverWhatIfResult,
-  foilHighlightedAssetId,
 }: AssetInspectorProps) {
   const factualVal =
     tick?.values[asset.id] ??
@@ -49,19 +48,17 @@ export function AssetInspector({
   const liveVal = interventions[asset.id] ?? predictedState[asset.id] ?? factualVal;
   const zScore = tick?.z_scores[asset.id] ?? 0;
 
+  const isOverLimit =
+    (asset.bounds.danger_above !== null && liveVal >= asset.bounds.danger_above) ||
+    (asset.bounds.danger_below !== null && liveVal <= asset.bounds.danger_below);
+  const dev = formatDeviationStatus(zScore, isOverLimit);
+
   const rootCause = report?.root_causes.find((rc) => rc.asset_id === asset.id);
   const dispatchAction: AgentDispatchAction | undefined =
     report?.dispatch_actions.find((a) => a.asset_id === asset.id);
 
-  const isActionable =
-    asset.domain_type === "SOFTWARE_PLC_CONTROL" ||
-    asset.domain_type === "PROCESS_OPTIMIZATION" ||
-    asset.domain_type === "HARDWARE_MAINTENANCE";
-
-  const isSuppressedTrap =
-    dispatchAction?.action_kind === "SUPPRESSED_SYMPTOM" ||
-    report?.correlation_foil.top_correlated_asset === asset.id ||
-    foilHighlightedAssetId === asset.id;
+  const isActionable = ACTIONABLE_DOMAINS.has(asset.domain_type);
+  const isDownstreamAlarm = dispatchAction?.action_kind === "SUPPRESSED_SYMPTOM";
 
   const topRootCause = report?.root_causes[0] ?? null;
   const violations = evaluateSafetyViolations(predictedState, manifest);
@@ -77,15 +74,17 @@ export function AssetInspector({
       ? clampPct(asset.bounds.danger_above, asset.bounds.min, asset.bounds.max)
       : 100;
 
-  const slsqpVal = dispatchAction?.recommended_value ?? null;
+  const baselineRisk = report?.factual_failure_risk ?? tick?.failure_risk ?? 0;
+  const recommendedVal =
+    baselineRisk >= 0.15 ? dispatchAction?.recommended_value ?? null : null;
   const operatorVal = interventions[asset.id] ?? factualVal;
 
   return (
-    <section className="inspector" aria-label={`Inspector for ${asset.label}`}>
+    <section className="inspector" aria-label={`Details for ${asset.label}`}>
       <div className="inspector__head">
         <h3>{asset.label}</h3>
         <span className="label-muted">
-          {asset.asset_type} | {asset.domain_type} | Stage: {asset.stage}
+          {formatDomainLabel(asset.domain_type)} | Stage: {asset.stage}
         </span>
       </div>
 
@@ -103,15 +102,15 @@ export function AssetInspector({
           </span>
         </div>
         <div className="inspector__stat">
-          <span className="label-muted">Z-score</span>
-          <span className="measure">{zScore.toFixed(2)}</span>
+          <span className="label-muted">Status</span>
+          <span className="measure">{dev.label}</span>
         </div>
       </div>
 
       {rootCause && (
         <div className="ruled-row__top">
           <span className="chip chip--accent">
-            Attribution {(rootCause.attribution_share * 100).toFixed(1)}%
+            Fault contribution {(rootCause.attribution_share * 100).toFixed(0)}%
           </span>
           <p>{rootCause.plain_reason}</p>
         </div>
@@ -121,7 +120,7 @@ export function AssetInspector({
         <div className="slider-block">
           <div className="slider-actions">
             <label htmlFor={`slider-${asset.id}`}>
-              Counterfactual setpoint ({asset.bounds.min} to {asset.bounds.max} {asset.unit})
+              Test setpoint ({asset.bounds.min} to {asset.bounds.max} {asset.unit})
             </label>
             <span className="measure">
               {operatorVal.toFixed(2)} {asset.unit}
@@ -143,48 +142,45 @@ export function AssetInspector({
                 />
               )}
             </div>
-            {slsqpVal !== null && (
+            {recommendedVal !== null && (
               <div
                 className="slider-pin slider-pin--slsqp"
-                style={{ left: `${clampPct(slsqpVal, asset.bounds.min, asset.bounds.max)}%` }}
-                title={`SLSQP optimal: ${slsqpVal}`}
+                style={{ left: `${clampPct(recommendedVal, asset.bounds.min, asset.bounds.max)}%` }}
+                title={`Suggested target: ${recommendedVal.toFixed(2)} ${asset.unit}`}
               />
             )}
             <div
               className="slider-pin slider-pin--operator"
               style={{ left: `${clampPct(operatorVal, asset.bounds.min, asset.bounds.max)}%` }}
-              title={`Selected: ${operatorVal}`}
+              title={`Selected: ${operatorVal.toFixed(2)} ${asset.unit}`}
             />
             <input
               id={`slider-${asset.id}`}
               className="slider-input"
               type="range"
-              aria-label={`${asset.label} counterfactual setpoint`}
+              aria-label={`${asset.label} test setpoint`}
               min={asset.bounds.min}
               max={asset.bounds.max}
               step={step}
               value={operatorVal}
               onChange={(e) => onChangeIntervention(asset.id, Number(e.target.value))}
-              onMouseUp={() => onCommitWhatIf(interventions)}
-              onTouchEnd={() => onCommitWhatIf(interventions)}
-              onKeyUp={() => onCommitWhatIf(interventions)}
+              onPointerUp={(e) => {
+                const val = Number((e.target as HTMLInputElement).value);
+                onCommitWhatIf({ ...interventions, [asset.id]: val });
+              }}
+              onKeyUp={(e) => {
+                const val = Number((e.target as HTMLInputElement).value);
+                onCommitWhatIf({ ...interventions, [asset.id]: val });
+              }}
             />
           </div>
 
           <div className="slider-actions">
             <div className="app-topbar__group">
-              {slsqpVal !== null && (
-                <button
-                  type="button"
-                  className="btn btn--secondary btn--sm"
-                  onClick={() => {
-                    const next = { ...interventions, [asset.id]: slsqpVal };
-                    onChangeIntervention(asset.id, slsqpVal);
-                    onCommitWhatIf(next);
-                  }}
-                >
-                  Apply optimal setpoint ({slsqpVal.toFixed(2)})
-                </button>
+              {recommendedVal !== null && (
+                <span className="label-muted measure">
+                  Target: {recommendedVal.toFixed(1)} {asset.unit}
+                </span>
               )}
               <button
                 type="button"
@@ -198,35 +194,25 @@ export function AssetInspector({
 
             {serverWhatIfResult && (
               <span className="label-muted measure">
-                Server verified risk {(serverWhatIfResult.predicted_risk * 100).toFixed(2)}%
+                Simulated risk {(serverWhatIfResult.predicted_risk * 100).toFixed(1)}%
               </span>
             )}
           </div>
 
           {violations.length > 0 && (
             <div className="status-banner status-banner--warn" role="alert">
-              <span>Safety limit violation: {violations.join(" | ")}</span>
+              <span>Safety limit exceeded: {violations.join(" | ")}</span>
             </div>
           )}
         </div>
       )}
 
-      {isSuppressedTrap && report && (
+      {isDownstreamAlarm && report && (
         <div className="status-banner" role="status">
           <div>
-            <strong>Suppressed symptom trap</strong>
+            <strong>Downstream alarm</strong>
             <p className="label-muted">
-              TreeSHAP{" "}
-              <span className="measure">{report.correlation_foil.treeshap_score.toFixed(3)}</span>,
-              Pearson{" "}
-              <span className="measure">
-                {report.correlation_foil.pearson_correlation.toFixed(3)}
-              </span>
-              , causal relief{" "}
-              <span className="measure">
-                {(report.correlation_foil.causal_relief_delta * 100).toFixed(1)}%
-              </span>
-              . {report.correlation_foil.explanation}
+              Triggered by upstream equipment. Adjusting this gauge will not clear the fault.
             </p>
           </div>
           {topRootCause && topRootCause.asset_id !== asset.id && (
@@ -235,7 +221,7 @@ export function AssetInspector({
               className="btn btn--primary btn--sm"
               onClick={() => onSelectAsset(topRootCause.asset_id)}
             >
-              Jump to root cause
+              Jump to likely cause
             </button>
           )}
         </div>
@@ -243,7 +229,7 @@ export function AssetInspector({
 
       {dispatchAction && dispatchAction.safety_warnings.length > 0 && (
         <div className="status-banner status-banner--warn">
-          <span>LOTO warning: {dispatchAction.safety_warnings.join(" ")}</span>
+          <span>Lockout/Tagout warning: {dispatchAction.safety_warnings.join(" ")}</span>
         </div>
       )}
 

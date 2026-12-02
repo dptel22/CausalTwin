@@ -245,10 +245,12 @@ describe("Option A UI Components", () => {
     vi.restoreAllMocks();
   });
 
-  it("renders uncluttered PidCausalSchematic with Moving Analog Indicators, Foil toggle, and Sortable Asset Table", () => {
-    const onToggleFoilMode = vi.fn();
+  it("renders pan/zoom PidCausalSchematic with inline node levers, zoom controls, and table mode", () => {
+    const onChangeIntervention = vi.fn();
+    const onCommitWhatIf = vi.fn();
+    const onResetIntervention = vi.fn();
 
-    render(
+    const { rerender } = render(
       <PidCausalSchematic
         manifest={testManifest}
         tick={testTick}
@@ -256,33 +258,64 @@ describe("Option A UI Components", () => {
         selectedAssetId="Inlet_PID_Setpoint"
         onSelectAsset={vi.fn()}
         interventions={{}}
-        foilTestActive={false}
-        onToggleFoilMode={onToggleFoilMode}
+        onChangeIntervention={onChangeIntervention}
+        onCommitWhatIf={onCommitWhatIf}
+        onResetIntervention={onResetIntervention}
+        viewMode="schematic"
       />
     );
 
     expect(screen.getByText("Inlet Mixing PID")).toBeInTheDocument();
-    expect(screen.getByText("+2 tick")).toBeInTheDocument();
-    expect(screen.getByTestId("mai-bar-Inlet_PID_Setpoint")).toBeInTheDocument();
+    expect(screen.getByText("+2 step")).toBeInTheDocument();
+    expect(screen.getByText("Likely cause")).toBeInTheDocument();
+    expect(screen.getByText("Downstream alarm")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: /Compare correlation foil/i }));
-    expect(onToggleFoilMode).toHaveBeenCalledWith(true);
+    // Mouse-wheel zoom & Zoom In button
+    const canvas = screen.getByLabelText(/Interactive schematic canvas/i);
+    fireEvent.wheel(canvas, { deltaY: -100, clientX: 200, clientY: 200 });
+    fireEvent.click(screen.getByRole("button", { name: /Zoom in schematic/i }));
+    expect(screen.getByText(/106%/)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: /Asset table/i }));
+    // Inline slider + stepper inside controllable node
+    const nodeSlider = screen.getByRole("slider", { name: /Inlet Mixing PID setpoint/i });
+    fireEvent.change(nodeSlider, { target: { value: "50" } });
+    expect(onChangeIntervention).toHaveBeenCalledWith("Inlet_PID_Setpoint", 50);
+
+    fireEvent.click(screen.getByRole("button", { name: /Decrease Inlet Mixing PID/i }));
+    expect(onCommitWhatIf).toHaveBeenCalled();
+
+    // Table mode
+    rerender(
+      <PidCausalSchematic
+        manifest={testManifest}
+        tick={testTick}
+        report={testReport}
+        selectedAssetId="Inlet_PID_Setpoint"
+        onSelectAsset={vi.fn()}
+        interventions={{}}
+        onChangeIntervention={onChangeIntervention}
+        onCommitWhatIf={onCommitWhatIf}
+        onResetIntervention={onResetIntervention}
+        viewMode="table"
+      />
+    );
     expect(screen.getByRole("table")).toBeInTheDocument();
     expect(screen.getByText("Exhaust Temp Gauge")).toBeInTheDocument();
   });
 
-  it("renders smoked-glass ControlDock with Inspect, Dispatch, and Copilot tabs plus footer actions", () => {
+  it("renders glass ControlDock drawer with Details, Actions & SOPs, and Assistant tabs", () => {
     const onSelectAsset = vi.fn();
     const onChangeIntervention = vi.fn();
     const onCommitWhatIf = vi.fn();
-    const onApplyJointFix = vi.fn();
+    const onResetAll = vi.fn();
     const onSendChat = vi.fn();
     const onTabChange = vi.fn();
+    const onCloseDrawer = vi.fn();
 
     const { rerender } = render(
       <ControlDock
+        drawerOpen={true}
+        onCloseDrawer={onCloseDrawer}
         activeTab="inspect"
         onTabChange={onTabChange}
         manifest={testManifest}
@@ -294,59 +327,29 @@ describe("Option A UI Components", () => {
         onChangeIntervention={onChangeIntervention}
         onCommitWhatIf={onCommitWhatIf}
         onResetIntervention={vi.fn()}
-        onApplyJointFix={onApplyJointFix}
-        onResetAll={vi.fn()}
+        onResetAll={onResetAll}
         onExportWorkOrder={vi.fn()}
-        foilTestActive={false}
         analyzing={false}
         onRunAnalyze={vi.fn()}
-        chatMessages={[
-          {
-            id: "1",
-            role: "copilot",
-            text: "Set Inlet Mixing PID to 50%.",
-            response: {
-              intent: "APPLY_JOINT_FIX",
-              answer: "Set Inlet Mixing PID to 50%.",
-              actions: [],
-              suppressed_explanation: "",
-              safety_override_rejected: false,
-              citations: [],
-              firewall_verified: true,
-              firewall_corrected: false,
-              token_usage: {
-                provider: "meta_llama_api",
-                model: "Llama-3.3-8B-Instruct",
-                prompt_tokens: 120,
-                completion_tokens: 40,
-                total_tokens: 160,
-                ttft_ms: 210,
-                total_latency_ms: 420,
-                tokens_per_sec: 95,
-                estimated_cost_usd: 0.0002,
-                fallback_used: false,
-              },
-            },
-          },
-        ]}
+        chatMessages={[]}
         chatBusy={false}
         onSendChat={onSendChat}
       />
     );
 
-    // Inspect tab: slider + danger alert
-    expect(screen.getByText(/exceeds danger_above/i)).toBeInTheDocument();
-    const slider = screen.getByRole("slider", { name: /Inlet Mixing PID/i });
+    expect(screen.getByText(/Safety limit exceeded/i)).toBeInTheDocument();
+    const slider = screen.getByRole("slider", { name: /Inlet Mixing PID test setpoint/i });
     fireEvent.change(slider, { target: { value: "50" } });
     expect(onChangeIntervention).toHaveBeenCalledWith("Inlet_PID_Setpoint", 50);
 
-    // Footer action: Simulate optimal fix
-    fireEvent.click(screen.getByRole("button", { name: /Simulate optimal fix/i }));
-    expect(onApplyJointFix).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: /Reset levers/i }));
+    expect(onResetAll).toHaveBeenCalledTimes(1);
 
-    // Suppressed trap -> Jump to root cause
+    // Downstream alarm -> Jump to likely cause
     rerender(
       <ControlDock
+        drawerOpen={true}
+        onCloseDrawer={onCloseDrawer}
         activeTab="inspect"
         onTabChange={onTabChange}
         manifest={testManifest}
@@ -358,10 +361,8 @@ describe("Option A UI Components", () => {
         onChangeIntervention={onChangeIntervention}
         onCommitWhatIf={onCommitWhatIf}
         onResetIntervention={vi.fn()}
-        onApplyJointFix={onApplyJointFix}
-        onResetAll={vi.fn()}
+        onResetAll={onResetAll}
         onExportWorkOrder={vi.fn()}
-        foilTestActive={true}
         analyzing={false}
         onRunAnalyze={vi.fn()}
         chatMessages={[]}
@@ -369,12 +370,14 @@ describe("Option A UI Components", () => {
         onSendChat={onSendChat}
       />
     );
-    fireEvent.click(screen.getByRole("button", { name: /Jump to root cause/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Jump to likely cause/i }));
     expect(onSelectAsset).toHaveBeenCalledWith("Inlet_PID_Setpoint");
 
-    // Dispatch tab
+    // Actions & SOPs tab
     rerender(
       <ControlDock
+        drawerOpen={true}
+        onCloseDrawer={onCloseDrawer}
         activeTab="dispatch"
         onTabChange={onTabChange}
         manifest={testManifest}
@@ -386,10 +389,8 @@ describe("Option A UI Components", () => {
         onChangeIntervention={onChangeIntervention}
         onCommitWhatIf={onCommitWhatIf}
         onResetIntervention={vi.fn()}
-        onApplyJointFix={onApplyJointFix}
-        onResetAll={vi.fn()}
+        onResetAll={onResetAll}
         onExportWorkOrder={vi.fn()}
-        foilTestActive={false}
         analyzing={false}
         onRunAnalyze={vi.fn()}
         chatMessages={[]}
@@ -400,9 +401,11 @@ describe("Option A UI Components", () => {
     expect(screen.getByText(/Restore Inlet Mixing PID setpoint/i)).toBeInTheDocument();
     expect(screen.getByText(/multistage_line_sop\.md/i)).toBeInTheDocument();
 
-    // Copilot tab
+    // Assistant tab
     rerender(
       <ControlDock
+        drawerOpen={true}
+        onCloseDrawer={onCloseDrawer}
         activeTab="copilot"
         onTabChange={onTabChange}
         manifest={testManifest}
@@ -414,10 +417,8 @@ describe("Option A UI Components", () => {
         onChangeIntervention={onChangeIntervention}
         onCommitWhatIf={onCommitWhatIf}
         onResetIntervention={vi.fn()}
-        onApplyJointFix={onApplyJointFix}
-        onResetAll={vi.fn()}
+        onResetAll={onResetAll}
         onExportWorkOrder={vi.fn()}
-        foilTestActive={false}
         analyzing={false}
         onRunAnalyze={vi.fn()}
         chatMessages={[
@@ -425,39 +426,15 @@ describe("Option A UI Components", () => {
             id: "1",
             role: "copilot",
             text: "Set Inlet Mixing PID to 50%.",
-            response: {
-              intent: "APPLY_JOINT_FIX",
-              answer: "Set Inlet Mixing PID to 50%.",
-              actions: [],
-              suppressed_explanation: "",
-              safety_override_rejected: false,
-              citations: [],
-              firewall_verified: true,
-              firewall_corrected: false,
-              token_usage: {
-                provider: "meta_llama_api",
-                model: "Llama-3.3-8B-Instruct",
-                prompt_tokens: 120,
-                completion_tokens: 40,
-                total_tokens: 160,
-                ttft_ms: 210,
-                total_latency_ms: 420,
-                tokens_per_sec: 95,
-                estimated_cost_usd: 0.0002,
-                fallback_used: false,
-              },
-            },
           },
         ]}
         chatBusy={false}
         onSendChat={onSendChat}
       />
     );
-    expect(screen.getByText(/Firewall verified/i)).toBeInTheDocument();
-    expect(screen.getByText(/160 tok/i)).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: /Set Curing Oven Feed Rate to 140/i }));
-    expect(onSendChat).toHaveBeenCalledWith("Set Curing Oven Feed Rate to 140 units/hr");
+    expect(screen.getByText(/Set Inlet Mixing PID to 50%\./i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Why ignore downstream alarm\?/i }));
+    expect(onSendChat).toHaveBeenCalledWith("Why is the downstream gauge not the root cause?");
   });
 
   it("handles stateless CSV preview and P&ID draft import inside ImportFactoryModal", async () => {
@@ -491,7 +468,7 @@ describe("Option A UI Components", () => {
     expect(await screen.findByText(/Unused_Aux_1/i)).toBeInTheDocument();
     expect(screen.getByText(/causal_tcn/i)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("tab", { name: /P&ID Vision/i }));
+    fireEvent.click(screen.getByRole("tab", { name: /From P&ID diagram/i }));
     expect(screen.getByLabelText(/P&ID diagram image/i)).toBeInTheDocument();
   });
 
@@ -520,7 +497,7 @@ describe("Option A UI Components", () => {
     expect(screen.getByText(/Isolate 480V main breaker/i)).toBeInTheDocument();
   });
 
-  it("renders LandingPage Hallmark Bento Grid with interactive Counter hero and Correlation vs CausalTwin switcher", () => {
+  it("renders LandingPage Hallmark Bento Grid with interactive Counter hero and Upstream vs Downstream switcher", () => {
     render(
       <MemoryRouter>
         <LandingPage />
@@ -534,8 +511,8 @@ describe("Option A UI Components", () => {
     expect(screen.getByText(/Safe envelope/i)).toBeInTheDocument();
     expect(screen.getAllByText(/5\.01%/).length).toBeGreaterThan(0);
 
-    fireEvent.click(screen.getByRole("button", { name: /Correlation ML/i }));
-    expect(screen.getAllByText(/0\.0% causal relief/i).length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole("button", { name: /Downstream alarm/i }));
+    expect(screen.getAllByText(/0% fault reduction/i).length).toBeGreaterThan(0);
   });
 
   it("renders AboutEvalPage as an engineer workflow guide with diagnostics collapsed by default", async () => {
@@ -608,27 +585,20 @@ describe("Option A UI Components", () => {
     expect(screen.getAllByText("[Pending M5B run]").length).toBeGreaterThan(0);
   });
 
-  it("renders LiveLeversBar with immediate multi-lever sliders for direct tinkering", async () => {
-    const { LiveLeversBar } = await import("../LiveLeversBar");
-    const onChangeIntervention = vi.fn();
-    const onCommitWhatIf = vi.fn();
-
+  it("toggles Light and Dark theme from TopNav", async () => {
+    const { TopNav } = await import("../TopNav");
     render(
-      <LiveLeversBar
-        manifest={testManifest}
-        tick={testTick}
-        report={testReport}
-        interventions={{}}
-        predictedState={testTick.values}
-        onChangeIntervention={onChangeIntervention}
-        onCommitWhatIf={onCommitWhatIf}
-        onResetIntervention={vi.fn()}
-      />
+      <MemoryRouter>
+        <TopNav />
+      </MemoryRouter>
     );
 
-    const slider = screen.getByRole("slider", { name: /Inlet Mixing PID lever/i });
-    expect(slider).toBeInTheDocument();
-    fireEvent.change(slider, { target: { value: "52" } });
-    expect(onChangeIntervention).toHaveBeenCalledWith("Inlet_PID_Setpoint", 52);
+    const btn = screen.getByRole("button", { name: /Switch to light mode/i });
+    fireEvent.click(btn);
+    expect(document.documentElement.dataset.theme).toBe("light");
+    expect(screen.getByRole("button", { name: /Switch to dark mode/i })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Switch to dark mode/i }));
+    expect(document.documentElement.dataset.theme).toBe("dark");
   });
 });
