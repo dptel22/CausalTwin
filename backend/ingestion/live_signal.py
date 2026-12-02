@@ -255,7 +255,7 @@ class LiveEnterpriseSimulator:
         cal = (raw - floor) / max(1.0 - floor, 0.15)
         return round(float(np.clip(cal, 0.01, 0.99)), 4)
 
-    def _build_tick_payload(self) -> tuple[LiveEnterpriseTick, bool]:
+    def _build_tick_payload(self, mutate_state: bool = True) -> tuple[LiveEnterpriseTick, bool]:
         from backend.causal.enterprise_scm import compute_noisy_or_risk
 
         systems: dict[str, TelemetryTick] = {}
@@ -292,11 +292,14 @@ class LiveEnterpriseSimulator:
             risks[fid] = risk
             tcn_cal = self._calibrated_tcn_score(fid)
             tcn_scores[fid] = tcn_cal
-            if tcn_cal >= 0.55 and any(abs(z_scores[c]) >= 2.2 for c in self.sensor_cols[fid]):
-                self._tcn_streak[fid] += 1
-            else:
-                self._tcn_streak[fid] = 0
-            if self._tcn_streak[fid] >= 2:
+            streak = self._tcn_streak[fid]
+            if mutate_state:
+                if tcn_cal >= 0.55 and any(abs(z_scores[c]) >= 2.2 for c in self.sensor_cols[fid]):
+                    streak += 1
+                else:
+                    streak = 0
+                self._tcn_streak[fid] = streak
+            if streak >= 2:
                 tcn_triggered = True
 
             systems[fid] = TelemetryTick(
@@ -318,7 +321,7 @@ class LiveEnterpriseSimulator:
             and not self.diagnosis_in_flight
             and (overall_risk >= 0.35 or (tcn_triggered and max_abs_z >= 2.2))
         )
-        if should_trigger:
+        if should_trigger and mutate_state:
             self.agent_state = "ANOMALY_DETECTED"
 
         # Hide ground-truth injected asset IDs until revealed by agent diagnosis
@@ -349,7 +352,7 @@ class LiveEnterpriseSimulator:
 
     def current_snapshot(self) -> LiveEnterpriseTick:
         with self.lock:
-            tick_obj, _ = self._build_tick_payload()
+            tick_obj, _ = self._build_tick_payload(mutate_state=False)
             return tick_obj
 
     def inject_chaos(self, req: ChaosInjectRequest) -> ChaosFaultState:

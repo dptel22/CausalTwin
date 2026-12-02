@@ -652,7 +652,7 @@ async def copilot_chat(
             ent_manifests = None
 
     if req.mode == "live" and req.enterprise_id:
-        sim = _ensure_live_simulator(ctx, req.enterprise_id)
+        sim = await asyncio.to_thread(_ensure_live_simulator, ctx, req.enterprise_id)
         if req.factory_id not in sim.manifests:
             raise HTTPException(status_code=404, detail=f"Factory '{req.factory_id}' not in enterprise '{req.enterprise_id}'.")
         manifest = sim.manifests[req.factory_id]
@@ -1006,7 +1006,7 @@ async def analyze_enterprise(
     ent = _ensure_enterprise_loaded(ctx, enterprise_id)
 
     if req.mode == "live":
-        sim = _ensure_live_simulator(ctx, enterprise_id)
+        sim = await asyncio.to_thread(_ensure_live_simulator, ctx, enterprise_id)
         with sim.lock:
             if (
                 sim.latest_enterprise_report is not None
@@ -1245,12 +1245,11 @@ async def _run_autonomous_enterprise_diagnosis(
             triggered_by=triggered_by,
             ent_report=ent_report,
         )
-    except Exception:
+    finally:
         with sim.lock:
             sim.diagnosis_in_flight = False
             if sim.agent_state == "DIAGNOSING":
                 sim.agent_state = "MONITORING"
-        raise
 
 
 @app.get("/api/enterprises/{enterprise_id}/live-monitor")
@@ -1264,7 +1263,7 @@ async def stream_live_enterprise_monitor(
 ) -> StreamingResponse:
     resolved_sid = (x_session_id or "").strip() or (session_id or "").strip() or None
     sid, ctx = _get_or_create_session(resolved_sid)
-    sim = _ensure_live_simulator(ctx, enterprise_id)
+    sim = await asyncio.to_thread(_ensure_live_simulator, ctx, enterprise_id)
     with sim.lock:
         sim.active_stream_id += 1
         my_stream_id = sim.active_stream_id
@@ -1279,7 +1278,7 @@ async def stream_live_enterprise_monitor(
                     if sim.active_stream_id != my_stream_id:
                         break
                     epoch_snap = sim.chaos_epoch
-                tick_obj, live_rows, should_trigger = sim.step_tick()
+                    tick_obj, live_rows, should_trigger = sim.step_tick()
 
                 if diag_task is not None and diag_task.done():
                     try:
