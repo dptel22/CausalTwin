@@ -520,20 +520,25 @@ describe("Option A UI Components", () => {
     expect(screen.getByText(/Isolate 480V main breaker/i)).toBeInTheDocument();
   });
 
-  it("renders LandingPage interactive Correlation vs CausalTwin comparison switcher", () => {
+  it("renders LandingPage Hallmark Bento Grid with interactive Counter hero and Correlation vs CausalTwin switcher", () => {
     render(
       <MemoryRouter>
         <LandingPage />
       </MemoryRouter>
     );
 
-    expect(screen.getByRole("link", { name: /Open control room/i })).toHaveAttribute("href", "/app");
+    expect(screen.getAllByRole("link", { name: /Open simulator/i })[0]).toHaveAttribute("href", "/app");
+    const heroSlider = screen.getByRole("slider", { name: /Try Inlet Mixing PID setpoint/i });
+    expect(heroSlider).toBeInTheDocument();
+    fireEvent.change(heroSlider, { target: { value: "50" } });
+    expect(screen.getByText(/Safe envelope/i)).toBeInTheDocument();
     expect(screen.getAllByText(/5\.01%/).length).toBeGreaterThan(0);
+
     fireEvent.click(screen.getByRole("button", { name: /Correlation ML/i }));
-    expect(screen.getByText(/0\.0% causal relief/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/0\.0% causal relief/i).length).toBeGreaterThan(0);
   });
 
-  it("hydrates AboutEvalPage from GET /api/eval/summary and shows [Pending M5B run] for nulls", async () => {
+  it("renders AboutEvalPage as an engineer workflow guide with diagnostics collapsed by default", async () => {
     const summary: EvalSummaryResponse = {
       eval_scorecard: {
         records: [
@@ -592,7 +597,38 @@ describe("Option A UI Components", () => {
       </MemoryRouter>
     );
 
+    expect(screen.getByRole("heading", { name: /How CausalTwin works on your line/i })).toBeInTheDocument();
+    expect(screen.getByText(/Import your line/i)).toBeInTheDocument();
+
+    const disclosure = screen.getByText(/System diagnostics & verification ledger/i);
+    expect(disclosure).toBeInTheDocument();
+    fireEvent.click(disclosure);
+
     expect((await screen.findAllByText(/82\.98/)).length).toBeGreaterThan(0);
     expect(screen.getAllByText("[Pending M5B run]").length).toBeGreaterThan(0);
+  });
+
+  it("renders LiveLeversBar with immediate multi-lever sliders for direct tinkering", async () => {
+    const { LiveLeversBar } = await import("../LiveLeversBar");
+    const onChangeIntervention = vi.fn();
+    const onCommitWhatIf = vi.fn();
+
+    render(
+      <LiveLeversBar
+        manifest={testManifest}
+        tick={testTick}
+        report={testReport}
+        interventions={{}}
+        predictedState={testTick.values}
+        onChangeIntervention={onChangeIntervention}
+        onCommitWhatIf={onCommitWhatIf}
+        onResetIntervention={vi.fn()}
+      />
+    );
+
+    const slider = screen.getByRole("slider", { name: /Inlet Mixing PID lever/i });
+    expect(slider).toBeInTheDocument();
+    fireEvent.change(slider, { target: { value: "52" } });
+    expect(onChangeIntervention).toHaveBeenCalledWith("Inlet_PID_Setpoint", 52);
   });
 });

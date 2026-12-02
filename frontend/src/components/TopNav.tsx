@@ -22,14 +22,14 @@ export function TopNav() {
             className="nav-link"
             aria-current={pathname === "/app" ? "page" : undefined}
           >
-            Control room
+            Simulator
           </Link>
           <Link
             to="/about"
             className="nav-link"
             aria-current={pathname === "/about" ? "page" : undefined}
           >
-            Evaluation
+            How it works
           </Link>
         </nav>
       </div>

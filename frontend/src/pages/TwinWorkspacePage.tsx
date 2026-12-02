@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
   ApiError,
@@ -20,10 +20,12 @@ import type {
 } from "../api/types";
 import { ControlDock, type ChatTranscriptItem, type DockTab } from "../components/ControlDock";
 import { ImportFactoryModal } from "../components/ImportFactoryModal";
+import { LiveLeversBar } from "../components/LiveLeversBar";
 import { PidCausalSchematic } from "../components/PidCausalSchematic";
 import { RiskSparklineScrubber } from "../components/RiskSparklineScrubber";
 import { WorkOrderModal } from "../components/WorkOrderModal";
 import { resolveDefaultFaultTick } from "../lib/dagLayout";
+import { evaluateScmSnapshot } from "../lib/scmEvaluator";
 
 export function TwinWorkspacePage() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -357,6 +359,19 @@ export function TwinWorkspacePage() {
 
   const currentFactoryMeta = factories.find((f) => f.factory_id === factoryId);
 
+  const predictedState = useMemo(() => {
+    if (report?.scm_snapshot && Object.keys(interventions).length > 0) {
+      return evaluateScmSnapshot(report.scm_snapshot, interventions);
+    }
+    return tick?.values ?? report?.scm_snapshot.factual_values ?? {};
+  }, [report?.scm_snapshot, interventions, tick?.values]);
+
+  const liveRisk = manifest
+    ? predictedState[manifest.target_metric] ?? tick?.failure_risk ?? report?.factual_failure_risk ?? 0
+    : 0;
+  const hasInterventions = Object.keys(interventions).length > 0;
+  const isFaulted = liveRisk >= 0.2;
+
   return (
     <div className="app-shell app-shell--room">
       <header className="app-topbar">
@@ -425,7 +440,7 @@ export function TwinWorkspacePage() {
               Export work order
             </button>
             <Link to="/about" className="nav-link">
-              Evaluation
+              Guide
             </Link>
           </div>
         </div>
@@ -444,6 +459,41 @@ export function TwinWorkspacePage() {
         </div>
       )}
 
+      {manifest && (
+        <div className="workspace-guide-bar" role="status" aria-live="polite">
+          <div className="workspace-guide-bar__text">
+            <span
+              className={
+                isFaulted ? "counter-badge counter-badge--fault" : "counter-badge counter-badge--safe"
+              }
+            >
+              {isFaulted ? `Fault ${(liveRisk * 100).toFixed(1)}%` : `Safe ${(liveRisk * 100).toFixed(1)}%`}
+            </span>
+            <span>
+              {isFaulted
+                ? "Drag any lever below to test a fix, or apply the recommended setpoint."
+                : "Line is inside safe bounds. Drag any lever below to test what-if scenarios."}
+            </span>
+          </div>
+          <div className="workspace-guide-bar__actions">
+            {isFaulted && report && (
+              <button
+                type="button"
+                className="btn btn--primary btn--sm"
+                onClick={handleApplyJointFix}
+              >
+                Apply recommended fix
+              </button>
+            )}
+            {hasInterventions && (
+              <button type="button" className="btn btn--sm" onClick={handleResetAll}>
+                Reset levers
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {loadingFactory && !manifest ? (
         <main className="container" style={{ paddingBlock: "var(--space-xl)" }}>
           <div className="form-grid">
@@ -452,21 +502,34 @@ export function TwinWorkspacePage() {
         </main>
       ) : manifest ? (
         <main className="control-room">
-          <PidCausalSchematic
-            manifest={manifest}
-            tick={tick}
-            report={report}
-            selectedAssetId={selectedAssetId}
-            onSelectAsset={(id) => {
-              setSelectedAssetId(id);
-              setActiveTab("inspect");
-              syncUrl(factoryId, tick?.tick_index ?? null, id);
-            }}
-            interventions={interventions}
-            foilTestActive={foilTestActive}
-            onToggleFoilMode={handleToggleFoilMode}
-            analyzing={analyzing}
-          />
+          <div className="workspace-stage">
+            <PidCausalSchematic
+              manifest={manifest}
+              tick={tick}
+              report={report}
+              selectedAssetId={selectedAssetId}
+              onSelectAsset={(id) => {
+                setSelectedAssetId(id);
+                setActiveTab("inspect");
+                syncUrl(factoryId, tick?.tick_index ?? null, id);
+              }}
+              interventions={interventions}
+              foilTestActive={foilTestActive}
+              onToggleFoilMode={handleToggleFoilMode}
+              analyzing={analyzing}
+            />
+
+            <LiveLeversBar
+              manifest={manifest}
+              tick={tick}
+              report={report}
+              interventions={interventions}
+              predictedState={predictedState}
+              onChangeIntervention={handleChangeIntervention}
+              onCommitWhatIf={handleCommitWhatIf}
+              onResetIntervention={handleResetIntervention}
+            />
+          </div>
 
           <ControlDock
             activeTab={activeTab}
