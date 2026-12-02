@@ -20,7 +20,8 @@ import psutil
 from cachetools import TTLCache
 from fastapi import FastAPI, File, Form, Header, HTTPException, Query, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import PlainTextResponse, StreamingResponse
+from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 
 from backend.agent import run_factory_analysis
@@ -719,3 +720,26 @@ def get_eval_summary(
         measured_at_iso=measured_at_iso,
         rag_mode_active=os.environ.get("CAUSALTWIN_RAG_MODE", "auto").lower(),
     )
+
+
+_FRONTEND_DIST = (settings.base_dir / "frontend" / "dist").resolve()
+if (_FRONTEND_DIST / "index.html").is_file():
+    _assets_dir = _FRONTEND_DIST / "assets"
+    if _assets_dir.is_dir():
+        app.mount("/assets", StaticFiles(directory=str(_assets_dir)), name="frontend_assets")
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    def serve_frontend_spa(full_path: str) -> FileResponse:
+        if (
+            full_path == "api"
+            or full_path.startswith("api/")
+            or full_path in ("docs", "redoc", "openapi.json")
+            or full_path.startswith(("docs/", "redoc/"))
+        ):
+            raise HTTPException(status_code=404, detail="Not found.")
+        if full_path:
+            candidate = (_FRONTEND_DIST / full_path).resolve()
+            if _FRONTEND_DIST in candidate.parents and candidate.is_file():
+                return FileResponse(candidate)
+        return FileResponse(_FRONTEND_DIST / "index.html")
+
