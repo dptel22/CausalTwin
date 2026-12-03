@@ -46,6 +46,21 @@ def test_zero_false_alarms_over_40_healthy_live_ticks():
         assert tick_obj.overall_risk < 0.20
 
 
+def test_current_snapshot_does_not_mutate_detector_or_agent_state():
+    ent = load_bundled_enterprise("apex_industrial_corp")
+    loaded = {fid: load_bundled_factory(fid) for fid in ent.factory_ids}
+    sim = LiveEnterpriseSimulator(ent, loaded, seed=7)
+    fid = ent.factory_ids[0]
+    sim._tcn_streak[fid] = 1
+    sim.agent_state = "ANOMALY_DETECTED"
+
+    snapshot = sim.current_snapshot()
+
+    assert snapshot.agent_state == "ANOMALY_DETECTED"
+    assert sim.agent_state == "ANOMALY_DETECTED"
+    assert sim._tcn_streak[fid] == 1
+
+
 def test_random_chaos_live_monitor_sse_and_foil_vs_causal_fix():
     client = TestClient(app)
     headers = {"X-Session-ID": "live-chaos-test-1"}

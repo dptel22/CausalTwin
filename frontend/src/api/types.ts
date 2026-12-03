@@ -147,6 +147,10 @@ export interface AgentDispatchAction {
   assignee_role: string | null;
   safety_warnings: string[];
   citations: RagCitation[];
+  cbf_certified?: boolean;
+  min_cbf_margin?: number | null;
+  cbf_warnings?: string[];
+  ramp_schedule?: Record<string, number>;
 }
 
 export interface CorrelationFoilReport {
@@ -169,6 +173,10 @@ export interface CounterfactualResult {
   predicted_yield: number | null;
   predicted_state: Record<string, number>;
   safety_violations: string[];
+  cbf_certified?: boolean;
+  min_cbf_margin?: number | null;
+  cbf_warnings?: string[];
+  ramp_schedule?: Record<string, number>;
 }
 
 export interface ScmMechanismSpec {
@@ -594,4 +602,17 @@ export interface LiveEnterpriseTick {
   chaos_state: ChaosFaultState;
   latest_incident: AutonomousIncidentReport | null;
   incident_log: AutonomousIncidentReport[];
+  autonomy_mode?: "supervised" | "autopilot";
+  spontaneous_shocks?: boolean;
+  agent_states?: Record<string, string>;
+  awaiting_loto_assets?: Record<string, string[]>;
+  blackboard_trace?: Array<{ msg_type: string; factory_id?: string; detail?: string; [key: string]: unknown }>;
+  episode_ledger?: Array<{
+    incident_id: string;
+    predicted_risk_after?: number | null;
+    observed_risk_after?: number | null;
+    falsification_error?: number | null;
+    cbf_certified?: boolean;
+  }>;
+  cbf_margins?: Record<string, number>;
 }

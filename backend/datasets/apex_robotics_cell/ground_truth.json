@@ -1,0 +1,18 @@
+{
+  "fault_onset_tick": 220,
+  "true_root_causes": [
+    {
+      "asset_id": "Servo_Bus_Voltage",
+      "domain_type": "PROCESS_OPTIMIZATION",
+      "stage": "start"
+    },
+    {
+      "asset_id": "Cycle_Speed_Override",
+      "domain_type": "SOFTWARE_PLC_CONTROL",
+      "stage": "start"
+    }
+  ],
+  "spurious_traps": [
+    "Cycle_Vibration_Gauge"
+  ]
+}

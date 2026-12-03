@@ -19,6 +19,7 @@ def test_list_and_get_enterprise():
     assert "skab_water_loop" in data["factory_summaries"]
     assert "apex_chemical" in data["factory_summaries"]
     assert "multistage_line" in data["factory_summaries"]
+    assert "apex_robotics_cell" in data["factory_summaries"]
 
     detail = client.get("/api/enterprises/apex_industrial_corp")
     assert detail.status_code == 200
@@ -28,8 +29,9 @@ def test_list_and_get_enterprise():
         "skab_water_loop",
         "apex_chemical",
         "multistage_line",
+        "apex_robotics_cell",
     ]
-    assert len(body["manifests"]) == 4
+    assert len(body["manifests"]) == 5
 
 
 def test_enterprise_tick_clamping_and_history():
@@ -38,7 +40,7 @@ def test_enterprise_tick_clamping_and_history():
     assert res.status_code == 200
     tick = res.json()
     assert tick["tick_index"] == tick["total_ticks"] - 1
-    assert len(tick["systems"]) == 4
+    assert len(tick["systems"]) == 5
     assert len(tick["systems"]["apex_utilities"]["recent_values"]["Feedwater_Valve_Pos"]) == 15
 
 
@@ -52,8 +54,8 @@ def test_enterprise_analyze_what_if_and_sse_stream():
     rep = res.json()
     assert rep["overall_risk"] > 0.85
     assert rep["primary_root_factory_id"] == "apex_utilities"
-    assert len(rep["system_reports"]) == 4
-    assert len(rep["active_cascades"]) == 5
+    assert len(rep["system_reports"]) == 5
+    assert len(rep["active_cascades"]) == 7
 
     wi = client.post(
         "/api/enterprises/apex_industrial_corp/what-if",

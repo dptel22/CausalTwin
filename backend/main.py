@@ -22,7 +22,7 @@ from fastapi import FastAPI, File, Form, Header, HTTPException, Query, Request, 
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from backend.agent import run_factory_analysis
 from backend.causal import (
@@ -34,6 +34,7 @@ from backend.causal import (
 )
 from backend.config import settings
 from backend.export import build_work_order
+from backend.eval.falsification import run_enterprise_falsification_stress_test
 from backend.ingestion import (
     CsvLimitExceededError,
     CsvValidationError,
@@ -93,6 +94,20 @@ from backend.rag import HybridRagEngine, get_rag_engine
 
 logger = logging.getLogger(__name__)
 
+
+class EnterpriseStressTestRequest(BaseModel):
+    n_trials: int = Field(default=10, ge=1, le=25)
+    horizon_ticks: int = Field(default=20, ge=1, le=40)
+
+
+class EnterpriseStressTestResponse(BaseModel):
+    enterprise_id: str
+    trials: int = Field(ge=1, le=25)
+    horizon_ticks: int = Field(ge=1, le=40)
+    mean_peak_risk: float = Field(ge=0.0, le=1.0)
+    placebo_trap_rejected: bool
+    elapsed_ms: float = Field(ge=0.0)
+
 MAX_CSV_BYTES = 15 * 1024 * 1024
 MAX_MANIFEST_BYTES = 1 * 1024 * 1024
 MAX_SOP_BYTES = 15 * 1024 * 1024
@@ -106,6 +121,7 @@ class SessionContext:
 
     session_id: str
     lock: threading.RLock = field(default_factory=threading.RLock)
+    stress_test_semaphores: dict[str, asyncio.Semaphore] = field(default_factory=dict)
     factories: dict[str, LoadedFactory] = field(default_factory=dict)
     enterprises: dict[str, EnterpriseManifest] = field(default_factory=dict)
     live_simulators: dict[str, LiveEnterpriseSimulator] = field(default_factory=dict)
@@ -652,7 +668,7 @@ async def copilot_chat(
             ent_manifests = None
 
     if req.mode == "live" and req.enterprise_id:
-        sim = _ensure_live_simulator(ctx, req.enterprise_id)
+        sim = await asyncio.to_thread(_ensure_live_simulator, ctx, req.enterprise_id)
         if req.factory_id not in sim.manifests:
             raise HTTPException(status_code=404, detail=f"Factory '{req.factory_id}' not in enterprise '{req.enterprise_id}'.")
         manifest = sim.manifests[req.factory_id]
@@ -1006,7 +1022,7 @@ async def analyze_enterprise(
     ent = _ensure_enterprise_loaded(ctx, enterprise_id)
 
     if req.mode == "live":
-        sim = _ensure_live_simulator(ctx, enterprise_id)
+        sim = await asyncio.to_thread(_ensure_live_simulator, ctx, enterprise_id)
         with sim.lock:
             if (
                 sim.latest_enterprise_report is not None
@@ -1245,12 +1261,11 @@ async def _run_autonomous_enterprise_diagnosis(
             triggered_by=triggered_by,
             ent_report=ent_report,
         )
-    except Exception:
+    finally:
         with sim.lock:
             sim.diagnosis_in_flight = False
             if sim.agent_state == "DIAGNOSING":
                 sim.agent_state = "MONITORING"
-        raise
 
 
 @app.get("/api/enterprises/{enterprise_id}/live-monitor")
@@ -1264,7 +1279,7 @@ async def stream_live_enterprise_monitor(
 ) -> StreamingResponse:
     resolved_sid = (x_session_id or "").strip() or (session_id or "").strip() or None
     sid, ctx = _get_or_create_session(resolved_sid)
-    sim = _ensure_live_simulator(ctx, enterprise_id)
+    sim = await asyncio.to_thread(_ensure_live_simulator, ctx, enterprise_id)
     with sim.lock:
         sim.active_stream_id += 1
         my_stream_id = sim.active_stream_id
@@ -1279,7 +1294,7 @@ async def stream_live_enterprise_monitor(
                     if sim.active_stream_id != my_stream_id:
                         break
                     epoch_snap = sim.chaos_epoch
-                tick_obj, live_rows, should_trigger = sim.step_tick()
+                    tick_obj, live_rows, should_trigger = sim.step_tick()
 
                 if diag_task is not None and diag_task.done():
                     try:
@@ -1349,6 +1364,26 @@ def inject_enterprise_chaos(
         return sim.inject_chaos(req)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/enterprises/{enterprise_id}/stress-test", response_model=EnterpriseStressTestResponse)
+async def enterprise_stress_test(
+    enterprise_id: str,
+    req: EnterpriseStressTestRequest,
+    response: Response,
+    x_session_id: str | None = Header(default=None, alias="X-Session-ID"),
+) -> EnterpriseStressTestResponse:
+    _, ctx = _get_or_create_session(x_session_id, response)
+    sim = await asyncio.to_thread(_ensure_live_simulator, ctx, enterprise_id)
+    semaphore = ctx.stress_test_semaphores.setdefault(enterprise_id, asyncio.Semaphore(1))
+    if semaphore.locked():
+        raise HTTPException(status_code=429, detail="A stress test is already running for this session and enterprise.")
+    async with semaphore:
+        try:
+            result = await run_enterprise_falsification_stress_test(sim, req.n_trials, req.horizon_ticks)
+            return EnterpriseStressTestResponse(**result.__dict__)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @app.post("/api/enterprises/{enterprise_id}/chaos/clear", response_model=LiveEnterpriseTick)

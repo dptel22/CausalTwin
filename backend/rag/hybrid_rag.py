@@ -349,6 +349,31 @@ class HybridRagEngine:
             )
         return citations
 
+    def query_plant_graph(
+        self,
+        factory_id: str,
+        query_text: str,
+        neighbor_factory_ids: list[str] | tuple[str, ...],
+        top_k: int = 3,
+    ) -> list[RagCitation]:
+        """Retrieve evidence from one explicitly supplied enterprise hop.
+
+        Unlike :meth:`query`, this method is opt-in: callers must resolve and
+        supply the permitted adjacent factory identifiers from the enterprise
+        graph.  Keeping graph traversal outside the generic retriever
+        preserves the normal per-factory/tenant isolation contract.
+        """
+        ordered_scopes = [factory_id, *[fid for fid in neighbor_factory_ids if fid != factory_id]]
+        citations: list[RagCitation] = []
+        seen: set[tuple[str, str, int]] = set()
+        for scope in ordered_scopes:
+            for citation in self.query(scope, query_text, top_k=top_k):
+                key = (citation.doc_name, citation.section, citation.page_number)
+                if key not in seen:
+                    seen.add(key)
+                    citations.append(citation)
+        return citations[:top_k]
+
 
 _SHARED_RAG_LOCK = threading.Lock()
 _SHARED_RAG_ENGINE: HybridRagEngine | None = None
