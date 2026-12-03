@@ -1,10 +1,22 @@
-import type { AssetSpec } from "../api/types";
+import type {
+  AssetSpec,
+  AutonomousIncidentReport,
+  BlackboardMessage,
+} from "../api/types";
 
 export const ACTIONABLE_DOMAINS = new Set<AssetSpec["domain_type"]>([
   "SOFTWARE_PLC_CONTROL",
   "PROCESS_OPTIMIZATION",
   "HARDWARE_MAINTENANCE",
 ]);
+
+export const DEFAULT_FACTORY_LABELS: Record<string, string> = {
+  apex_utilities: "Power & Steam Utilities",
+  skab_water_loop: "Cooling & Water Loop",
+  apex_chemical: "Chemical Processing",
+  multistage_line: "Assembly & Packaging",
+  apex_robotics_cell: "6-Axis Robotics Cell",
+};
 
 export function formatDomainLabel(domain: AssetSpec["domain_type"] | string): string {
   switch (domain) {
@@ -42,5 +54,95 @@ export function stripMarkdownFormatting(text: string): string {
     .replace(/\*\*([^*]+)\*\*/g, "$1")
     .replace(/danger_above\s*=?\s*/gi, "high limit ")
     .replace(/danger_below\s*=?\s*/gi, "low limit ")
+    .trim();
+}
+
+export function humanizeFactoryName(
+  factoryId: string | null | undefined,
+  factoryNames?: Record<string, string>
+): string {
+  if (!factoryId) return "Plant System";
+  if (factoryNames?.[factoryId]) return factoryNames[factoryId];
+  if (DEFAULT_FACTORY_LABELS[factoryId]) return DEFAULT_FACTORY_LABELS[factoryId];
+  return factoryId
+    .replace(/^apex_/, "")
+    .replace(/_/g, " ")
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
+export function humanizeAssetName(assetId: string | null | undefined): string {
+  if (!assetId) return "Process Equipment";
+  return assetId
+    .replace(/_/g, " ")
+    .replace(/\bPid\b/g, "PID")
+    .replace(/\bHp\b/g, "HP")
+    .replace(/\bDc\b/g, "DC")
+    .replace(/\bRpm\b/g, "RPM")
+    .trim();
+}
+
+export function humanizeIncidentSummary(
+  incident: AutonomousIncidentReport,
+  factoryNames?: Record<string, string>
+): {
+  headline: string;
+  explanation: string;
+  actionNote: string;
+} {
+  const plant = humanizeFactoryName(incident.diagnosed_root_factory_id, factoryNames);
+  const asset =
+    incident.diagnosed_root_label ||
+    humanizeAssetName(incident.diagnosed_root_asset_id);
+  const riskPct = Math.round(incident.overall_risk * 100);
+  const reliefPct = Math.round(incident.causal_relief_pct);
+  const foilAsset = incident.foil_asset_label;
+
+  const headline = `Upstream issue in ${plant}: ${asset}`;
+  const symptomClause =
+    foilAsset && foilAsset.toLowerCase() !== asset.toLowerCase()
+      ? ` Downstream alerts such as ${foilAsset} are secondary effects of this drift.`
+      : "";
+  const explanation = `${asset} in ${plant} has moved outside its safe operating band (plant risk at ${riskPct}%).${symptomClause}`;
+  const actionNote =
+    reliefPct > 0
+      ? `Adjusting ${asset} back toward its safe setpoint is projected to cut risk by ${reliefPct}%.`
+      : `Inspect ${asset} in ${plant} to confirm safe operating limits before making manual changes.`;
+
+  return { headline, explanation, actionNote };
+}
+
+export function humanizeBlackboardNote(
+  msg: BlackboardMessage,
+  factoryNames?: Record<string, string>
+): {
+  route: string;
+  detail: string;
+} {
+  const from = humanizeFactoryName(msg.sender_factory_id, factoryNames);
+  const to = msg.target_factory_id
+    ? humanizeFactoryName(msg.target_factory_id, factoryNames)
+    : null;
+  const route = to ? `${from} -> ${to}` : from;
+  const clean = stripMarkdownFormatting(msg.detail)
+    .replace(/\b(apex_utilities|skab_water_loop|apex_chemical|multistage_line|apex_robotics_cell)\b/g, (id) =>
+      humanizeFactoryName(id, factoryNames)
+    )
+    .replace(/DT-CBF/g, "safety-margin")
+    .replace(/SLSQP/g, "safe-target");
+  return { route, detail: clean };
+}
+
+export function humanizeFixSummary(
+  raw: string,
+  factoryNames?: Record<string, string>
+): string {
+  return stripMarkdownFormatting(raw)
+    .replace(/\b(apex_utilities|skab_water_loop|apex_chemical|multistage_line|apex_robotics_cell)\b/g, (id) =>
+      humanizeFactoryName(id, factoryNames)
+    )
+    .replace(/Blackboard wave coordinated \d+ plants[^.]*\.?\s*/gi, "")
+    .replace(/DT-CBF certified[^.]*\.?\s*/gi, "Verified within safe equipment limits. ")
+    .replace(/bounded SLSQP/gi, "safe setpoint")
+    .replace(/\s{2,}/g, " ")
     .trim();
 }

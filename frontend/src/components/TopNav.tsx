@@ -11,6 +11,7 @@ export function TopNav() {
         <Link to="/" className="topbar__brand">
           CausalTwin
         </Link>
+
         <nav className="topbar__nav" aria-label="Primary navigation">
           <Link
             to="/"
@@ -24,15 +25,18 @@ export function TopNav() {
             className="nav-link"
             aria-current={pathname === "/app" ? "page" : undefined}
           >
-            Simulator
+            Control Room
           </Link>
           <Link
             to="/about"
             className="nav-link"
             aria-current={pathname === "/about" ? "page" : undefined}
           >
-            How it works
+            Evaluations &amp; Guide
           </Link>
+        </nav>
+
+        <div className="topbar__actions">
           <button
             type="button"
             className="btn btn--sm"
@@ -41,7 +45,10 @@ export function TopNav() {
           >
             {theme === "dark" ? "Light mode" : "Dark mode"}
           </button>
-        </nav>
+          <Link to="/app" className="btn btn--primary btn--sm">
+            Open Control Room
+          </Link>
+        </div>
       </div>
     </header>
   );
