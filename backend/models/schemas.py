@@ -691,6 +691,18 @@ class LiveIngestRequest(BaseModel):
     values: dict[str, float]
 
 
+class LiveAutonomyRequest(BaseModel):
+    """Set the non-actuating monitoring mode for one session's live simulator."""
+
+    autonomy_mode: Literal["supervised", "autopilot"]
+
+
+class LiveStochasticRequest(BaseModel):
+    """Enable or disable optional spontaneous SHS shocks for one live simulator."""
+
+    spontaneous_shocks: bool
+
+
 class ChaosInjectRequest(BaseModel):
     """Request to inject either a random multi-root/cascade fault or a targeted fault."""
 
@@ -781,3 +793,5 @@ class LiveEnterpriseTick(BaseModel):
     chaos_state: ChaosFaultState
     latest_incident: AutonomousIncidentReport | None = None
     incident_log: list[AutonomousIncidentReport] = Field(default_factory=list)
+    autonomy_mode: Literal["supervised", "autopilot"] = "supervised"
+    spontaneous_shocks: bool = False
