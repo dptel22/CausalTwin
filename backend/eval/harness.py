@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import asyncio
 import math
 import os
 import time
@@ -34,20 +33,6 @@ from backend.models.schemas import (
     TokenUsageRecord,
 )
 from backend.rag import HybridRagEngine, get_rag_engine
-
-
-def run_offline_falsification_benchmark(enterprise_id: str = "apex_industrial_corp") -> dict[str, Any]:
-    """Run the bounded nonlinear SHS falsification benchmark for offline evaluation."""
-    from backend.eval.falsification import run_enterprise_falsification_stress_test
-    from backend.ingestion.enterprise_loader import load_bundled_enterprise
-    from backend.ingestion.factory_loader import load_bundled_factory
-    from backend.ingestion.live_signal import LiveEnterpriseSimulator
-
-    enterprise = load_bundled_enterprise(enterprise_id)
-    loaded = {fid: load_bundled_factory(fid) for fid in enterprise.factory_ids}
-    sim = LiveEnterpriseSimulator(enterprise, loaded)
-    result = asyncio.run(run_enterprise_falsification_stress_test(sim))
-    return result.model_dump()
 
 # 16 curated domain-grounded golden RAG queries paired with cross-tenant isolation probes:
 # (factory_id, wrong_factory_id, query_text, expected_doc, expected_page)

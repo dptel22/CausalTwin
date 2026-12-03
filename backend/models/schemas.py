@@ -169,10 +169,6 @@ class AgentDispatchAction(BaseModel):
     assignee_role: str | None = None
     safety_warnings: list[str] = Field(default_factory=list)
     citations: list[RagCitation] = Field(default_factory=list)
-    cbf_certified: bool = False
-    min_cbf_margin: float | None = None
-    cbf_warnings: list[str] = Field(default_factory=list)
-    ramp_schedule: dict[str, float] = Field(default_factory=dict)
 
 
 class ScmMechanismSpec(BaseModel):
@@ -215,10 +211,6 @@ class CounterfactualResult(BaseModel):
     predicted_yield: float | None = None
     predicted_state: dict[str, float]
     safety_violations: list[str] = Field(default_factory=list)
-    cbf_certified: bool = False
-    min_cbf_margin: float | None = None
-    cbf_warnings: list[str] = Field(default_factory=list)
-    ramp_schedule: dict[str, float] = Field(default_factory=dict)
 
 
 class FactoryAnalysisReport(BaseModel):
@@ -741,20 +733,6 @@ class LiveApplyFixResponse(BaseModel):
     risk_after: float = Field(ge=0.0, le=1.0)
     overall_risk_after: float = Field(ge=0.0, le=1.0)
     summary: str
-
-
-class EnterpriseStressTestRequest(BaseModel):
-    n_trials: int = Field(default=10, ge=1, le=25)
-    horizon_ticks: int = Field(default=20, ge=1, le=40)
-
-
-class EnterpriseStressTestResponse(BaseModel):
-    enterprise_id: str
-    trials: int = Field(ge=1, le=25)
-    horizon_ticks: int = Field(ge=1, le=40)
-    mean_peak_risk: float = Field(ge=0.0, le=1.0)
-    placebo_trap_rejected: bool
-    elapsed_ms: float = Field(ge=0.0)
 
 
 class AutonomousIncidentReport(BaseModel):

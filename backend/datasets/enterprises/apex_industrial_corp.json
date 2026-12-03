@@ -2,47 +2,23 @@
   "enterprise_id": "apex_industrial_corp",
   "enterprise_name": "Apex Industrial Corp",
   "industry": "Integrated Power, Chemical & Precision Assembly",
-  "description": "End-to-end 5-factory production chain connecting Power & Steam Utilities and Cooling Water into Chemical Processing, Precision Assembly, and Robotics.",
+  "description": "End-to-end 4-factory production chain connecting Power & Steam Utilities and Cooling Water into Chemical Processing and Precision Assembly.",
   "factory_ids": [
     "apex_utilities",
     "skab_water_loop",
     "apex_chemical",
-    "multistage_line",
-    "apex_robotics_cell"
+    "multistage_line"
   ],
   "factory_roles": {
     "apex_utilities": "Power & Steam Utilities",
     "skab_water_loop": "Cooling & Water Loop",
     "apex_chemical": "Chemical Processing",
-    "multistage_line": "Assembly & Packaging",
-    "apex_robotics_cell": "Precision Robotics Cell"
+    "multistage_line": "Assembly & Packaging"
   },
   "tick_offsets": {
     "skab_water_loop": 353
   },
   "inter_system_links": [
-    {
-      "link_id": "link_power_to_robotics",
-      "label": "Robotics Servo Power Bus",
-      "source_factory_id": "apex_utilities",
-      "source_asset_id": "Turbine_Power_MW",
-      "target_factory_id": "apex_robotics_cell",
-      "target_asset_id": "Servo_Bus_Voltage",
-      "coupling_type": "electrical",
-      "gain": 0.55,
-      "lag_ticks": 1
-    },
-    {
-      "link_id": "link_assembly_to_robotics",
-      "label": "Coating Line Cycle Feed",
-      "source_factory_id": "multistage_line",
-      "source_asset_id": "Production_Yield",
-      "target_factory_id": "apex_robotics_cell",
-      "target_asset_id": "Cycle_Speed_Override",
-      "coupling_type": "control_signal",
-      "gain": 0.40,
-      "lag_ticks": 1
-    },
     {
       "link_id": "link_steam_to_chem",
       "label": "HP Steam Header",
