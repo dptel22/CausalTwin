@@ -9,6 +9,12 @@ export interface LiveDemoStageBarProps {
   activeIncident: AutonomousIncidentReport | null;
   busyAction: string | null;
   lastFixMessage: string | null;
+  autonomyMode?: "supervised" | "autopilot";
+  spontaneousShocks?: boolean;
+  onChangeAutonomyMode?: (mode: "supervised" | "autopilot") => void;
+  onToggleStochastic?: () => void;
+  onApproveLoto?: () => void;
+  onOpenStressTest?: () => void;
   onInjectRandomChaos: () => void;
   onApplyFoilFix: () => void;
   onApplyCausalFix: () => void;
@@ -21,7 +27,8 @@ const AGENT_STATE_CHIP_CLASS: Record<string, string> = {
   ANOMALY_DETECTED: "chip chip--warn",
   DIAGNOSING: "chip chip--warn",
   ACTION_READY: "chip chip--accent",
-  RESOLVED: "chip chip--cool",
+  AWAITING_LOTO: "chip chip--accent",
+  RESOLVED: "chip chip--ok",
 };
 
 export function LiveDemoStageBar({
@@ -33,6 +40,12 @@ export function LiveDemoStageBar({
   activeIncident,
   busyAction,
   lastFixMessage,
+  autonomyMode: autonomyProp,
+  spontaneousShocks: shocksProp,
+  onChangeAutonomyMode,
+  onToggleStochastic,
+  onApproveLoto,
+  onOpenStressTest,
   onInjectRandomChaos,
   onApplyFoilFix,
   onApplyCausalFix,
@@ -43,27 +56,59 @@ export function LiveDemoStageBar({
   const chaos = liveTick?.chaos_state;
   const incident = activeIncident ?? liveTick?.latest_incident ?? null;
   const hasDiagnosedIncident = incident !== null;
+  const autonomyMode = autonomyProp ?? liveTick?.autonomy_mode ?? "supervised";
+  const spontaneousShocks = shocksProp ?? liveTick?.spontaneous_shocks ?? false;
+  const awaitingLotoAssets = Object.entries(liveTick?.awaiting_loto_assets ?? {}).flatMap(
+    ([fid, assets]) => assets.map((assetId) => `${fid}:${assetId}`)
+  );
+  const isAwaitingLoto = agentState === "AWAITING_LOTO" || awaitingLotoAssets.length > 0;
 
   return (
     <section className="live-stage-bar" aria-label="Autonomous demo stage">
       <div className="live-stage-bar__row">
-        <div className="segmented" role="group" aria-label="Telemetry mode">
-          <button
-            type="button"
-            className="segmented__btn"
-            aria-pressed={demoMode === "live"}
-            onClick={() => onChangeMode("live")}
-          >
-            Live Autonomous
-          </button>
-          <button
-            type="button"
-            className="segmented__btn"
-            aria-pressed={demoMode === "historical"}
-            onClick={() => onChangeMode("historical")}
-          >
-            Historical Replay
-          </button>
+        <div className="app-topbar__group">
+          <div className="segmented" role="group" aria-label="Telemetry mode">
+            <button
+              type="button"
+              className="segmented__btn"
+              aria-pressed={demoMode === "live"}
+              onClick={() => onChangeMode("live")}
+            >
+              Live Autonomous
+            </button>
+            <button
+              type="button"
+              className="segmented__btn"
+              aria-pressed={demoMode === "historical"}
+              onClick={() => onChangeMode("historical")}
+            >
+              Historical Replay
+            </button>
+          </div>
+
+          {demoMode === "live" && onChangeAutonomyMode && (
+            <div className="segmented" role="group" aria-label="Autonomy policy">
+              <button
+                type="button"
+                className="segmented__btn"
+                aria-pressed={autonomyMode === "supervised"}
+                disabled={busyAction !== null}
+                onClick={() => onChangeAutonomyMode("supervised")}
+              >
+                Supervised
+              </button>
+              <button
+                type="button"
+                className="segmented__btn"
+                data-tone="causal"
+                aria-pressed={autonomyMode === "autopilot"}
+                disabled={busyAction !== null}
+                onClick={() => onChangeAutonomyMode("autopilot")}
+              >
+                Auto-Pilot
+              </button>
+            </div>
+          )}
         </div>
 
         {demoMode === "live" ? (
@@ -77,7 +122,7 @@ export function LiveDemoStageBar({
               )}
               {chaos?.active && !chaos.revealed && (
                 <span className="chip chip--warn">
-                  Chaos injected: Hidden ground truth ({chaos.scenario_name})
+                  Chaos active: Hidden ground truth ({chaos.scenario_name})
                 </span>
               )}
             </div>
@@ -92,6 +137,18 @@ export function LiveDemoStageBar({
               >
                 {liveMonitorRunning ? "Pause Monitor" : "Start Monitor"}
               </button>
+              {onToggleStochastic && (
+                <button
+                  type="button"
+                  className={`btn btn--sm ${spontaneousShocks ? "btn--secondary" : ""}`}
+                  aria-pressed={spontaneousShocks}
+                  disabled={busyAction !== null}
+                  onClick={onToggleStochastic}
+                  title="Enable spontaneous SHS random faults in live telemetry"
+                >
+                  {spontaneousShocks ? "Shocks: ON" : "Stochastic Shocks"}
+                </button>
+              )}
               <button
                 type="button"
                 className="btn btn--sm"
@@ -114,10 +171,20 @@ export function LiveDemoStageBar({
                 className="btn btn--sm btn--primary"
                 onClick={onApplyCausalFix}
                 disabled={!hasDiagnosedIncident || busyAction !== null}
-                title="Apply CausalTwin SLSQP joint counterfactual intervention"
+                title="Apply CausalTwin DT-CBF joint counterfactual intervention"
               >
                 {busyAction === "causal" ? "Applying..." : "Apply CausalTwin Fix"}
               </button>
+              {onOpenStressTest && (
+                <button
+                  type="button"
+                  className="btn btn--sm btn--secondary"
+                  onClick={onOpenStressTest}
+                  disabled={busyAction !== null}
+                >
+                  Stress-Test
+                </button>
+              )}
               <button
                 type="button"
                 className="btn btn--sm"
@@ -138,6 +205,23 @@ export function LiveDemoStageBar({
         )}
       </div>
 
+      {demoMode === "live" && isAwaitingLoto && onApproveLoto && (
+        <div className="loto-banner" role="alert">
+          <span>
+            <strong>LOTO Safety Gate Active:</strong> Hardware maintenance sign-off required for{" "}
+            {awaitingLotoAssets.length > 0 ? awaitingLotoAssets.join(", ") : "physical hardware actuator"}.
+          </span>
+          <button
+            type="button"
+            className="btn btn--sm btn--primary"
+            disabled={busyAction !== null}
+            onClick={onApproveLoto}
+          >
+            {busyAction === "loto_approve" ? "Authorizing..." : "Approve LOTO Dispatch"}
+          </button>
+        </div>
+      )}
+
       {demoMode === "live" && (incident || lastFixMessage) && (
         <div className="incident-strip" role="region" aria-label="Autonomous incident scorecard">
           {incident && (
@@ -146,6 +230,11 @@ export function LiveDemoStageBar({
               <span className="chip">
                 {incident.triggered_by === "causal_tcn_onnx" ? "CausalTCN ONNX" : "Risk Threshold"}
               </span>
+              {incident.cbf_certified !== undefined && (
+                <span className={`chip ${incident.cbf_certified ? "chip--ok" : "chip--warn"}`}>
+                  {incident.cbf_certified ? "DT-CBF Certified" : "DT-CBF Margin"}
+                </span>
+              )}
               {incident.detection_latency_ticks !== null && (
                 <span className="label-muted measure">
                   Latency {incident.detection_latency_ticks} ticks

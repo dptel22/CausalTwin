@@ -817,6 +817,8 @@
   padding: var(--space-xs);
   display: grid;
   gap: var(--space-3xs);
+  min-width: 0;
+  overflow: hidden;
 }
 
 .slider-block {
@@ -2397,6 +2399,10 @@ dialog.rim-dialog::backdrop {
 
 .faceplate-spark {
   display: block;
+  width: 100%;
+  max-width: 100%;
+  height: 32px;
+  overflow: hidden;
 }
 
 .mai-bar {
@@ -2597,7 +2603,7 @@ dialog.rim-dialog::backdrop {
   padding: var(--space-2xs) var(--space-sm);
   background: var(--color-paper);
   border: var(--rule-hair) solid var(--color-rule);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-card);
 }
 
 .incident-strip__summary {
@@ -2644,7 +2650,7 @@ dialog.rim-dialog::backdrop {
   padding: var(--space-xs) var(--space-sm);
   background: var(--color-paper-2);
   border: var(--rule-hair) solid var(--color-rule);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-card);
 }
 
 .audit-card__head {
@@ -2693,4 +2699,413 @@ dialog.rim-dialog::backdrop {
     border-top: var(--rule-hair) solid var(--color-rule);
     max-height: 60vh;
   }
+}
+
+/* v4.0 Lag-Paced Directional Sensor Flow Arrows & Path Isolation */
+.pid-edge-base {
+  fill: none;
+  stroke: var(--color-rule);
+  stroke-width: 1.5;
+  transition: opacity var(--dur-micro) var(--ease-out), stroke var(--dur-micro) var(--ease-out);
+}
+
+.pid-edge-base--causal {
+  stroke: color-mix(in oklab, var(--color-accent-2) 38%, var(--color-rule));
+  stroke-width: 2;
+}
+
+.pid-edge-base--fault {
+  stroke: color-mix(in oklab, var(--color-accent) 44%, var(--color-rule));
+  stroke-width: 2.2;
+}
+
+.pid-edge-base--ripple {
+  stroke: color-mix(in oklab, var(--color-accent-2) 55%, var(--color-rule));
+  stroke-width: 2.4;
+}
+
+.pid-edge-flow {
+  fill: none;
+  stroke: var(--color-muted-2);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-dasharray: 4 12;
+  animation: pid-flow-lag 1.55s linear infinite;
+  transition: opacity var(--dur-micro) var(--ease-out), stroke var(--dur-micro) var(--ease-out);
+}
+
+.pid-edge-flow--causal {
+  stroke: var(--color-accent-2);
+  stroke-width: 2.3;
+}
+
+.pid-edge-flow--ambiguous {
+  stroke: var(--color-accent-2);
+  stroke-width: 1.8;
+  opacity: 0.72;
+}
+
+.pid-edge-flow--fault {
+  stroke: var(--color-accent);
+  stroke-width: 2.6;
+}
+
+.pid-edge-flow--ripple {
+  stroke: var(--color-accent-2);
+  stroke-width: 2.8;
+}
+
+.pid-edge-flow--lag-0 {
+  stroke-dasharray: 5 9;
+  animation: pid-flow-lag-0 0.85s linear infinite;
+}
+
+.pid-edge-flow--lag-1 {
+  stroke-dasharray: 7 13;
+  animation: pid-flow-lag-1 1.55s linear infinite;
+}
+
+.pid-edge-flow--lag-2 {
+  stroke-dasharray: 10 18;
+  animation: pid-flow-lag-2 2.4s linear infinite;
+}
+
+.pid-edge--dimmed,
+.pid-edge-flow--dimmed {
+  opacity: 0.16;
+}
+
+.pid-html-node--dimmed,
+.topology-card--dimmed {
+  opacity: 0.44;
+}
+
+@keyframes pid-flow-lag-0 {
+  to {
+    stroke-dashoffset: -14;
+  }
+}
+
+@keyframes pid-flow-lag-1 {
+  to {
+    stroke-dashoffset: -20;
+  }
+}
+
+@keyframes pid-flow-lag-2 {
+  to {
+    stroke-dashoffset: -28;
+  }
+}
+
+@keyframes pid-flow-lag {
+  to {
+    stroke-dashoffset: -16;
+  }
+}
+
+.pid-lag-bg--fault {
+  stroke: var(--color-accent);
+}
+
+.pid-lag-text--fault {
+  fill: var(--color-accent);
+}
+
+.flow-legend {
+  position: absolute;
+  left: var(--space-md);
+  bottom: var(--space-sm);
+  z-index: var(--z-raised);
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+  padding: var(--space-2xs) var(--space-sm);
+  font-size: 11px;
+  color: var(--color-ink-2);
+  border-radius: var(--radius-card);
+}
+
+.flow-legend__item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  white-space: nowrap;
+}
+
+.flow-legend__line {
+  width: 20px;
+  height: 6px;
+  display: inline-block;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pid-edge-flow,
+  .pid-edge-flow--lag-0,
+  .pid-edge-flow--lag-1,
+  .pid-edge-flow--lag-2 {
+    animation: none;
+  }
+}
+
+/* v4.0 Factory Tab Strip & Collapsible Tie-Line Ribbons */
+.factory-tab-strip {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  padding: var(--space-2xs) var(--space-md);
+  background: var(--color-paper);
+  border-bottom: var(--rule-hair) solid var(--color-rule);
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.factory-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-height: 30px;
+  padding: 0 var(--space-sm);
+  border: var(--rule-hair) solid var(--color-rule-2);
+  border-radius: var(--radius-pill);
+  background: var(--color-paper-2);
+  color: var(--color-ink-2);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: border-color var(--dur-micro) var(--ease-out), color var(--dur-micro) var(--ease-out), background-color var(--dur-micro) var(--ease-out);
+}
+
+.factory-tab:hover {
+  border-color: var(--color-ink-2);
+  color: var(--color-ink);
+}
+
+.factory-tab:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.factory-tab--active {
+  border-color: var(--color-accent);
+  background: var(--color-paper-3);
+  color: var(--color-ink);
+}
+
+.factory-tab__risk {
+  font-size: 11px;
+  color: var(--color-muted);
+}
+
+.factory-tab__risk--fault {
+  color: var(--color-accent);
+  font-weight: 600;
+}
+
+.tieline-ribbon {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  padding: var(--space-2xs) var(--space-md);
+  background: var(--color-paper-2);
+  border-bottom: var(--rule-hair) solid var(--color-rule-2);
+  font-size: var(--text-xs);
+}
+
+.tieline-ribbon__groups {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+.tieline-ribbon__group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2xs);
+}
+
+.tieline-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3xs);
+  padding: 2px var(--space-xs);
+  border: var(--rule-hair) solid var(--color-rule);
+  border-radius: var(--radius-pill);
+  background: var(--color-paper-3);
+  color: var(--color-ink-2);
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color var(--dur-micro) var(--ease-out), color var(--dur-micro) var(--ease-out);
+}
+
+.tieline-chip:hover {
+  border-color: var(--color-accent-2);
+  color: var(--color-ink);
+}
+
+.tieline-chip:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+/* v4.0 LOTO Banner, DT-CBF, Blackboard Trace & Episode Ledger */
+.loto-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  padding: var(--space-2xs) var(--space-sm);
+  border: var(--rule-hair) solid var(--color-accent);
+  border-radius: var(--radius-card);
+  background: var(--color-accent-soft);
+  color: var(--color-ink);
+  font-size: var(--text-xs);
+}
+
+.cbf-strip {
+  display: grid;
+  gap: var(--space-2xs);
+  padding: var(--space-xs) var(--space-sm);
+  border: var(--rule-hair) solid var(--color-rule);
+  border-radius: var(--radius-card);
+  background: var(--color-paper-3);
+  font-size: var(--text-xs);
+}
+
+.blackboard-list,
+.ledger-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-2xs);
+}
+
+.blackboard-msg,
+.ledger-row {
+  display: grid;
+  gap: var(--space-3xs);
+  padding: var(--space-xs);
+  border: var(--rule-hair) solid var(--color-rule-2);
+  border-radius: var(--radius-card);
+  background: var(--color-paper-3);
+  font-size: var(--text-xs);
+}
+
+.blackboard-msg__meta,
+.ledger-row__top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2xs);
+}
+
+/* v4.0 Stress-Test Modal */
+.stress-controls {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-sm);
+}
+
+.stress-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--rule-hair);
+  background: var(--color-rule);
+  border: var(--rule-hair) solid var(--color-rule);
+}
+
+.stress-metric {
+  background: var(--color-paper-2);
+  padding: var(--space-sm);
+  display: grid;
+  gap: var(--space-3xs);
+}
+
+.stress-metric__val {
+  font-size: var(--text-xl);
+  line-height: 1.1;
+}
+
+@media (max-width: 40rem) {
+  .stress-controls,
+  .stress-metrics {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* v4.0 Lazy Three.js 3D Physical Twin */
+.twin3d-shell {
+  position: relative;
+  flex: 1;
+  min-height: 360px;
+  width: 100%;
+  background: var(--color-paper-3);
+  overflow: hidden;
+}
+
+.twin3d-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+}
+
+.twin3d-badge-top {
+  position: absolute;
+  top: var(--space-sm);
+  left: var(--space-md);
+  z-index: var(--z-raised);
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: var(--space-2xs) var(--space-sm);
+  border-radius: var(--radius-card);
+  font-size: var(--text-xs);
+}
+
+.twin3d-dock {
+  position: absolute;
+  left: 50%;
+  bottom: var(--space-sm);
+  transform: translateX(-50%);
+  z-index: var(--z-raised);
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: var(--space-2xs) var(--space-sm);
+  border-radius: var(--radius-card);
+  max-width: calc(100% - var(--space-lg));
+}
+
+.twin3d-fallback {
+  height: 100%;
+  min-height: 360px;
+  display: grid;
+  place-items: center;
+  padding: var(--space-xl);
+}
+
+.twin3d-fallback__card {
+  max-width: 440px;
+  padding: var(--space-lg);
+  border: var(--rule-hair) solid var(--color-rule);
+  border-radius: var(--radius-card);
+  background: var(--color-paper-2);
+  display: grid;
+  gap: var(--space-sm);
 }

@@ -82,14 +82,23 @@ def test_apex_industrial_corp_loads_and_retrieves_sops():
     assert any(e.enterprise_id == "apex_industrial_corp" for e in enterprises)
 
     ent = load_bundled_enterprise("apex_industrial_corp")
-    assert ent.topo_order == ["apex_utilities", "skab_water_loop", "apex_chemical", "multistage_line"]
+    assert ent.topo_order == [
+        "apex_utilities",
+        "skab_water_loop",
+        "apex_chemical",
+        "multistage_line",
+        "apex_robotics_cell",
+    ]
+    assert len(ent.inter_system_links) == 7
     assert ent.tick_offsets.get("skab_water_loop") == 353
 
     rag = HybridRagEngine(preload_sops=True, force_mode="bm25_tfidf")
     util_cits = rag.query("apex_utilities", "Feedwater_Valve_Pos boiler drum level", top_k=2)
     chem_cits = rag.query("apex_chemical", "Reactor_Cooling_Valve coolant flow", top_k=2)
+    rob_cits = rag.query("apex_robotics_cell", "LOTO-ROB-J3 joint 3 torque servo bus", top_k=2)
     assert util_cits and util_cits[0].doc_name == "apex_utilities_sop.md"
     assert chem_cits and chem_cits[0].doc_name == "apex_chemical_sop.md"
+    assert rob_cits and rob_cits[0].doc_name == "apex_robotics_cell_sop.md"
 
 
 def test_root_node_exogenous_offset_and_cross_factory_propagation():

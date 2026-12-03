@@ -63,6 +63,7 @@ export function EnterpriseTopologyCanvas({
   zoomRef.current = zoom;
   const [pan, setPan] = useState({ x: 32, y: 32 });
   const [isPanning, setIsPanning] = useState(false);
+  const [hoveredFactoryId, setHoveredFactoryId] = useState<string | null>(null);
 
   const layout = useMemo(() => {
     const g = new dagre.graphlib.Graph();
@@ -111,6 +112,44 @@ export function EnterpriseTopologyCanvas({
       edges,
     };
   }, [enterprise]);
+
+  const topologyFocus = useMemo(() => {
+    if (!hoveredFactoryId) return null;
+    const nodeIds = new Set<string>([hoveredFactoryId]);
+    const linkIds = new Set<string>();
+    const links = enterprise.inter_system_links;
+    const downQ = [hoveredFactoryId];
+    const seenD = new Set([hoveredFactoryId]);
+    while (downQ.length > 0) {
+      const cur = downQ.shift()!;
+      for (const l of links) {
+        if (l.source_factory_id === cur) {
+          linkIds.add(l.link_id);
+          nodeIds.add(l.target_factory_id);
+          if (!seenD.has(l.target_factory_id)) {
+            seenD.add(l.target_factory_id);
+            downQ.push(l.target_factory_id);
+          }
+        }
+      }
+    }
+    const upQ = [hoveredFactoryId];
+    const seenU = new Set([hoveredFactoryId]);
+    while (upQ.length > 0) {
+      const cur = upQ.shift()!;
+      for (const l of links) {
+        if (l.target_factory_id === cur) {
+          linkIds.add(l.link_id);
+          nodeIds.add(l.source_factory_id);
+          if (!seenU.has(l.source_factory_id)) {
+            seenU.add(l.source_factory_id);
+            upQ.push(l.source_factory_id);
+          }
+        }
+      }
+    }
+    return { nodeIds, linkIds };
+  }, [hoveredFactoryId, enterprise.inter_system_links]);
 
   const fitToViewport = useCallback(() => {
     const rect = wrapRef.current?.getBoundingClientRect();
@@ -239,6 +278,17 @@ export function EnterpriseTopologyCanvas({
               >
                 <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--color-accent-2)" />
               </marker>
+              <marker
+                id="ent-arrow-fault"
+                viewBox="0 0 10 10"
+                refX="8"
+                refY="5"
+                markerWidth="6"
+                markerHeight="6"
+                orient="auto-start-reverse"
+              >
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--color-accent)" />
+              </marker>
             </defs>
 
             {layout.edges.map(({ link, points }, idx) => {
@@ -246,31 +296,66 @@ export function EnterpriseTopologyCanvas({
               const mid = points[Math.floor(points.length / 2)] ?? { x: 0, y: 0 };
               const delta = linkDeltas[link.link_id] ?? 0;
               const isRippling = hasInterventions && Math.abs(delta) >= 0.05;
-              const isCascade = Boolean(
-                enterpriseReport?.active_cascades.some((c) => c.link_id === link.link_id)
-              );
-              const cls = [
-                "pid-edge",
-                isCascade ? "pid-edge--causal" : "",
-                isRippling ? "pid-edge--ripple" : "",
+              const srcRisk = predictedRisks[link.source_factory_id] ?? 0;
+              const isCascade =
+                Boolean(enterpriseReport?.active_cascades.some((c) => c.link_id === link.link_id)) ||
+                srcRisk >= 0.25;
+              const isDimmed = Boolean(topologyFocus && !topologyFocus.linkIds.has(link.link_id));
+              const lagRaw = link.lag_ticks ?? 1;
+              const lagBucket = lagRaw <= 0 ? 0 : lagRaw === 1 ? 1 : 2;
+
+              const baseCls = [
+                "pid-edge-base",
+                isRippling ? "pid-edge-base--ripple" : isCascade ? "pid-edge-base--fault" : "pid-edge-base--causal",
+                isDimmed ? "pid-edge--dimmed" : "",
               ]
                 .filter(Boolean)
                 .join(" ");
 
+              const flowCls = [
+                "pid-edge-flow",
+                `pid-edge-flow--lag-${lagBucket}`,
+                isRippling
+                  ? "pid-edge-flow--ripple"
+                  : isCascade
+                    ? "pid-edge-flow--fault"
+                    : "pid-edge-flow--causal",
+                isDimmed ? "pid-edge-flow--dimmed" : "",
+              ]
+                .filter(Boolean)
+                .join(" ");
+
+              const marker = isRippling
+                ? "url(#ent-arrow-causal)"
+                : isCascade
+                  ? "url(#ent-arrow-fault)"
+                  : "url(#ent-arrow-causal)";
+
               const yShift = (idx % 2 === 0 ? -1 : 1) * 12;
 
               return (
-                <g key={link.link_id}>
-                  <path
-                    d={d}
-                    className={cls}
-                    markerEnd={isCascade || isRippling ? "url(#ent-arrow-causal)" : "url(#ent-arrow-muted)"}
-                  />
-                  <g transform={`translate(${mid.x}, ${mid.y + yShift})`}>
-                    <rect x="-72" y="-10" width="144" height="18" className="pid-lag-bg" />
-                    <text x="0" y="3" textAnchor="middle" className="pid-lag-text">
-                      {link.label}
-                      {isRippling ? ` (${delta >= 0 ? "+" : ""}${delta.toFixed(1)})` : ""}
+                <g key={link.link_id} data-lag={lagBucket}>
+                  <path d={d} className={baseCls} markerEnd={marker} />
+                  <path d={d} className={flowCls} />
+                  <g
+                    transform={`translate(${mid.x}, ${mid.y + yShift})`}
+                    className={isDimmed ? "pid-edge--dimmed" : undefined}
+                  >
+                    <rect
+                      x="-84"
+                      y="-10"
+                      width="168"
+                      height="18"
+                      className={`pid-lag-bg ${isCascade && !isRippling ? "pid-lag-bg--fault" : ""}`}
+                    />
+                    <text
+                      x="0"
+                      y="3"
+                      textAnchor="middle"
+                      className={`pid-lag-text ${isCascade && !isRippling ? "pid-lag-text--fault" : ""}`}
+                    >
+                      {link.label} (+{lagRaw})
+                      {isRippling ? ` ${delta >= 0 ? "+" : ""}${delta.toFixed(1)}` : ""}
                     </text>
                   </g>
                 </g>
@@ -299,16 +384,19 @@ export function EnterpriseTopologyCanvas({
                 .filter((a) => a.id !== man?.target_metric)
                 .slice(0, 3);
 
+              const isDimmedCard = Boolean(topologyFocus && !topologyFocus.nodeIds.has(fid));
               return (
                 <div
                   key={fid}
-                  className={`topology-card ${isFaulted ? "topology-card--fault" : ""} ${isRootFactory ? "topology-card--root" : ""}`}
+                  className={`topology-card ${isFaulted ? "topology-card--fault" : ""} ${isRootFactory ? "topology-card--root" : ""} ${isDimmedCard ? "topology-card--dimmed" : ""}`}
                   style={{
                     left: `${node.x}px`,
                     top: `${node.y}px`,
                     width: `${node.width}px`,
                     height: `${node.height}px`,
                   }}
+                  onMouseEnter={() => setHoveredFactoryId(fid)}
+                  onMouseLeave={() => setHoveredFactoryId((cur) => (cur === fid ? null : cur))}
                   onDoubleClick={() => onDrillDownFactory(fid)}
                 >
                   <div className="topology-card__head">
@@ -373,6 +461,31 @@ export function EnterpriseTopologyCanvas({
             })}
           </div>
         </div>
+      </div>
+
+      <div className="flow-legend hud-glass" aria-label="Tie-line lag flow legend">
+        <span className="flow-legend__item measure">
+          <svg className="flow-legend__line" viewBox="0 0 24 6" aria-hidden="true">
+            <line x1="0" y1="3" x2="24" y2="3" className="pid-edge-flow pid-edge-flow--causal pid-edge-flow--lag-0" />
+          </svg>
+          +0 step
+        </span>
+        <span className="flow-legend__item measure">
+          <svg className="flow-legend__line" viewBox="0 0 24 6" aria-hidden="true">
+            <line x1="0" y1="3" x2="24" y2="3" className="pid-edge-flow pid-edge-flow--causal pid-edge-flow--lag-1" />
+          </svg>
+          +1 step
+        </span>
+        <span className="flow-legend__item measure">
+          <svg className="flow-legend__line" viewBox="0 0 24 6" aria-hidden="true">
+            <line x1="0" y1="3" x2="24" y2="3" className="pid-edge-flow pid-edge-flow--causal pid-edge-flow--lag-2" />
+          </svg>
+          +2 step
+        </span>
+        <span className="flow-legend__item">
+          <span className="legend-swatch legend-swatch--fault" />
+          Active cascade
+        </span>
       </div>
 
       <div className="hud-zoom-controls hud-glass" role="group" aria-label="Zoom controls">

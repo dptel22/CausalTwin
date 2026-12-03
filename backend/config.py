@@ -10,7 +10,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     app_name: str = "CausalTwin SNH-AI-01"
-    app_version: str = "0.1.0"
+    app_version: str = "4.0.0"
     base_dir: Path = Path(__file__).resolve().parent.parent
     datasets_dir: Path = Path(__file__).resolve().parent / "datasets"
     enterprises_dir: Path = Path(__file__).resolve().parent / "datasets" / "enterprises"

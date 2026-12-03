@@ -8,9 +8,12 @@
     "start": "NODE_ENV=production tsx server.ts",
     "build": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p frontend/tsconfig.json && vite build frontend --config frontend/vite.config.ts",
     "lint": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p frontend/tsconfig.json",
-    "test": "tsx --test server/causal.test.ts"
+    "test": "tsx --test server/causal.test.ts",
+    "verify": "node scripts/verify_all.mjs",
+    "verify:live": "node scripts/verify_all.mjs --live"
   },
   "dependencies": {
+    "@types/three": "^0.187.0",
     "cors": "^2.8.5",
     "dagre": "^0.8.5",
     "express": "^5.1.0",
@@ -18,7 +21,8 @@
     "multer": "^2.0.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
-    "react-router-dom": "^7.6.0"
+    "react-router-dom": "^7.6.0",
+    "three": "^0.187.0"
   },
   "devDependencies": {
     "@testing-library/jest-dom": "^6.6.3",

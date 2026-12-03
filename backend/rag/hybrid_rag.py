@@ -349,6 +349,37 @@ class HybridRagEngine:
             )
         return citations
 
+    def query_plant_graph(
+        self,
+        factory_id: str,
+        query_text: str,
+        enterprise: Any,
+        top_k: int = 3,
+    ) -> list[RagCitation]:
+        """Opt-in 1-hop Plant Graph-RAG spanning primary factory and directly linked neighbor plants."""
+        primary_hits = self.query(factory_id, query_text, top_k=top_k)
+        neighbors: list[str] = []
+        for lnk in getattr(enterprise, "inter_system_links", []) or []:
+            src = getattr(lnk, "source_factory_id", None)
+            dst = getattr(lnk, "target_factory_id", None)
+            if src == factory_id and dst and dst not in neighbors and dst != factory_id:
+                neighbors.append(dst)
+            elif dst == factory_id and src and src not in neighbors and src != factory_id:
+                neighbors.append(src)
+
+        combined: list[RagCitation] = list(primary_hits)
+        seen: set[tuple[str, int]] = {(c.doc_name, c.page_number) for c in combined}
+        for nf in neighbors[:2]:
+            for cit in self.query(nf, query_text, top_k=1):
+                key = (cit.doc_name, cit.page_number)
+                if key not in seen:
+                    seen.add(key)
+                    combined.append(
+                        cit.model_copy(update={"score": round(float(cit.score) * 0.85, 4)})
+                    )
+        combined.sort(key=lambda c: c.score, reverse=True)
+        return combined[:top_k]
+
 
 _SHARED_RAG_LOCK = threading.Lock()
 _SHARED_RAG_ENGINE: HybridRagEngine | None = None

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import operator
 import re
 import time
@@ -19,7 +20,11 @@ from backend.causal import (
     evaluate_correlation_foil,
     optimize_joint_multi_lever,
 )
-from backend.causal.recourse_optimizer import check_safety_violations
+from backend.causal.recourse_optimizer import (
+    check_safety_violations,
+    compute_cbf_margins,
+    compute_slew_schedule,
+)
 from backend.config import settings
 from backend.models.schemas import (
     AgentDispatchAction,
@@ -64,6 +69,8 @@ class WorkflowState(TypedDict):
     correlation_foil: CorrelationFoilReport | None
     dispatch_actions: Annotated[list[AgentDispatchAction], operator.add]
     node_latencies_ms: Annotated[dict[str, float], _merge_latencies]
+    sigma_est: dict[str, float] | None
+    exogenous_offsets: dict[str, float] | None
     report: FactoryAnalysisReport | None
 
 
@@ -356,7 +363,12 @@ def _aggregate_joint_plan_node(state: WorkflowState) -> dict[str, Any]:
     ym = manifest.yield_metric
     factual_yield = round(float(factual_row[ym]), 2) if ym and ym in factual_row else None
 
+    sigma_est = state.get("sigma_est")
+    exogenous_offsets = state.get("exogenous_offsets")
+
     if not lever_ids:
+        factual_dict = {k: float(factual_row[k]) for k in scm.topo_order}
+        post_margins, min_m, cbf_warns = compute_cbf_margins(factual_dict, manifest, sigma_est=sigma_est)
         joint = CounterfactualResult(
             interventions={},
             baseline_risk=round(factual_risk, 4),
@@ -364,20 +376,33 @@ def _aggregate_joint_plan_node(state: WorkflowState) -> dict[str, Any]:
             risk_reduction=0.0,
             baseline_yield=factual_yield,
             predicted_yield=factual_yield,
-            predicted_state={k: round(float(factual_row[k]), 4) for k in scm.topo_order},
-            safety_violations=check_safety_violations(
-                {k: float(factual_row[k]) for k in scm.topo_order}, manifest
-            ),
+            predicted_state={k: round(v, 4) for k, v in factual_dict.items()},
+            safety_violations=check_safety_violations(factual_dict, manifest),
+            cbf_certified=all(m.certified for m in post_margins.values()),
+            min_cbf_margin=min_m,
+            cbf_warnings=cbf_warns,
+            cbf_margins=post_margins,
         )
     else:
-        joint = optimize_joint_multi_lever(scm, factual_row, manifest, lever_ids=lever_ids, safe_threshold=0.05)
+        joint = optimize_joint_multi_lever(
+            scm,
+            factual_row,
+            manifest,
+            lever_ids=lever_ids,
+            safe_threshold=0.05,
+            sigma_est=sigma_est,
+            exogenous_offsets=exogenous_offsets,
+        )
 
     for action in actions:
+        action.cbf_certified = joint.cbf_certified
+        action.min_cbf_margin = joint.min_cbf_margin
         if action.asset_id in joint.interventions:
             asset = asset_map[action.asset_id]
             opt_v = joint.interventions[action.asset_id]
             cur_v = float(factual_row[action.asset_id])
             delta = opt_v - cur_v
+            slew_max, steps_to_target = compute_slew_schedule(asset, cur_v, opt_v)
             action.recommended_value = round(opt_v, 4)
             action.delta_value = round(delta, 4)
             action.pct_change = _safe_pct_change(delta, cur_v, asset.nominal_value, asset)
@@ -389,10 +414,13 @@ def _aggregate_joint_plan_node(state: WorkflowState) -> dict[str, Any]:
             else:
                 action.summary = (
                     f"Auto-remediate {asset.label} ({asset.stage} stage): adjust from {cur_v:.2f} "
-                    f"to {opt_v:.2f} {asset.unit} ({delta:+.2f})."
+                    f"to {opt_v:.2f} {asset.unit} ({delta:+.2f}, {steps_to_target}-tick ramp)."
                 )
             if action.plc_payload is not None:
                 action.plc_payload["target_setpoint"] = round(opt_v, 4)
+                action.plc_payload["slew_rate_per_tick"] = slew_max
+                action.plc_payload["steps_to_target"] = steps_to_target
+                action.plc_payload["cbf_certified"] = joint.cbf_certified
 
     kind_rank = {
         DispatchActionKind.HARDWARE_WORK_ORDER: 0,
@@ -416,9 +444,10 @@ def _aggregate_joint_plan_node(state: WorkflowState) -> dict[str, Any]:
             f"No corrective interventions required."
         )
     else:
+        cbf_tag = "DT-CBF certified" if joint.cbf_certified else "DT-CBF soft-slack warning"
         exec_summary = (
             f"Identified {n_actionable} concurrent causal drivers across {manifest.factory_name}. "
-            f"Dispatched {n_actionable} targeted fixes (PLC/Process/Hardware) and suppressed {n_suppressed} false-alarm traps, "
+            f"Dispatched {n_actionable} targeted fixes ({cbf_tag}) and suppressed {n_suppressed} false-alarm traps, "
             f"cutting failure risk from {factual_risk * 100:.1f}% to {joint.predicted_risk * 100:.1f}%."
         )
 
@@ -438,6 +467,10 @@ def _aggregate_joint_plan_node(state: WorkflowState) -> dict[str, Any]:
         node_latencies_ms=latencies,
         total_latency_ms=total_ms,
         executive_summary=exec_summary,
+        cbf_certified=joint.cbf_certified,
+        min_cbf_margin=joint.min_cbf_margin,
+        cbf_warnings=joint.cbf_warnings,
+        cbf_margins=joint.cbf_margins,
     )
     return {"report": report, "node_latencies_ms": {"aggregate_joint_plan": round(elapsed_ms, 2)}}
 
@@ -452,13 +485,16 @@ class _InProcessCacheSerde:
         return data[1]
 
 
-def _build_workflow_graph():
+def _build_workflow_graph(use_cache: bool = True):
     builder = StateGraph(WorkflowState)
-    builder.add_node(
-        "diagnose_factory",
-        _diagnose_factory_node,
-        cache_policy=CachePolicy(key_func=_diagnose_cache_key, ttl=settings.session_cache_ttl_sec),
-    )
+    if use_cache:
+        builder.add_node(
+            "diagnose_factory",
+            _diagnose_factory_node,
+            cache_policy=CachePolicy(key_func=_diagnose_cache_key, ttl=settings.session_cache_ttl_sec),
+        )
+    else:
+        builder.add_node("diagnose_factory", _diagnose_factory_node)
     builder.add_node("software_plc_agent", _software_plc_agent_node)
     builder.add_node("hardware_dispatch_agent", _hardware_dispatch_agent_node)
     builder.add_node("symptom_guard_agent", _symptom_guard_agent_node)
@@ -474,10 +510,28 @@ def _build_workflow_graph():
     builder.add_edge("hardware_dispatch_agent", "aggregate_joint_plan")
     builder.add_edge("symptom_guard_agent", "aggregate_joint_plan")
     builder.add_edge("aggregate_joint_plan", END)
-    return builder.compile(cache=InMemoryCache(serde=_InProcessCacheSerde()))
+    return builder.compile(cache=InMemoryCache(serde=_InProcessCacheSerde()) if use_cache else None)
 
 
-_COMPILED_WORKFLOW = _build_workflow_graph()
+_COMPILED_WORKFLOW = _build_workflow_graph(use_cache=True)
+_UNCACHED_WORKFLOW = _build_workflow_graph(use_cache=False)
+
+
+def _compute_row_fingerprint(
+    window_df: pd.DataFrame,
+    row: pd.Series,
+    manifest: FactoryManifest,
+    exogenous_offsets: dict[str, float] | None = None,
+) -> str:
+    """Hash full factual asset vector + exogenous offsets to prevent stale LangGraph cache collisions."""
+    parts = [str(len(window_df))]
+    for asset in manifest.assets:
+        val = float(row[asset.id]) if asset.id in row else 0.0
+        parts.append(f"{asset.id}:{val:.5f}")
+    if exogenous_offsets:
+        for k in sorted(exogenous_offsets):
+            parts.append(f"exo_{k}:{float(exogenous_offsets[k]):.5f}")
+    return hashlib.sha1("|".join(parts).encode("utf-8")).hexdigest()[:16]
 
 
 def run_factory_analysis(
@@ -489,6 +543,9 @@ def run_factory_analysis(
     session_id: str = "default",
     data_fingerprint: str = "",
     window_size: int | None = None,
+    sigma_est: dict[str, float] | None = None,
+    exogenous_offsets: dict[str, float] | None = None,
+    bypass_cache: bool = False,
 ) -> tuple[FactoryAnalysisReport, LagAlignedInvertibleSCM]:
     """Execute the full LangGraph Send() parallel fan-out analysis on a factory window."""
     if len(window_df) == 0:
@@ -496,8 +553,10 @@ def run_factory_analysis(
     engine = rag_engine or get_rag_engine()
     row = window_df.iloc[-1] if factual_row is None else factual_row
     eff_win = window_size if window_size is not None else len(window_df)
-    fp = data_fingerprint or f"{len(window_df)}:{round(float(row[manifest.target_metric]), 6)}"
-    result = _COMPILED_WORKFLOW.invoke(
+    row_fp = _compute_row_fingerprint(window_df, row, manifest, exogenous_offsets=exogenous_offsets)
+    fp = f"{data_fingerprint}:{row_fp}" if data_fingerprint else row_fp
+    graph = _UNCACHED_WORKFLOW if bypass_cache else _COMPILED_WORKFLOW
+    result = graph.invoke(
         {
             "session_id": session_id,
             "factory_id": manifest.factory_id,
@@ -516,6 +575,8 @@ def run_factory_analysis(
             "correlation_foil": None,
             "dispatch_actions": [],
             "node_latencies_ms": {},
+            "sigma_est": sigma_est,
+            "exogenous_offsets": exogenous_offsets,
             "report": None,
         }
     )

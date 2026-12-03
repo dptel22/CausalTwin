@@ -51,7 +51,7 @@ export function LandingPage() {
 
           <div className="counter-plate ticks" aria-label="Live counterfactual hero counter">
             <div className="counter-plate__top">
-              <span className="label-muted">3-Stage Coating Line · Fault tick 350</span>
+              <span className="label-muted">3-Stage Coating Line | Fault tick 350</span>
               <span
                 className={
                   isDanger
@@ -349,7 +349,8 @@ export function LandingPage() {
         <footer className="site-footer" aria-label="Site index">
           <div className="site-footer__col">
             <h3>Simulator</h3>
-            <Link to="/app">3-Stage Coating Line</Link>
+            <Link to="/app">5-Plant Enterprise Control Room</Link>
+            <Link to="/app?factory=apex_robotics_cell">6-Axis Robotics Cell</Link>
             <Link to="/app?factory=skab_water_loop">SKAB Water Loop</Link>
           </div>
           <div className="site-footer__col">

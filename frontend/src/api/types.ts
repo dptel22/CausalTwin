@@ -147,6 +147,17 @@ export interface AgentDispatchAction {
   assignee_role: string | null;
   safety_warnings: string[];
   citations: RagCitation[];
+  cbf_certified?: boolean;
+  min_cbf_margin?: number | null;
+}
+
+export interface CbfMarginItem {
+  asset_id: string;
+  h_now: number;
+  m_dyn: number;
+  headroom_pct: number;
+  slew_max: number;
+  certified: boolean;
 }
 
 export interface CorrelationFoilReport {
@@ -169,6 +180,10 @@ export interface CounterfactualResult {
   predicted_yield: number | null;
   predicted_state: Record<string, number>;
   safety_violations: string[];
+  cbf_certified?: boolean;
+  min_cbf_margin?: number | null;
+  cbf_warnings?: string[];
+  cbf_margins?: Record<string, CbfMarginItem>;
 }
 
 export interface ScmMechanismSpec {
@@ -199,6 +214,10 @@ export interface FactoryAnalysisReport {
   node_latencies_ms: Record<string, number>;
   total_latency_ms: number;
   executive_summary: string;
+  cbf_certified?: boolean;
+  min_cbf_margin?: number | null;
+  cbf_warnings?: string[];
+  cbf_margins?: Record<string, CbfMarginItem>;
 }
 
 export interface TokenUsageRecord {
@@ -530,6 +549,14 @@ export interface LiveIngestRequest {
   values: Record<string, number>;
 }
 
+export interface LiveAutonomyRequest {
+  autonomy_mode: "supervised" | "autopilot";
+}
+
+export interface LiveStochasticRequest {
+  spontaneous_shocks: boolean;
+}
+
 export interface ChaosInjectRequest {
   mode?: "random" | "targeted";
   factory_id?: string | null;
@@ -542,17 +569,45 @@ export interface ChaosFaultState {
   scenario_name: string;
   injected_factory_id: string | null;
   injected_asset_ids: string[];
+  injected_factory_ids?: string[];
+  injected_assets_by_factory?: Record<string, string[]>;
+  fault_mechanism?: string;
   injected_at_tick: number;
   revealed: boolean;
 }
 
+export interface BlackboardMessage {
+  wave: number;
+  sender_factory_id: string;
+  target_factory_id: string | null;
+  message_type: "PROPOSE_TIE_DELTA" | "ACK_SAFE" | "CONFLICT_BARRIER_BREACH" | "RESOLVE_COMMIT";
+  detail: string;
+  delta_payload: Record<string, number>;
+  min_cbf_margin: number | null;
+}
+
+export interface EpisodeRecord {
+  episode_id: string;
+  incident_id: string;
+  tick_index: number;
+  factory_id: string;
+  strategy: "foil" | "causal" | "loto_approve" | "autopilot";
+  predicted_risk_after: number;
+  observed_risk_after: number;
+  falsification_error: number;
+  sigma_est_scale: number;
+  cbf_certified: boolean;
+  summary: string;
+  timestamp: string;
+}
+
 export interface LiveApplyFixRequest {
-  strategy: "foil" | "causal";
+  strategy: "foil" | "causal" | "loto_approve";
   factory_id?: string | null;
 }
 
 export interface LiveApplyFixResponse {
-  strategy: "foil" | "causal";
+  strategy: "foil" | "causal" | "loto_approve";
   factory_id: string;
   applied_interventions: Record<string, number>;
   physically_actuatable: boolean;
@@ -560,11 +615,14 @@ export interface LiveApplyFixResponse {
   risk_after: number;
   overall_risk_after: number;
   summary: string;
+  ramp_steps?: number;
+  awaiting_loto_assets?: string[];
+  episode_record?: EpisodeRecord | null;
 }
 
 export interface AutonomousIncidentReport {
   incident_id: string;
-  status: "DETECTED" | "DIAGNOSED" | "FOIL_TESTED" | "REMEDIATED";
+  status: "DETECTED" | "DIAGNOSED" | "FOIL_TESTED" | "REMEDIATED" | "AWAITING_LOTO";
   detected_at_tick: number;
   detection_latency_ticks: number | null;
   triggered_by: "failure_risk" | "causal_tcn_onnx";
@@ -582,16 +640,61 @@ export interface AutonomousIncidentReport {
   summary: string;
   citations: RagCitation[];
   timestamp: string;
+  blackboard_trace?: BlackboardMessage[];
+  cbf_certified?: boolean;
+  min_cbf_margin?: number | null;
+  llm_synthesis?: string;
+  episode_record?: EpisodeRecord | null;
 }
 
 export interface LiveEnterpriseTick {
   enterprise_id: string;
   live_tick: number;
   overall_risk: number;
-  agent_state: "MONITORING" | "ANOMALY_DETECTED" | "DIAGNOSING" | "ACTION_READY" | "RESOLVED";
+  agent_state: "MONITORING" | "ANOMALY_DETECTED" | "DIAGNOSING" | "ACTION_READY" | "AWAITING_LOTO" | "RESOLVED";
   tcn_scores: Record<string, number>;
   systems: Record<string, TelemetryTick>;
   chaos_state: ChaosFaultState;
   latest_incident: AutonomousIncidentReport | null;
   incident_log: AutonomousIncidentReport[];
+  autonomy_mode?: "supervised" | "autopilot";
+  spontaneous_shocks?: boolean;
+  agent_states?: Record<string, string>;
+  awaiting_loto_assets?: Record<string, string[]>;
+  wear_levels?: Record<string, Record<string, number>>;
+  regime_modes?: Record<string, string>;
+  episode_ledger?: EpisodeRecord[];
+  active_ramp_progress?: Record<string, number>;
+}
+
+export interface StressTestRequest {
+  n_trials?: number;
+  horizon_ticks?: number;
+  seed?: number;
+}
+
+export interface StressTestTrialSummary {
+  trial_index: number;
+  fault_factories: string[];
+  fault_mechanism: string;
+  baseline_peak_risk: number;
+  causal_cbf_risk: number;
+  foil_risk: number;
+  placebo_risk: number;
+  cbf_certified: boolean;
+  root_recall_hit: boolean;
+}
+
+export interface StressTestResponse {
+  enterprise_id: string;
+  n_trials: number;
+  horizon_ticks: number;
+  seed: number;
+  causal_mean_risk_reduction_pct: number;
+  foil_mean_risk_reduction_pct: number;
+  placebo_mean_risk_reduction_pct: number;
+  cbf_certification_rate_pct: number;
+  root_recall_pct: number;
+  elapsed_ms: number;
+  trials: StressTestTrialSummary[];
 }

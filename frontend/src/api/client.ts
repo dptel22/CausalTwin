@@ -29,6 +29,8 @@ import type {
   LiveIngestRequest,
   PidImportResponse,
   SopUploadResponse,
+  StressTestRequest,
+  StressTestResponse,
   TelemetryTick,
   WhatIfRequest,
   WorkOrderExportRequest,
@@ -64,6 +66,8 @@ function guidanceForStatus(status: number, detail: string): string {
       return "Reduce file size (<= 15 MB CSV/SOP, <= 10 MB image) and keep CSVs within 50,000 rows and 64 columns.";
     case 422:
       return `Validation failed: ${detail}. Ensure >= 25 rows, >= 2 numeric columns, and valid asset targets.`;
+    case 429:
+      return "A stress test is already running for this session. Wait for it to finish before starting another.";
     default:
       if (status >= 500) {
         return "Backend returned a server error. Verify the FastAPI server logs and retry.";
@@ -459,49 +463,79 @@ export function streamLiveEnterpriseMonitor(opts: StreamLiveMonitorOptions): () 
     interval_ms: String(intervalMs),
   });
   const url = `${API_BASE}/api/enterprises/${encodeURIComponent(opts.enterpriseId)}/live-monitor?${qs.toString()}`;
-  const es = new EventSource(url);
 
+  const MAX_RETRIES = 3;
+  let retryCount = 0;
   let closed = false;
+  let activeEs: EventSource | null = null;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+
   const stop = () => {
     if (closed) return;
     closed = true;
-    es.close();
+    if (retryTimer !== null) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+    if (activeEs) {
+      activeEs.close();
+      activeEs = null;
+    }
   };
 
-  es.addEventListener("done", () => {
-    stop();
-    opts.onDone();
-  });
-
-  es.addEventListener("tick", (ev: Event) => {
+  const connect = () => {
     if (closed) return;
-    try {
-      const msgEv = ev as MessageEvent<string>;
-      const tick = JSON.parse(msgEv.data) as LiveEnterpriseTick;
-      opts.onTick(tick);
-    } catch {
+    const es = new EventSource(url);
+    activeEs = es;
+
+    es.addEventListener("done", () => {
       stop();
-      opts.onError("Malformed live monitor tick payload.");
-    }
-  });
+      opts.onDone();
+    });
 
-  es.addEventListener("incident", (ev: Event) => {
-    if (closed) return;
-    try {
-      const msgEv = ev as MessageEvent<string>;
-      const inc = JSON.parse(msgEv.data) as AutonomousIncidentReport;
-      opts.onIncident(inc);
-    } catch {
-      // ignore malformed secondary incident frame
-    }
-  });
+    es.addEventListener("tick", (ev: Event) => {
+      if (closed) return;
+      try {
+        const msgEv = ev as MessageEvent<string>;
+        const tick = JSON.parse(msgEv.data) as LiveEnterpriseTick;
+        retryCount = 0;
+        opts.onTick(tick);
+      } catch {
+        stop();
+        opts.onError("Malformed live monitor tick payload.");
+      }
+    });
 
-  es.onerror = () => {
-    if (closed) return;
-    stop();
-    opts.onError("Live autonomous monitor disconnected.");
+    es.addEventListener("incident", (ev: Event) => {
+      if (closed) return;
+      try {
+        const msgEv = ev as MessageEvent<string>;
+        const inc = JSON.parse(msgEv.data) as AutonomousIncidentReport;
+        opts.onIncident(inc);
+      } catch {
+        // ignore malformed secondary incident frame
+      }
+    });
+
+    es.onerror = () => {
+      if (closed) return;
+      es.close();
+      if (activeEs === es) activeEs = null;
+      if (retryCount < MAX_RETRIES) {
+        const delayMs = 600 * Math.pow(2, retryCount);
+        retryCount += 1;
+        retryTimer = setTimeout(() => {
+          retryTimer = null;
+          connect();
+        }, delayMs);
+      } else {
+        stop();
+        opts.onError("Live autonomous monitor disconnected.");
+      }
+    };
   };
 
+  connect();
   return stop;
 }
 
@@ -547,6 +581,47 @@ export function ingestLiveSensorPush(
     {
       method: "POST",
       body: JSON.stringify(req),
+    }
+  );
+}
+
+export function setEnterpriseAutonomy(
+  enterpriseId: string,
+  mode: "supervised" | "autopilot"
+): Promise<LiveEnterpriseTick> {
+  return apiFetch<LiveEnterpriseTick>(
+    `/api/enterprises/${encodeURIComponent(enterpriseId)}/live/autonomy`,
+    {
+      method: "POST",
+      body: JSON.stringify({ autonomy_mode: mode }),
+    }
+  );
+}
+
+export function setEnterpriseStochastic(
+  enterpriseId: string,
+  enabled: boolean
+): Promise<LiveEnterpriseTick> {
+  return apiFetch<LiveEnterpriseTick>(
+    `/api/enterprises/${encodeURIComponent(enterpriseId)}/live/stochastic`,
+    {
+      method: "POST",
+      body: JSON.stringify({ spontaneous_shocks: enabled }),
+    }
+  );
+}
+
+export function runEnterpriseStressTest(
+  enterpriseId: string,
+  req: StressTestRequest = { n_trials: 10, horizon_ticks: 20 },
+  signal?: AbortSignal
+): Promise<StressTestResponse> {
+  return apiFetch<StressTestResponse>(
+    `/api/enterprises/${encodeURIComponent(enterpriseId)}/stress-test`,
+    {
+      method: "POST",
+      body: JSON.stringify(req),
+      signal,
     }
   );
 }

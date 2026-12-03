@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
   ApiError,
@@ -12,6 +12,8 @@ import {
   injectEnterpriseChaos,
   listEnterprises,
   sendCopilotChat,
+  setEnterpriseAutonomy,
+  setEnterpriseStochastic,
   simulateEnterpriseWhatIf,
   streamEnterpriseTicks,
   streamLiveEnterpriseMonitor,
@@ -38,14 +40,16 @@ import { EnterpriseSidebar } from "../components/EnterpriseSidebar";
 import { EnterpriseTopologyCanvas } from "../components/EnterpriseTopologyCanvas";
 import { ImportFactoryModal } from "../components/ImportFactoryModal";
 import { LiveDemoStageBar } from "../components/LiveDemoStageBar";
-import {
-  PidCausalSchematic,
-  type SchematicViewMode,
-} from "../components/PidCausalSchematic";
+import { PidCausalSchematic } from "../components/PidCausalSchematic";
 import { RiskSparklineScrubber } from "../components/RiskSparklineScrubber";
+import { StressTestModal } from "../components/StressTestModal";
 import { WorkOrderModal } from "../components/WorkOrderModal";
 import { useTheme } from "../hooks/useTheme";
 import { evaluateEnterpriseSnapshots } from "../lib/scmEvaluator";
+
+const LazyFactoryTwin3D = lazy(() => import("../components/FactoryTwin3D"));
+
+type WorkspaceViewMode = "schematic" | "3d" | "table";
 
 const DEFAULT_ENTERPRISE_ID = "apex_industrial_corp";
 
@@ -101,9 +105,13 @@ export function TwinWorkspacePage() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
   const [drawerOpen, setDrawerOpen] = useState<boolean>(true);
   const [hudHidden, setHudHidden] = useState<boolean>(false);
-  const [viewMode, setViewMode] = useState<SchematicViewMode>("schematic");
+  const [viewMode, setViewMode] = useState<WorkspaceViewMode>("schematic");
   const [activeTab, setActiveTab] = useState<DockTab>("inspect");
   const [faultSandboxMode, setFaultSandboxMode] = useState<boolean>(false);
+  const [tieRibbonExpanded, setTieRibbonExpanded] = useState<boolean>(true);
+  const [autonomyMode, setAutonomyMode] = useState<"supervised" | "autopilot">("supervised");
+  const [spontaneousShocks, setSpontaneousShocks] = useState<boolean>(false);
+  const [stressTestOpen, setStressTestOpen] = useState<boolean>(false);
 
   const [enterpriseInterventions, setEnterpriseInterventions] = useState<
     Record<string, Record<string, number>>
@@ -235,6 +243,8 @@ export function TwinWorkspacePage() {
         intervalMs: 650,
         onTick: (lt) => {
           setLiveTick(lt);
+          if (lt.autonomy_mode) setAutonomyMode(lt.autonomy_mode);
+          if (lt.spontaneous_shocks !== undefined) setSpontaneousShocks(lt.spontaneous_shocks);
           const et = liveToEnterpriseTick(lt);
           setEnterpriseTick(et);
           setRiskHistory((prev) => [...prev.slice(-39), lt.overall_risk]);
@@ -480,7 +490,7 @@ export function TwinWorkspacePage() {
     }
   };
 
-  const handleApplyLiveFix = async (strategy: "foil" | "causal") => {
+  const handleApplyLiveFix = async (strategy: "foil" | "causal" | "loto_approve") => {
     setLiveActionBusy(strategy);
     setError(null);
     try {
@@ -489,6 +499,45 @@ export function TwinWorkspacePage() {
       await runLiveDiagnosis(enterpriseId, (liveTick?.live_tick ?? 0) + 1);
     } catch (err) {
       setError(err instanceof ApiError ? `${err.detail} (${err.guidance})` : "Failed to apply fix.");
+    } finally {
+      setLiveActionBusy(null);
+    }
+  };
+
+  const handleChangeAutonomyMode = async (mode: "supervised" | "autopilot") => {
+    setLiveActionBusy("autonomy");
+    setError(null);
+    try {
+      const updated = await setEnterpriseAutonomy(enterpriseId, mode);
+      setAutonomyMode(updated.autonomy_mode ?? mode);
+      setLiveTick(updated);
+      setLastFixMessage(
+        mode === "autopilot"
+          ? "Auto-Pilot enabled: PLC fixes dispatch automatically; hardware LOTO requires 1-click approval."
+          : "Supervised mode active: operator confirms every fix."
+      );
+    } catch (err) {
+      setError(err instanceof ApiError ? `${err.detail} (${err.guidance})` : "Failed to update autonomy mode.");
+    } finally {
+      setLiveActionBusy(null);
+    }
+  };
+
+  const handleToggleStochastic = async () => {
+    const nextEnabled = !spontaneousShocks;
+    setLiveActionBusy("stochastic");
+    setError(null);
+    try {
+      const updated = await setEnterpriseStochastic(enterpriseId, nextEnabled);
+      setSpontaneousShocks(updated.spontaneous_shocks ?? nextEnabled);
+      setLiveTick(updated);
+      setLastFixMessage(
+        nextEnabled
+          ? "Spontaneous SHS shocks enabled on live enterprise telemetry."
+          : "Spontaneous SHS shocks disabled."
+      );
+    } catch (err) {
+      setError(err instanceof ApiError ? `${err.detail} (${err.guidance})` : "Failed to toggle stochastic shocks.");
     } finally {
       setLiveActionBusy(null);
     }
@@ -839,6 +888,11 @@ export function TwinWorkspacePage() {
     [enterprise?.inter_system_links, activeFactoryId]
   );
 
+  const incomingLinks = useMemo(
+    () => (enterprise?.inter_system_links ?? []).filter((l) => l.target_factory_id === activeFactoryId),
+    [enterprise?.inter_system_links, activeFactoryId]
+  );
+
   const bottomSensors = useMemo(() => {
     if (!activeManifest) return [];
     const items: Array<{ id: string; label: string; value: number; unit: string; danger: boolean }> = [];
@@ -895,7 +949,7 @@ export function TwinWorkspacePage() {
             <div className="hud-state-pill" role="status" aria-live="polite">
               <span className="hud-state-dot" data-fault={overallRisk >= 0.2 ? "true" : "false"} />
               <span>
-                {overallRisk >= 0.2 ? "Fault active" : "Nominal"} · {(overallRisk * 100).toFixed(1)}% plant risk
+                {overallRisk >= 0.2 ? "Fault active" : "Nominal"} | {(overallRisk * 100).toFixed(1)}% plant risk
               </span>
             </div>
           </div>
@@ -932,7 +986,15 @@ export function TwinWorkspacePage() {
                   aria-pressed={viewMode === "schematic"}
                   onClick={() => setViewMode("schematic")}
                 >
-                  Schematic
+                  2D P&amp;ID
+                </button>
+                <button
+                  type="button"
+                  className="segmented__btn"
+                  aria-pressed={viewMode === "3d"}
+                  onClick={() => setViewMode("3d")}
+                >
+                  3D Twin
                 </button>
                 <button
                   type="button"
@@ -988,12 +1050,57 @@ export function TwinWorkspacePage() {
           activeIncident={activeIncident}
           busyAction={liveActionBusy}
           lastFixMessage={lastFixMessage}
+          autonomyMode={autonomyMode}
+          spontaneousShocks={spontaneousShocks}
+          onChangeAutonomyMode={(m) => void handleChangeAutonomyMode(m)}
+          onToggleStochastic={() => void handleToggleStochastic()}
+          onApproveLoto={() => void handleApplyLiveFix("loto_approve")}
+          onOpenStressTest={() => setStressTestOpen(true)}
           onInjectRandomChaos={() => void handleInjectRandomChaos()}
           onApplyFoilFix={() => void handleApplyLiveFix("foil")}
           onApplyCausalFix={() => void handleApplyLiveFix("causal")}
           onResetHealthy={() => void handleResetHealthy()}
           onInspectIncident={handleInspectIncident}
         />
+      )}
+
+      {!hudHidden && enterprise && (
+        <nav className="factory-tab-strip" aria-label="Enterprise plant tabs">
+          <button
+            type="button"
+            className={`factory-tab ${activeView === "overview" ? "factory-tab--active" : ""}`}
+            aria-current={activeView === "overview" ? "page" : undefined}
+            onClick={handleSelectOverview}
+          >
+            <span>Plant Overview</span>
+            <span
+              className={`factory-tab__risk measure ${overallRisk >= 0.2 ? "factory-tab__risk--fault" : ""}`}
+            >
+              {(overallRisk * 100).toFixed(0)}%
+            </span>
+          </button>
+          {enterprise.factory_ids.map((fid) => {
+            const risk = liveFactoryRisks[fid] ?? 0;
+            const isActive = activeView === "factory" && activeFactoryId === fid;
+            const label = factorySummaries[fid]?.role || manifests[fid]?.factory_name || fid;
+            return (
+              <button
+                key={fid}
+                type="button"
+                className={`factory-tab ${isActive ? "factory-tab--active" : ""}`}
+                aria-current={isActive ? "page" : undefined}
+                onClick={() => handleSelectFactory(fid)}
+              >
+                <span>{label}</span>
+                <span
+                  className={`factory-tab__risk measure ${risk >= 0.2 ? "factory-tab__risk--fault" : ""}`}
+                >
+                  {(risk * 100).toFixed(0)}%
+                </span>
+              </button>
+            );
+          })}
+        </nav>
       )}
 
       {error && (
@@ -1051,31 +1158,122 @@ export function TwinWorkspacePage() {
             />
           ) : activeManifest ? (
             <div className="enterprise-pid-wrap">
-              <PidCausalSchematic
-                manifest={activeManifest}
-                tick={activeTick}
-                report={activeReport}
-                selectedAssetId={selectedAssetId}
-                onSelectAsset={(id) => {
-                  setSelectedAssetId(id);
-                  setDrawerOpen(true);
-                  setActiveTab("inspect");
-                  syncUrl("factory", activeFactoryId, enterpriseTick?.tick_index ?? null, id);
-                }}
-                interventions={activeInterventions}
-                onChangeIntervention={handleChangeIntervention}
-                onCommitWhatIf={handleCommitFactoryWhatIf}
-                onResetIntervention={handleResetIntervention}
-                focusNodeRequest={focusNodeRequest}
-                viewMode={viewMode}
-                analyzing={analyzing}
-                outgoingLinks={outgoingLinks}
-                linkDeltas={clientEnterpriseEval?.linkDeltas ?? {}}
-                factoryNames={factoryNamesMap}
-                onNavigateFactory={(fid, aid) => handleSelectFactory(fid, aid)}
-                predictedStateOverride={activePredictedState}
-              />
-              {!hudHidden && bottomSensors.length > 0 && (
+              {(incomingLinks.length > 0 || outgoingLinks.length > 0) && (
+                <div className="tieline-ribbon" aria-label="Cross-factory tie-line connections">
+                  {tieRibbonExpanded ? (
+                    <div className="tieline-ribbon__groups">
+                      {incomingLinks.length > 0 && (
+                        <div className="tieline-ribbon__group">
+                          <span className="label-muted">&larr; Supplied By:</span>
+                          {incomingLinks.map((lnk) => (
+                            <button
+                              key={lnk.link_id}
+                              type="button"
+                              className="tieline-chip"
+                              onClick={() =>
+                                handleSelectFactory(lnk.source_factory_id, lnk.source_asset_id)
+                              }
+                            >
+                              {factoryNamesMap[lnk.source_factory_id] ?? lnk.source_factory_id} (
+                              {lnk.label}, +{lnk.lag_ticks})
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      {outgoingLinks.length > 0 && (
+                        <div className="tieline-ribbon__group">
+                          <span className="label-muted">&rarr; Supplements Into:</span>
+                          {outgoingLinks.map((lnk) => {
+                            const delta = clientEnterpriseEval?.linkDeltas[lnk.link_id];
+                            return (
+                              <button
+                                key={lnk.link_id}
+                                type="button"
+                                className="tieline-chip"
+                                onClick={() =>
+                                  handleSelectFactory(lnk.target_factory_id, lnk.target_asset_id)
+                                }
+                              >
+                                {factoryNamesMap[lnk.target_factory_id] ?? lnk.target_factory_id} (
+                                {lnk.label}, +{lnk.lag_ticks})
+                                {delta !== undefined && Math.abs(delta) >= 0.05
+                                  ? ` ${delta >= 0 ? "+" : ""}${delta.toFixed(1)}`
+                                  : ""}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <span className="label-muted">
+                      Tie-lines: {incomingLinks.length} upstream, {outgoingLinks.length} downstream
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn--sm"
+                    onClick={() => setTieRibbonExpanded((p) => !p)}
+                  >
+                    {tieRibbonExpanded ? "Hide ties" : "Show ties"}
+                  </button>
+                </div>
+              )}
+
+              {viewMode === "3d" ? (
+                <Suspense
+                  fallback={
+                    <div className="twin3d-fallback">
+                      <div className="twin3d-fallback__card">
+                        <span className="chip chip--cool">Loading 3D Physical Twin</span>
+                        <p className="label-muted">Initializing PBR Three.js scene...</p>
+                      </div>
+                    </div>
+                  }
+                >
+                  <LazyFactoryTwin3D
+                    manifest={activeManifest}
+                    tick={activeTick}
+                    report={activeReport}
+                    predictedState={activePredictedState}
+                    interventions={activeInterventions}
+                    selectedAssetId={selectedAssetId}
+                    onSelectAsset={(id) => {
+                      setSelectedAssetId(id);
+                      setDrawerOpen(true);
+                      setActiveTab("inspect");
+                      syncUrl("factory", activeFactoryId, enterpriseTick?.tick_index ?? null, id);
+                    }}
+                    onFallbackTo2D={() => setViewMode("schematic")}
+                  />
+                </Suspense>
+              ) : (
+                <PidCausalSchematic
+                  manifest={activeManifest}
+                  tick={activeTick}
+                  report={activeReport}
+                  selectedAssetId={selectedAssetId}
+                  onSelectAsset={(id) => {
+                    setSelectedAssetId(id);
+                    setDrawerOpen(true);
+                    setActiveTab("inspect");
+                    syncUrl("factory", activeFactoryId, enterpriseTick?.tick_index ?? null, id);
+                  }}
+                  interventions={activeInterventions}
+                  onChangeIntervention={handleChangeIntervention}
+                  onCommitWhatIf={handleCommitFactoryWhatIf}
+                  onResetIntervention={handleResetIntervention}
+                  focusNodeRequest={focusNodeRequest}
+                  viewMode={viewMode}
+                  analyzing={analyzing}
+                  outgoingLinks={outgoingLinks}
+                  linkDeltas={clientEnterpriseEval?.linkDeltas ?? {}}
+                  factoryNames={factoryNamesMap}
+                  onNavigateFactory={(fid, aid) => handleSelectFactory(fid, aid)}
+                  predictedStateOverride={activePredictedState}
+                />
+              )}
+              {!hudHidden && bottomSensors.length > 0 && viewMode !== "3d" && (
                 <footer className="hud-bottom-strip" aria-label="Key sensor readouts">
                   {bottomSensors.map((s) => (
                     <button
@@ -1150,6 +1348,8 @@ export function TwinWorkspacePage() {
               onToggleFaultSandbox={() => setFaultSandboxMode((prev) => !prev)}
               downstreamImpacts={downstreamImpacts}
               onNavigateImpact={(fid, aid) => handleSelectFactory(fid, aid)}
+              liveTick={liveTick}
+              activeIncident={activeIncident}
             />
           </div>
         )}
@@ -1181,6 +1381,12 @@ export function TwinWorkspacePage() {
         factoryId={activeFactoryId}
         tickIndex={activeTick?.tick_index ?? null}
         onClose={() => setWorkOrderOpen(false)}
+      />
+
+      <StressTestModal
+        open={stressTestOpen}
+        enterpriseId={enterpriseId}
+        onClose={() => setStressTestOpen(false)}
       />
     </div>
   );

@@ -169,6 +169,19 @@ class AgentDispatchAction(BaseModel):
     assignee_role: str | None = None
     safety_warnings: list[str] = Field(default_factory=list)
     citations: list[RagCitation] = Field(default_factory=list)
+    cbf_certified: bool = True
+    min_cbf_margin: float | None = None
+
+
+class CbfMarginItem(BaseModel):
+    """Per-asset smooth discrete-time Control Barrier Function (DT-CBF) margin readout."""
+
+    asset_id: str
+    h_now: float
+    m_dyn: float
+    headroom_pct: float = Field(ge=0.0, le=100.0)
+    slew_max: float = Field(ge=0.0)
+    certified: bool = True
 
 
 class ScmMechanismSpec(BaseModel):
@@ -211,6 +224,10 @@ class CounterfactualResult(BaseModel):
     predicted_yield: float | None = None
     predicted_state: dict[str, float]
     safety_violations: list[str] = Field(default_factory=list)
+    cbf_certified: bool = True
+    min_cbf_margin: float | None = None
+    cbf_warnings: list[str] = Field(default_factory=list)
+    cbf_margins: dict[str, CbfMarginItem] = Field(default_factory=dict)
 
 
 class FactoryAnalysisReport(BaseModel):
@@ -231,6 +248,10 @@ class FactoryAnalysisReport(BaseModel):
     node_latencies_ms: dict[str, float] = Field(default_factory=dict)
     total_latency_ms: float = 0.0
     executive_summary: str
+    cbf_certified: bool = True
+    min_cbf_margin: float | None = None
+    cbf_warnings: list[str] = Field(default_factory=list)
+    cbf_margins: dict[str, CbfMarginItem] = Field(default_factory=dict)
 
 
 class TokenUsageRecord(BaseModel):
@@ -711,21 +732,53 @@ class ChaosFaultState(BaseModel):
     scenario_name: str = ""
     injected_factory_id: str | None = None
     injected_asset_ids: list[str] = Field(default_factory=list)
+    injected_factory_ids: list[str] = Field(default_factory=list)
+    injected_assets_by_factory: dict[str, list[str]] = Field(default_factory=dict)
+    fault_mechanism: str = "abrupt_shock"
     injected_at_tick: int = 0
     revealed: bool = False
 
 
-class LiveApplyFixRequest(BaseModel):
-    """Apply either the standard correlation AI recommendation (foil) or CausalTwin SLSQP fix."""
+class BlackboardMessage(BaseModel):
+    """Typed Wave 1 / Wave 2 Async Blackboard PAVE coordination record."""
 
-    strategy: Literal["foil", "causal"]
+    wave: int = Field(ge=1, le=3)
+    sender_factory_id: str
+    target_factory_id: str | None = None
+    message_type: Literal["PROPOSE_TIE_DELTA", "ACK_SAFE", "CONFLICT_BARRIER_BREACH", "RESOLVE_COMMIT"]
+    detail: str
+    delta_payload: dict[str, float] = Field(default_factory=dict)
+    min_cbf_margin: float | None = None
+
+
+class EpisodeRecord(BaseModel):
+    """Closed-loop PAVE Episode & Falsification Ledger record."""
+
+    episode_id: str
+    incident_id: str
+    tick_index: int = Field(ge=0)
+    factory_id: str
+    strategy: Literal["foil", "causal", "loto_approve", "autopilot"]
+    predicted_risk_after: float = Field(ge=0.0, le=1.0)
+    observed_risk_after: float = Field(ge=0.0, le=1.0)
+    falsification_error: float = Field(ge=0.0, le=1.0)
+    sigma_est_scale: float = Field(default=1.0, ge=0.5, le=3.0)
+    cbf_certified: bool = True
+    summary: str = ""
+    timestamp: str = ""
+
+
+class LiveApplyFixRequest(BaseModel):
+    """Apply either the standard correlation AI recommendation (foil), CausalTwin CBF fix, or LOTO approval."""
+
+    strategy: Literal["foil", "causal", "loto_approve"]
     factory_id: str | None = None
 
 
 class LiveApplyFixResponse(BaseModel):
     """Outcome of applying a fix strategy onto the running live enterprise simulator."""
 
-    strategy: Literal["foil", "causal"]
+    strategy: Literal["foil", "causal", "loto_approve"]
     factory_id: str
     applied_interventions: dict[str, float] = Field(default_factory=dict)
     physically_actuatable: bool = True
@@ -733,13 +786,16 @@ class LiveApplyFixResponse(BaseModel):
     risk_after: float = Field(ge=0.0, le=1.0)
     overall_risk_after: float = Field(ge=0.0, le=1.0)
     summary: str
+    ramp_steps: int = Field(default=0, ge=0)
+    awaiting_loto_assets: list[str] = Field(default_factory=list)
+    episode_record: EpisodeRecord | None = None
 
 
 class AutonomousIncidentReport(BaseModel):
     """Autonomous monitoring incident emitted when the live agent detects and diagnoses a fault."""
 
     incident_id: str
-    status: Literal["DETECTED", "DIAGNOSED", "FOIL_TESTED", "REMEDIATED"]
+    status: Literal["DETECTED", "DIAGNOSED", "FOIL_TESTED", "REMEDIATED", "AWAITING_LOTO"]
     detected_at_tick: int = Field(ge=0)
     detection_latency_ticks: int | None = None
     triggered_by: Literal["failure_risk", "causal_tcn_onnx"] = "failure_risk"
@@ -757,15 +813,20 @@ class AutonomousIncidentReport(BaseModel):
     summary: str = ""
     citations: list[RagCitation] = Field(default_factory=list)
     timestamp: str = ""
+    blackboard_trace: list[BlackboardMessage] = Field(default_factory=list)
+    cbf_certified: bool = True
+    min_cbf_margin: float | None = None
+    llm_synthesis: str = ""
+    episode_record: EpisodeRecord | None = None
 
 
 class LiveEnterpriseTick(BaseModel):
-    """Live autonomous monitor tick with calibrated CausalTCN scores, chaos state, and incidents."""
+    """Live autonomous monitor tick with calibrated CausalTCN scores, SHS state, and incidents."""
 
     enterprise_id: str
     live_tick: int = Field(ge=0)
     overall_risk: float = Field(ge=0.0, le=1.0)
-    agent_state: Literal["MONITORING", "ANOMALY_DETECTED", "DIAGNOSING", "ACTION_READY", "RESOLVED"]
+    agent_state: Literal["MONITORING", "ANOMALY_DETECTED", "DIAGNOSING", "ACTION_READY", "AWAITING_LOTO", "RESOLVED"]
     tcn_scores: dict[str, float] = Field(default_factory=dict)
     systems: dict[str, TelemetryTick]
     chaos_state: ChaosFaultState
@@ -773,3 +834,51 @@ class LiveEnterpriseTick(BaseModel):
     incident_log: list[AutonomousIncidentReport] = Field(default_factory=list)
     autonomy_mode: Literal["supervised", "autopilot"] = "supervised"
     spontaneous_shocks: bool = False
+    agent_states: dict[str, str] = Field(default_factory=dict)
+    awaiting_loto_assets: dict[str, list[str]] = Field(default_factory=dict)
+    wear_levels: dict[str, dict[str, float]] = Field(default_factory=dict)
+    regime_modes: dict[str, str] = Field(default_factory=dict)
+    episode_ledger: list[EpisodeRecord] = Field(default_factory=list)
+    active_ramp_progress: dict[str, float] = Field(default_factory=dict)
+
+
+class StressTestRequest(BaseModel):
+    """Bounded Monte Carlo falsification stress-test request (strictly capped for single-worker safety)."""
+
+    n_trials: int = Field(default=10, ge=1, le=25)
+    horizon_ticks: int = Field(default=20, ge=5, le=40)
+    seed: int = Field(default=42, ge=0, le=1_000_000)
+
+
+class StressTestTrialSummary(BaseModel):
+    """Per-trial falsification outcome comparing CausalTwin DT-CBF vs. Foil and Placebo baselines."""
+
+    trial_index: int
+    fault_factories: list[str]
+    fault_mechanism: str
+    baseline_peak_risk: float = Field(ge=0.0, le=1.0)
+    causal_cbf_risk: float = Field(ge=0.0, le=1.0)
+    foil_risk: float = Field(ge=0.0, le=1.0)
+    placebo_risk: float = Field(ge=0.0, le=1.0)
+    cbf_certified: bool = True
+    root_recall_hit: bool = True
+
+
+class StressTestResponse(BaseModel):
+    """Aggregated Monte Carlo falsification benchmark under nonlinear SHS dynamics."""
+
+    enterprise_id: str
+    n_trials: int
+    horizon_ticks: int
+    seed: int
+    causal_mean_risk_reduction_pct: float
+    foil_mean_risk_reduction_pct: float
+    placebo_mean_risk_reduction_pct: float
+    cbf_certification_rate_pct: float
+    root_recall_pct: float
+    elapsed_ms: float
+    trials: list[StressTestTrialSummary] = Field(default_factory=list)
+
+
+EnterpriseStressTestRequest = StressTestRequest
+EnterpriseStressTestResponse = StressTestResponse

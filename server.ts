@@ -18,8 +18,11 @@ import type {
   FactoryAnalysisReport,
   FactoryManifest,
   LiveApplyFixRequest,
+  LiveAutonomyRequest,
   LiveIngestRequest,
+  LiveStochasticRequest,
   PidImportResponse,
+  StressTestRequest,
   TelemetryTick,
   WhatIfRequest,
   WorkOrderExportRequest,
@@ -28,6 +31,7 @@ import {
   LagAlignedInvertibleSCM,
   checkSafetyViolations,
   clip,
+  computeCbfMargins,
   computeCrossFactoryCascades,
   computeNoisyOrRisk,
   discoverCausalDag,
@@ -51,6 +55,7 @@ import {
   answerCopilotQuery,
   buildWorkOrder,
   getSharedRagEngine,
+  runBoundedStressTest,
   runFactoryAnalysis,
 } from "./server/ragAndAgent";
 
@@ -67,6 +72,7 @@ interface SessionContext {
   scms: Map<string, LagAlignedInvertibleSCM>;
   reports: Map<string, FactoryAnalysisReport>;
   ragEngine: HybridRagEngine;
+  stressTestRunning: boolean;
   tokenTotals: {
     requests: number;
     prompt_tokens: number;
@@ -110,6 +116,7 @@ function getOrCreateSession(req: Request, res: Response): SessionContext {
       scms: new Map(),
       reports: new Map(),
       ragEngine: getSharedRagEngine().forkForSession(),
+      stressTestRunning: false,
       tokenTotals: { requests: 0, prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, estimated_cost_usd: 0 },
     };
     SESSIONS.set(rawSid, ctx);
@@ -260,7 +267,7 @@ app.get("/api/health", (_req, res) => {
   const rssMb = Number((process.memoryUsage().rss / (1024 * 1024)).toFixed(2));
   res.json({
     status: "ok",
-    version: "3.3.0-node",
+    version: "4.0.0-node",
     process_rss_mb: rssMb,
     active_sessions: SESSIONS.size,
     bundled_factories: listBundledFactories().map((f) => f.factory_id),
@@ -636,6 +643,7 @@ app.post("/api/what-if", (req, res) => {
     const baseY = ym && factualRow[ym] !== undefined ? Number(factualRow[ym].toFixed(4)) : null;
     const predY = ym && cfState[ym] !== undefined ? Number(cfState[ym].toFixed(4)) : null;
 
+    const cbf = computeCbfMargins(cfState, loaded.manifest);
     res.json({
       interventions: Object.fromEntries(
         Object.entries(body.interventions ?? {}).map(([k, v]) => [k, Number(Number(v).toFixed(4))])
@@ -647,6 +655,10 @@ app.post("/api/what-if", (req, res) => {
       predicted_yield: predY,
       predicted_state: Object.fromEntries(Object.entries(cfState).map(([k, v]) => [k, Number(v.toFixed(4))])),
       safety_violations: checkSafetyViolations(cfState, loaded.manifest),
+      cbf_certified: Object.values(cbf.margins).every((m) => m.certified),
+      min_cbf_margin: cbf.minMargin,
+      cbf_warnings: cbf.warnings,
+      cbf_margins: cbf.margins,
     });
   } catch (err) {
     sendError(res, err);
@@ -1054,13 +1066,20 @@ app.get("/api/enterprises/:enterpriseId/live-monitor", (req, res) => {
 
     let sent = 0;
     let closed = false;
-    req.on("close", () => {
-      closed = true;
-    });
+    let timer: ReturnType<typeof setTimeout> | null = null;
 
-    const timer = setInterval(() => {
+    const cleanup = () => {
+      closed = true;
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    };
+    req.on("close", cleanup);
+
+    const pumpTick = () => {
       if (closed || sim.activeStreamId !== myStreamId) {
-        clearInterval(timer);
+        cleanup();
         return;
       }
 
@@ -1071,39 +1090,8 @@ app.get("/api/enterprises/:enterpriseId/live-monitor", (req, res) => {
         sim.agentState = "DIAGNOSING";
         sim.diagnosisInFlight = true;
         try {
-          const systemReports: Record<string, FactoryAnalysisReport> = {};
-          for (const fid of sim.enterprise.factory_ids) {
-            systemReports[fid] = runFactoryAnalysis(
-              sim.manifests[fid],
-              sim.referenceWindows[fid],
-              tickObj.live_tick,
-              ctx.ragEngine,
-              liveRows[fid]
-            ).report;
-          }
-          const overallRisk = computeNoisyOrRisk(
-            Object.fromEntries(Object.entries(systemReports).map(([fid, r]) => [fid, r.factual_failure_risk]))
-          );
-          const { activeCascades, primaryFactoryId, primaryAssetId } = computeCrossFactoryCascades(
-            sim.enterprise,
-            systemReports
-          );
-          const entReport: EnterpriseAnalysisReport = {
-            enterprise_id: sim.enterprise.enterprise_id,
-            tick_index: tickObj.live_tick,
-            overall_risk: overallRisk,
-            primary_root_factory_id: primaryFactoryId,
-            primary_root_asset_id: primaryAssetId,
-            system_reports: systemReports,
-            inter_system_links: sim.enterprise.inter_system_links,
-            active_cascades: activeCascades,
-          };
-          const inc = sim.recordAutonomousDiagnosis(
-            epochSnap,
-            tickObj.live_tick,
-            tickObj.overall_risk >= 0.35 ? "failure_risk" : "causal_tcn_onnx",
-            entReport
-          );
+          const trigBy = tickObj.overall_risk >= 0.35 ? "failure_risk" : "causal_tcn_onnx";
+          const inc = sim.runBlackboardDiagnosis(ctx.ragEngine, liveRows, tickObj.live_tick, epochSnap, trigBy);
           if (inc && !closed) {
             res.write(`event: incident\ndata: ${JSON.stringify(inc)}\n\n`);
             payloadTick = sim.currentSnapshot();
@@ -1122,13 +1110,19 @@ app.get("/api/enterprises/:enterpriseId/live-monitor", (req, res) => {
 
       sent += 1;
       if (sent >= maxTicks) {
-        clearInterval(timer);
         if (!closed) {
           res.write('event: done\ndata: {"reason":"completed"}\n\n');
           res.end();
         }
+        cleanup();
+        return;
       }
-    }, intervalMs);
+      if (!closed) {
+        timer = setTimeout(pumpTick, intervalMs);
+      }
+    };
+
+    timer = setTimeout(pumpTick, 20);
   } catch (err) {
     sendError(res, err);
   }
@@ -1156,11 +1150,45 @@ app.post("/api/enterprises/:enterpriseId/chaos/clear", (req, res) => {
   }
 });
 
+app.post("/api/enterprises/:enterpriseId/live/autonomy", (req, res) => {
+  try {
+    const ctx = getOrCreateSession(req, res);
+    const sim = ensureLiveSimulator(ctx, req.params.enterpriseId);
+    const body = (req.body ?? {}) as Partial<LiveAutonomyRequest>;
+    if (body.autonomy_mode !== "supervised" && body.autonomy_mode !== "autopilot") {
+      res.status(422).json({ detail: "autonomy_mode must be 'supervised' or 'autopilot'." });
+      return;
+    }
+    res.json(sim.setAutonomyMode(body.autonomy_mode));
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
+app.post("/api/enterprises/:enterpriseId/live/stochastic", (req, res) => {
+  try {
+    const ctx = getOrCreateSession(req, res);
+    const sim = ensureLiveSimulator(ctx, req.params.enterpriseId);
+    const body = (req.body ?? {}) as Partial<LiveStochasticRequest>;
+    if (typeof body.spontaneous_shocks !== "boolean") {
+      res.status(422).json({ detail: "spontaneous_shocks must be a boolean." });
+      return;
+    }
+    res.json(sim.setSpontaneousShocks(body.spontaneous_shocks));
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
 app.post("/api/enterprises/:enterpriseId/live/apply-fix", (req, res) => {
   try {
     const ctx = getOrCreateSession(req, res);
     const sim = ensureLiveSimulator(ctx, req.params.enterpriseId);
     const body = req.body as LiveApplyFixRequest;
+    if (body.strategy !== "foil" && body.strategy !== "causal" && body.strategy !== "loto_approve") {
+      res.status(422).json({ detail: "strategy must be 'foil', 'causal', or 'loto_approve'." });
+      return;
+    }
     res.json(sim.applyFix(body.strategy, body.factory_id));
   } catch (err) {
     const detail = err instanceof Error ? err.message : "Apply fix failed.";
@@ -1177,6 +1205,34 @@ app.post("/api/enterprises/:enterpriseId/ingest", (req, res) => {
   } catch (err) {
     const detail = err instanceof Error ? err.message : "Ingest failed.";
     res.status(422).json({ detail });
+  }
+});
+
+app.post("/api/enterprises/:enterpriseId/stress-test", (req, res) => {
+  const ctx = getOrCreateSession(req, res);
+  if (ctx.stressTestRunning) {
+    res.status(429).json({ detail: "A stress-test is already running for this session." });
+    return;
+  }
+  ctx.stressTestRunning = true;
+  try {
+    const ent = ensureEnterpriseLoaded(ctx, req.params.enterpriseId);
+    const body = (req.body ?? {}) as StressTestRequest;
+    if (body.n_trials !== undefined && (body.n_trials < 1 || body.n_trials > 25)) {
+      res.status(422).json({ detail: "n_trials must be between 1 and 25." });
+      return;
+    }
+    if (body.horizon_ticks !== undefined && (body.horizon_ticks < 5 || body.horizon_ticks > 40)) {
+      res.status(422).json({ detail: "horizon_ticks must be between 5 and 40." });
+      return;
+    }
+    const loadedMap: Record<string, LoadedFactory> = {};
+    for (const fid of ent.factory_ids) loadedMap[fid] = ensureFactoryLoaded(ctx, fid).loaded;
+    res.json(runBoundedStressTest(ent, loadedMap, body));
+  } catch (err) {
+    sendError(res, err);
+  } finally {
+    ctx.stressTestRunning = false;
   }
 });
 

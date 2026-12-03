@@ -52,14 +52,18 @@ function clampPct(val: number, min: number, max: number): number {
 
 function buildSparklinePoints(values: number[], width: number, height: number): string {
   if (values.length === 0) return "";
-  if (values.length === 1) return `0,${height / 2} ${width},${height / 2}`;
+  const padX = 3;
+  const padY = 5;
+  const innerW = Math.max(1, width - padX * 2);
+  const innerH = Math.max(1, height - padY * 2);
+  if (values.length === 1) return `${padX},${height / 2} ${width - padX},${height / 2}`;
   const lo = Math.min(...values);
   const hi = Math.max(...values);
   const span = Math.max(1e-6, hi - lo);
   return values
     .map((v, i) => {
-      const x = (i / (values.length - 1)) * width;
-      const y = height - 4 - ((v - lo) / span) * (height - 8);
+      const x = padX + (i / (values.length - 1)) * innerW;
+      const y = height - padY - ((v - lo) / span) * innerH;
       return `${x.toFixed(1)},${y.toFixed(1)}`;
     })
     .join(" ");
@@ -183,15 +187,17 @@ export function AssetInspector({
             <span className="label-muted">Trend</span>
             <svg
               className="faceplate-spark"
-              width="120"
+              width="100%"
               height="32"
               viewBox="0 0 120 32"
+              preserveAspectRatio="none"
               aria-label={`Recent trend for ${asset.label}`}
             >
               <polyline
                 fill="none"
                 stroke={isOverLimit || rootCause ? "var(--color-accent)" : "var(--color-accent-2)"}
                 strokeWidth="1.75"
+                vectorEffect="non-scaling-stroke"
                 points={sparkPoints}
               />
             </svg>
@@ -231,6 +237,37 @@ export function AssetInspector({
               : `Max ${asset.bounds.max}`}
           </span>
         </div>
+
+        {(serverWhatIfResult?.cbf_margins || report?.cbf_margins) && (() => {
+          const margins = serverWhatIfResult?.cbf_margins ?? report?.cbf_margins ?? {};
+          const assetMargin = margins[asset.id] ?? null;
+          const cbfOk = assetMargin
+            ? assetMargin.certified
+            : (serverWhatIfResult?.cbf_certified ?? report?.cbf_certified ?? true);
+          const minMargin = serverWhatIfResult?.min_cbf_margin ?? report?.min_cbf_margin ?? null;
+          if (!assetMargin && minMargin === null) return null;
+          return (
+            <div className="cbf-strip" aria-label="DT-CBF safety barrier margin">
+              <div className="ruled-row__top">
+                <span className={`chip ${cbfOk ? "chip--ok" : "chip--warn"}`}>
+                  {cbfOk ? "DT-CBF Certified" : "DT-CBF Warning"}
+                </span>
+                <span className="label-muted measure">
+                  {assetMargin
+                    ? `Headroom ${assetMargin.headroom_pct.toFixed(1)}% (h=${assetMargin.h_now.toFixed(2)})`
+                    : minMargin !== null
+                      ? `Min barrier ${minMargin.toFixed(2)}`
+                      : ""}
+                </span>
+              </div>
+              {assetMargin && assetMargin.slew_max > 0 && (
+                <span className="label-muted measure">
+                  Max safe slew: {assetMargin.slew_max.toFixed(2)} {asset.unit}/tick
+                </span>
+              )}
+            </div>
+          );
+        })()}
       </div>
 
       {canControl && (

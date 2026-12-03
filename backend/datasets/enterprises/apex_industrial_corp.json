@@ -1,19 +1,21 @@
 {
   "enterprise_id": "apex_industrial_corp",
   "enterprise_name": "Apex Industrial Corp",
-  "industry": "Integrated Power, Chemical & Precision Assembly",
-  "description": "End-to-end 4-factory production chain connecting Power & Steam Utilities and Cooling Water into Chemical Processing and Precision Assembly.",
+  "industry": "Integrated Power, Chemical, Assembly & Robotics",
+  "description": "End-to-end 5-factory production chain connecting Power & Steam Utilities and Cooling Water into Chemical Processing, Precision Assembly, and a downstream 6-Axis Robotics Cell.",
   "factory_ids": [
     "apex_utilities",
     "skab_water_loop",
     "apex_chemical",
-    "multistage_line"
+    "multistage_line",
+    "apex_robotics_cell"
   ],
   "factory_roles": {
     "apex_utilities": "Power & Steam Utilities",
     "skab_water_loop": "Cooling & Water Loop",
     "apex_chemical": "Chemical Processing",
-    "multistage_line": "Assembly & Packaging"
+    "multistage_line": "Assembly & Packaging",
+    "apex_robotics_cell": "6-Axis Robotics Cell"
   },
   "tick_offsets": {
     "skab_water_loop": 353
@@ -72,6 +74,28 @@
       "target_asset_id": "Inlet_Flow_Rate",
       "coupling_type": "mass_flow",
       "gain": 0.55,
+      "lag_ticks": 1
+    },
+    {
+      "link_id": "link_power_to_robotics",
+      "label": "400V Servo Bus Feed",
+      "source_factory_id": "apex_utilities",
+      "source_asset_id": "Turbine_Power_MW",
+      "target_factory_id": "apex_robotics_cell",
+      "target_asset_id": "Servo_Bus_Voltage",
+      "coupling_type": "electrical",
+      "gain": 0.55,
+      "lag_ticks": 1
+    },
+    {
+      "link_id": "link_assembly_to_robotics",
+      "label": "Line Takt Speed Sync",
+      "source_factory_id": "multistage_line",
+      "source_asset_id": "Production_Yield",
+      "target_factory_id": "apex_robotics_cell",
+      "target_asset_id": "Cycle_Speed_Override",
+      "coupling_type": "control_signal",
+      "gain": 0.40,
       "lag_ticks": 1
     }
   ]

@@ -592,3 +592,19 @@ export function evaluateScmSnapshot(
   return cf;
 }
 ```
+
+---
+
+## 6. CausalTwin v4.0 Extensions (5-Plant Enterprise, DT-CBF, SHS Autonomy & Stress-Test)
+
+All v4.0 routes are implemented in parity across both `backend/main.py` (FastAPI) and `server.ts` (Express live preview) and continuously checked by `python3 scripts/verify_python_parity.py`:
+
+| Endpoint | Request Body / Params | Response Contract & Safety Guarantees |
+| :--- | :--- | :--- |
+| `POST /api/what-if` | `WhatIfRequest` | `CounterfactualResult` extended with DT-CBF fields: `cbf_certified: boolean`, `min_cbf_margin: number \| null`, `cbf_warnings: string[]`, `cbf_margins: Record<string, CbfMarginItem>`. |
+| `GET /api/enterprises/apex_industrial_corp` | `X-Session-ID` | 5-plant enterprise DAG (`apex_utilities`, `skab_water_loop`, `apex_chemical`, `multistage_line`, `apex_robotics_cell`) and 7 directed `inter_system_links`. |
+| `POST /api/enterprises/{id}/live/autonomy` | `{ "autonomy_mode": "supervised" \| "autopilot" }` | `LiveEnterpriseTick`; in `autopilot`, hardware maintenance actions pause cleanly at `agent_state = "AWAITING_LOTO"` with `awaiting_loto_assets: Record<string, string[]>`. |
+| `POST /api/enterprises/{id}/live/stochastic` | `{ "spontaneous_shocks": boolean }` | `LiveEnterpriseTick` toggling SHS spontaneous wear/shock events. |
+| `POST /api/enterprises/{id}/live/apply-fix` | `{ "strategy": "foil" \| "causal" \| "loto_approve", "factory_id"?: string \| null }` | `LiveApplyFixResponse` with `ramp_steps`, `awaiting_loto_assets`, and `episode_record` (`EpisodeRecord` with `predicted_risk_after`, `observed_risk_after`, `falsification_error`, `sigma_est_scale`). |
+| `POST /api/enterprises/{id}/stress-test` | `{ "n_trials": 3..25, "horizon_ticks": 10..40, "seed"?: number }` | `StressTestResponse` comparing DT-CBF CausalTwin vs. Correlation Foil vs. Placebo; rejects out-of-range bounds (`400`/`422`) and concurrent session stress-tests (`429`). |
+

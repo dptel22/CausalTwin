@@ -93,22 +93,66 @@ export function PidCausalSchematic({
   const [isPanning, setIsPanning] = useState<boolean>(false);
   const [sortKey, setSortKey] = useState<SortKey>("z_score");
   const [sortDesc, setSortDesc] = useState<boolean>(true);
+  const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
 
   const layout = useMemo(
     () => computePidLayout(manifest, report?.causal_graph ?? []),
     [manifest, report?.causal_graph]
   );
 
+  const causalFocusSet = useMemo(() => {
+    if (!hoveredNodeId) return null;
+    const nodeIds = new Set<string>([hoveredNodeId]);
+    const edgeKeys = new Set<string>();
+    const outAdj = new Map<string, typeof layout.edges>();
+    const inAdj = new Map<string, typeof layout.edges>();
+    for (const e of layout.edges) {
+      if (!outAdj.has(e.source)) outAdj.set(e.source, []);
+      if (!inAdj.has(e.target)) inAdj.set(e.target, []);
+      outAdj.get(e.source)!.push(e);
+      inAdj.get(e.target)!.push(e);
+    }
+    const downQueue = [hoveredNodeId];
+    const seenDown = new Set<string>([hoveredNodeId]);
+    while (downQueue.length > 0) {
+      const cur = downQueue.shift()!;
+      for (const e of outAdj.get(cur) ?? []) {
+        edgeKeys.add(e.key);
+        nodeIds.add(e.target);
+        if (!seenDown.has(e.target)) {
+          seenDown.add(e.target);
+          downQueue.push(e.target);
+        }
+      }
+    }
+    const upQueue = [hoveredNodeId];
+    const seenUp = new Set<string>([hoveredNodeId]);
+    while (upQueue.length > 0) {
+      const cur = upQueue.shift()!;
+      for (const e of inAdj.get(cur) ?? []) {
+        edgeKeys.add(e.key);
+        nodeIds.add(e.source);
+        if (!seenUp.has(e.source)) {
+          seenUp.add(e.source);
+          upQueue.push(e.source);
+        }
+      }
+    }
+    return { nodeIds, edgeKeys };
+  }, [hoveredNodeId, layout.edges]);
+
   const fitToViewport = useCallback(() => {
     const box = getViewportBox(stageWrapRef.current);
-    const pad = 48;
-    const availW = Math.max(200, box.width - pad * 2);
-    const availH = Math.max(200, box.height - pad * 2);
+    const padX = 48;
+    const padTop = 40;
+    const padBottom = 80;
+    const availW = Math.max(200, box.width - padX * 2);
+    const availH = Math.max(180, box.height - padTop - padBottom);
     const fitZoom = clampZoom(
       Math.min(1, availW / Math.max(1, layout.width), availH / Math.max(1, layout.height))
     );
     const x = (box.width - layout.width * fitZoom) / 2;
-    const y = (box.height - layout.height * fitZoom) / 2;
+    const y = padTop + (availH - layout.height * fitZoom) / 2;
     setZoom(fitZoom);
     setPan({ x: Math.round(x), y: Math.round(y) });
   }, [layout.height, layout.width]);
@@ -126,13 +170,15 @@ export function PidCausalSchematic({
     fitToViewport();
   }, [manifest.factory_id, fitToViewport]);
 
-  // Pan & zoom smoothly to a requested node without re-centering on manual zoom
+  // Pan & zoom smoothly only when a brand-new focusNodeRequest sequence arrives
+  const lastFocusSeqRef = useRef<number>(-1);
   useEffect(() => {
-    if (!focusNodeRequest) return;
+    if (!focusNodeRequest || focusNodeRequest.seq === lastFocusSeqRef.current) return;
+    lastFocusSeqRef.current = focusNodeRequest.seq;
     const target = layout.nodes.find((n) => n.id === focusNodeRequest.assetId);
     if (!target) return;
     const box = getViewportBox(stageWrapRef.current);
-    const nextZoom = Math.max(zoomRef.current, 1.0);
+    const nextZoom = Math.max(zoomRef.current, 0.92);
     const cx = target.x + target.width / 2;
     const cy = target.y + target.height / 2;
     setZoom(nextZoom);
@@ -376,6 +422,17 @@ export function PidCausalSchematic({
                   >
                     <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--color-accent-2)" />
                   </marker>
+                  <marker
+                    id="pid-arrow-fault"
+                    viewBox="0 0 10 10"
+                    refX="8"
+                    refY="5"
+                    markerWidth="6"
+                    markerHeight="6"
+                    orient="auto-start-reverse"
+                  >
+                    <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--color-accent)" />
+                  </marker>
                 </defs>
 
                 {layout.edges.map((edge) => {
@@ -384,41 +441,72 @@ export function PidCausalSchematic({
                     edge.points[Math.floor(edge.points.length / 2)] ?? { x: 0, y: 0 };
                   const isCausal = edge.causalEdge?.status === "VERIFIED_CAUSAL";
                   const isAmbiguous = edge.causalEdge?.status === "AMBIGUOUS_MEC";
+                  const isFaultWave =
+                    baselineRisk >= 0.2 &&
+                    (rootCauseIds.has(edge.source) ||
+                      Math.abs(tick?.z_scores[edge.source] ?? 0) >= 1.8);
                   const isRippling =
                     rippleActiveIds.has(edge.source) && rippleActiveIds.has(edge.target);
-                  const edgeClass = [
-                    "pid-edge",
-                    isCausal ? "pid-edge--causal" : isAmbiguous ? "pid-edge--ambiguous" : "",
-                    isRippling ? "pid-edge--ripple" : "",
+                  const isDimmed = Boolean(causalFocusSet && !causalFocusSet.edgeKeys.has(edge.key));
+                  const lagRaw = edge.causalEdge?.lag ?? 1;
+                  const lagBucket = lagRaw <= 0 ? 0 : lagRaw === 1 ? 1 : 2;
+
+                  const baseClass = [
+                    "pid-edge-base",
+                    isFaultWave && !isRippling ? "pid-edge-base--fault" : "",
+                    isCausal || isAmbiguous ? "pid-edge-base--causal" : "",
+                    isRippling ? "pid-edge-base--ripple" : "",
+                    isDimmed ? "pid-edge--dimmed" : "",
                   ]
                     .filter(Boolean)
                     .join(" ");
 
+                  const flowClass = [
+                    "pid-edge-flow",
+                    `pid-edge-flow--lag-${lagBucket}`,
+                    isRippling
+                      ? "pid-edge-flow--ripple"
+                      : isFaultWave
+                        ? "pid-edge-flow--fault"
+                        : isCausal
+                          ? "pid-edge-flow--causal"
+                          : isAmbiguous
+                            ? "pid-edge-flow--ambiguous"
+                            : "",
+                    isDimmed ? "pid-edge-flow--dimmed" : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" ");
+
+                  const markerId = isRippling
+                    ? "url(#pid-arrow-causal)"
+                    : isFaultWave
+                      ? "url(#pid-arrow-fault)"
+                      : isCausal || isAmbiguous
+                        ? "url(#pid-arrow-causal)"
+                        : "url(#pid-arrow-muted)";
+
                   return (
-                    <g key={edge.key}>
-                      <path
-                        d={d}
-                        className={edgeClass}
-                        markerEnd={
-                          isCausal || isAmbiguous
-                            ? "url(#pid-arrow-causal)"
-                            : "url(#pid-arrow-muted)"
-                        }
-                      />
+                    <g key={edge.key} data-lag={lagBucket}>
+                      <path d={d} className={baseClass} markerEnd={markerId} />
+                      <path d={d} className={flowClass} />
                       {edge.causalEdge && (
-                        <g transform={`translate(${mid.x}, ${mid.y})`}>
+                        <g
+                          transform={`translate(${mid.x}, ${mid.y})`}
+                          className={isDimmed ? "pid-edge--dimmed" : undefined}
+                        >
                           <rect
                             x="-26"
                             y="-10"
                             width="52"
                             height="18"
-                            className="pid-lag-bg"
+                            className={`pid-lag-bg ${isFaultWave && !isRippling ? "pid-lag-bg--fault" : ""}`}
                           />
                           <text
                             x="0"
                             y="3"
                             textAnchor="middle"
-                            className="pid-lag-text"
+                            className={`pid-lag-text ${isFaultWave && !isRippling ? "pid-lag-text--fault" : ""}`}
                           >
                             +{edge.causalEdge.lag} step
                           </text>
@@ -484,6 +572,9 @@ export function PidCausalSchematic({
                   const showRippleBadge = rippleActiveIds.has(asset.id);
                   const nodeOutgoing = outgoingLinks.filter((lnk) => lnk.source_asset_id === asset.id);
 
+                  const isDimmedNode = Boolean(
+                    causalFocusSet && !causalFocusSet.nodeIds.has(asset.id)
+                  );
                   const nodeClass = [
                     "pid-html-node",
                     isRoot || isOverLimit ? "pid-html-node--fault" : "",
@@ -491,6 +582,7 @@ export function PidCausalSchematic({
                     isCausalNode && !isRoot && !isTrap ? "pid-html-node--causal" : "",
                     isTrap ? "pid-html-node--trap" : "",
                     showRippleBadge ? "pid-html-node--ripple" : "",
+                    isDimmedNode ? "pid-html-node--dimmed" : "",
                   ]
                     .filter(Boolean)
                     .join(" ");
@@ -508,6 +600,10 @@ export function PidCausalSchematic({
                       role="button"
                       tabIndex={0}
                       aria-label={`${asset.label}, ${liveVal.toFixed(1)} ${asset.unit}, ${statusLabel}`}
+                      onMouseEnter={() => setHoveredNodeId(asset.id)}
+                      onMouseLeave={() => setHoveredNodeId((cur) => (cur === asset.id ? null : cur))}
+                      onFocus={() => setHoveredNodeId(asset.id)}
+                      onBlur={() => setHoveredNodeId((cur) => (cur === asset.id ? null : cur))}
                       onClick={(e) => {
                         if ((e.target as HTMLElement)?.closest("input, button")) return;
                         onSelectAsset(asset.id);
@@ -664,6 +760,31 @@ export function PidCausalSchematic({
                 })}
               </div>
             </div>
+          </div>
+
+          <div className="flow-legend hud-glass" aria-label="Causal flow lag legend">
+            <span className="flow-legend__item measure">
+              <svg className="flow-legend__line" viewBox="0 0 24 6" aria-hidden="true">
+                <line x1="0" y1="3" x2="24" y2="3" className="pid-edge-flow pid-edge-flow--causal pid-edge-flow--lag-0" />
+              </svg>
+              +0 step
+            </span>
+            <span className="flow-legend__item measure">
+              <svg className="flow-legend__line" viewBox="0 0 24 6" aria-hidden="true">
+                <line x1="0" y1="3" x2="24" y2="3" className="pid-edge-flow pid-edge-flow--causal pid-edge-flow--lag-1" />
+              </svg>
+              +1 step
+            </span>
+            <span className="flow-legend__item measure">
+              <svg className="flow-legend__line" viewBox="0 0 24 6" aria-hidden="true">
+                <line x1="0" y1="3" x2="24" y2="3" className="pid-edge-flow pid-edge-flow--causal pid-edge-flow--lag-2" />
+              </svg>
+              +2 step
+            </span>
+            <span className="flow-legend__item">
+              <span className="legend-swatch legend-swatch--fault" />
+              Fault wave
+            </span>
           </div>
 
           <div className="hud-zoom-controls hud-glass" role="group" aria-label="Zoom controls">

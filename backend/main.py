@@ -25,6 +25,10 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 
 from backend.agent import run_factory_analysis
+from backend.agent.enterprise_supervisor import (
+    run_blackboard_enterprise_diagnosis,
+    run_bounded_stress_test,
+)
 from backend.causal import (
     LagAlignedInvertibleSCM,
     compute_cross_factory_cascades,
@@ -49,7 +53,7 @@ from backend.ingestion import (
     validate_enterprise_links,
 )
 from backend.llm import answer_copilot_query, import_pid_factory
-from backend.causal.recourse_optimizer import check_safety_violations
+from backend.causal.recourse_optimizer import check_safety_violations, compute_cbf_margins
 from backend.models.schemas import (
     AnalyzeRequest,
     AttachSystemRequest,
@@ -118,6 +122,7 @@ class SessionContext:
     reports: dict[tuple[str, int, int], FactoryAnalysisReport] = field(default_factory=dict)
     data_fingerprints: dict[str, str] = field(default_factory=dict)
     token_totals: SessionTokenTotals = field(default_factory=SessionTokenTotals)
+    stress_test_lock: threading.Lock = field(default_factory=threading.Lock)
     rag_engine: HybridRagEngine = field(default_factory=lambda: get_rag_engine().fork_for_session())
 
 
@@ -771,6 +776,8 @@ def simulate_what_if(
     base_y = round(float(factual_row[ym]), 4) if ym and ym in factual_row else None
     pred_y = round(float(cf_state[ym]), 4) if ym and ym in cf_state else None
 
+    cbf_margins, min_cbf_margin, cbf_warnings = compute_cbf_margins(cf_state, loaded.manifest)
+
     return CounterfactualResult(
         interventions={k: round(float(v), 4) for k, v in req.interventions.items()},
         baseline_risk=round(base_risk, 4),
@@ -780,6 +787,10 @@ def simulate_what_if(
         predicted_yield=pred_y,
         predicted_state={k: round(float(v), 4) for k, v in cf_state.items()},
         safety_violations=check_safety_violations(cf_state, loaded.manifest),
+        cbf_certified=len(cbf_warnings) == 0,
+        min_cbf_margin=min_cbf_margin,
+        cbf_warnings=cbf_warnings,
+        cbf_margins=cbf_margins,
     )
 
 
@@ -1209,46 +1220,45 @@ async def _run_autonomous_enterprise_diagnosis(
     with sim.lock:
         sim.agent_state = "DIAGNOSING"
         sim.diagnosis_in_flight = True
-
-    async def _diag_one(fid: str) -> tuple[str, FactoryAnalysisReport]:
-        man = sim.manifests[fid]
-        ref_win = sim.reference_windows[fid]
-        row = live_rows[fid]
-        fp = f"live:{epoch_at_start}:{detected_tick}:{fid}"
-        report, _ = await asyncio.to_thread(
-            run_factory_analysis,
-            man,
-            ref_win,
-            tick_index=detected_tick,
-            rag_engine=ctx.rag_engine,
-            factual_row=row,
-            session_id=sid,
-            data_fingerprint=fp,
-            window_size=len(ref_win),
-        )
-        return fid, report
+        sigma_scales = dict(sim._sigma_est_scale)
 
     try:
-        pairs = await asyncio.gather(*(_diag_one(fid) for fid in sim.enterprise.factory_ids))
-        system_reports = dict(pairs)
-        overall_risk = compute_noisy_or_risk({fid: r.factual_failure_risk for fid, r in system_reports.items()})
-        cascades, primary_fid, primary_aid = compute_cross_factory_cascades(sim.enterprise, system_reports)
-        ent_report = EnterpriseAnalysisReport(
-            enterprise_id=sim.enterprise.enterprise_id,
-            tick_index=detected_tick,
-            overall_risk=overall_risk,
-            primary_root_factory_id=primary_fid,
-            primary_root_asset_id=primary_aid,
-            system_reports=system_reports,
-            inter_system_links=sim.enterprise.inter_system_links,
-            active_cascades=cascades,
+        (
+            ent_report,
+            blackboard_trace,
+            cbf_certified,
+            min_cbf_margin,
+            llm_synthesis,
+            graph_citations,
+        ) = await run_blackboard_enterprise_diagnosis(
+            sid=sid,
+            enterprise=sim.enterprise,
+            manifests=sim.manifests,
+            reference_windows=sim.reference_windows,
+            live_rows=live_rows,
+            rag_engine=ctx.rag_engine,
+            detected_tick=detected_tick,
+            epoch_at_start=epoch_at_start,
+            sigma_scales=sigma_scales,
         )
-        return sim.record_autonomous_diagnosis(
+        inc = sim.record_autonomous_diagnosis(
             epoch_at_start=epoch_at_start,
             detected_tick=detected_tick,
             triggered_by=triggered_by,
             ent_report=ent_report,
+            blackboard_trace=blackboard_trace,
+            cbf_certified=cbf_certified,
+            min_cbf_margin=min_cbf_margin,
+            llm_synthesis=llm_synthesis,
+            graph_citations=graph_citations,
         )
+        if inc is not None:
+            # Atomic CAS Auto-Pilot execution (bounded PLC/process ramp + LOTO human gate)
+            sim.try_autopilot_cas(epoch_at_start, inc)
+            with sim.lock:
+                if sim.latest_incident is not None:
+                    inc = sim.latest_incident.model_copy(deep=True)
+        return inc
     finally:
         with sim.lock:
             if sim.chaos_epoch == epoch_at_start:
@@ -1420,6 +1430,25 @@ def ingest_live_enterprise_readings(
         return sim.ingest_external_values(req.factory_id, req.values)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/enterprises/{enterprise_id}/stress-test", response_model=EnterpriseStressTestResponse)
+async def run_enterprise_stress_test(
+    enterprise_id: str,
+    req: EnterpriseStressTestRequest,
+    response: Response,
+    x_session_id: str | None = Header(default=None, alias="X-Session-ID"),
+) -> EnterpriseStressTestResponse:
+    """Run bounded Monte Carlo falsification benchmark serialized per session (Semaphore(1))."""
+    _, ctx = _get_or_create_session(x_session_id, response)
+    if not ctx.stress_test_lock.acquire(blocking=False):
+        raise HTTPException(status_code=429, detail="A stress-test is already running for this session.")
+    try:
+        ent = await asyncio.to_thread(_ensure_enterprise_loaded, ctx, enterprise_id)
+        loaded_map = {fid: _ensure_factory_loaded(ctx, fid)[0] for fid in ent.factory_ids}
+        return await asyncio.to_thread(run_bounded_stress_test, ent, loaded_map, req)
+    finally:
+        ctx.stress_test_lock.release()
 
 
 _FRONTEND_DIST = (settings.base_dir / "frontend" / "dist").resolve()

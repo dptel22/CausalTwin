@@ -47,3 +47,17 @@ To keep **Backend Agent** and **Frontend Agent** focused during parallel executi
 - **`gemini-api-*`, `ai-sdk`, `chat-sdk`, `vercel-agent`, `vercel-sandbox`:** Superseded by our direct **OpenAI-compatible Meta Llama API** (`$147` credits, `Llama-4-Maverick-17B-128E-Instruct-FP8` + `Llama-3.3-8B/70B-Instruct`) + **Colab T4 QLoRA `Llama-3.2-3B-Instruct`**.
 - **`transformers-js`:** Browser slider evaluation targets `<0.2 ms` (`M5`) via deterministic TypeScript `evaluateScmSnapshot()` (`<= 4e-07` Python parity verified in `M4`); running browser WebGPU transformers would consume RAM for zero accuracy gain.
 - **`reverse-engineer-anything`, `tutor`, `tutor-setup`, `rederive`, `learn-from-code`, `vault-*`:** Educational/reverse-engineering workflows outside product delivery.
+
+---
+
+## 4. Permanent Project Verification Skills & Automated Harness (`v4.0`)
+
+For all ongoing code review, regression triage, and bug-fixing sessions, pair the domain verification playbooks in [`docs/verification/`](verification/README.md) with the single-command automated runner:
+
+| Verification Skill | Command / Gate | Primary Coverage |
+| :--- | :--- | :--- |
+| [SKILL_01_CAUSAL_MATH_AND_DT_CBF.md](verification/SKILL_01_CAUSAL_MATH_AND_DT_CBF.md) | `npm run test` (Gate 4) | `ScmSnapshot` `< 1e-4` parity, DT-CBF barrier margins, slew limits, healthy restraint (`< 0.15`), honest Foil |
+| [SKILL_02_AGENTS_SHS_AND_RAG.md](verification/SKILL_02_AGENTS_SHS_AND_RAG.md) | `npm run verify:live` (Gate 7) | 5-plant enterprise (7 tie-lines), Wave 1/2/3 Blackboard, SHS `Auto-Pilot` / `AWAITING_LOTO`, Stress-Test bounds, `0%` cross-tenant RAG leak |
+| [SKILL_03_API_PARITY_AND_SECURITY.md](verification/SKILL_03_API_PARITY_AND_SECURITY.md) | `python3 scripts/verify_python_parity.py` (Gate 1) | Stdlib Python `py_compile`, FastAPI ↔ Express AST route & Pydantic schema parity, upload/CSV caps, XSS & secret hygiene |
+| [SKILL_04_UI_HALLMARK_2D_AND_3D.md](verification/SKILL_04_UI_HALLMARK_2D_AND_3D.md) | `npm run verify` (Gates 2, 5, 6) + `playwright-cli` | Hallmark `Rim: night` CSS tokens, lag-paced `+0/+1/+2` flows, sparkline bounds, lazy `three-vendor` isolation, 3D WebGL disposal & mobile layout |
+

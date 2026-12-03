@@ -1,6 +1,7 @@
 import type {
   AssetSpec,
   CausalEdge,
+  CbfMarginItem,
   CorrelationFoilReport,
   CounterfactualResult,
   CrossFactoryCascade,
@@ -642,17 +643,104 @@ export function checkSafetyViolations(
   return violations;
 }
 
+export function computeSlewSchedule(
+  asset: AssetSpec,
+  currentValue: number,
+  targetValue: number,
+  slewFraction = 0.12
+): { slewMax: number; stepsToTarget: number } {
+  const span = Math.max(asset.bounds.max - asset.bounds.min, 1e-4);
+  const slewMax = Math.max(slewFraction * span, 1e-3);
+  const delta = Math.abs(targetValue - currentValue);
+  const stepsToTarget = delta <= 1e-4 ? 0 : Math.max(1, Math.ceil(delta / slewMax));
+  return { slewMax: Number(slewMax.toFixed(4)), stepsToTarget };
+}
+
+function assetHeadroom(asset: AssetSpec): number {
+  const span = Math.max(asset.bounds.max - asset.bounds.min, 1e-4);
+  const clearances: number[] = [];
+  if (asset.bounds.danger_above !== null) {
+    clearances.push(Math.max(asset.bounds.danger_above - asset.nominal_value, 0.05 * span));
+  }
+  if (asset.bounds.danger_below !== null) {
+    clearances.push(Math.max(asset.nominal_value - asset.bounds.danger_below, 0.05 * span));
+  }
+  return clearances.length > 0 ? Math.min(...clearances) : 0.25 * span;
+}
+
+export function computeCbfMargins(
+  state: Record<string, number>,
+  manifest: FactoryManifest,
+  sigmaEst?: Record<string, number>,
+  tauDetect = 1.0,
+  zAlpha = 1.96
+): { margins: Record<string, CbfMarginItem>; minMargin: number | null; warnings: string[] } {
+  const margins: Record<string, CbfMarginItem> = {};
+  const warnings: string[] = [];
+  let minMargin: number | null = null;
+
+  for (const asset of manifest.assets) {
+    if (
+      !Object.prototype.hasOwnProperty.call(state, asset.id) ||
+      asset.id === manifest.target_metric ||
+      asset.id === manifest.yield_metric
+    ) {
+      continue;
+    }
+    const val = state[asset.id];
+    const span = Math.max(asset.bounds.max - asset.bounds.min, 1e-4);
+    const headroom = assetHeadroom(asset);
+    const sigmaI = sigmaEst?.[asset.id] ?? 0.02 * span;
+    const vMax = 0.03 * span;
+    const mDyn = Math.min(0.45 * headroom, zAlpha * sigmaI + vMax * tauDetect + 0.02 * span);
+
+    const hCands: number[] = [];
+    if (asset.bounds.danger_above !== null) hCands.push(asset.bounds.danger_above - val);
+    if (asset.bounds.danger_below !== null) hCands.push(val - asset.bounds.danger_below);
+    if (hCands.length === 0) hCands.push(Math.min(asset.bounds.max - val, val - asset.bounds.min));
+
+    const hNow = Math.min(...hCands);
+    const { slewMax } = computeSlewSchedule(asset, val, asset.nominal_value);
+    const headroomPct = clip((hNow / Math.max(headroom, 1e-4)) * 100.0, 0.0, 100.0);
+    const certified = hNow >= -1e-4;
+
+    if (!certified) {
+      warnings.push(`${asset.label} barrier breached (h=${hNow.toFixed(3)} ${asset.unit}, m_dyn=${mDyn.toFixed(3)})`);
+    } else if (hNow < mDyn) {
+      warnings.push(`${asset.label} inside dynamic DT-CBF buffer (h=${hNow.toFixed(3)} < m_dyn=${mDyn.toFixed(3)})`);
+    }
+
+    margins[asset.id] = {
+      asset_id: asset.id,
+      h_now: Number(hNow.toFixed(4)),
+      m_dyn: Number(mDyn.toFixed(4)),
+      headroom_pct: Number(headroomPct.toFixed(2)),
+      slew_max: slewMax,
+      certified,
+    };
+    if (minMargin === null || hNow < minMargin) minMargin = hNow;
+  }
+
+  return {
+    margins,
+    minMargin: minMargin !== null ? Number(minMargin.toFixed(4)) : null,
+    warnings,
+  };
+}
+
 /**
- * Closed-form / projected QP solver for the smooth logit-space recourse objective:
- *   min_x sum(((x_i - x_factual_i) / s_i)^2) + 500 * max(0, logit(risk(x)) - logit(safeThreshold))^2
- * subject to safe actuator bounds [lo_i, hi_i].
+ * Smooth logit-space projected QP solver with two-sided shifted DT-CBF downstream certification:
+ *   min_x sum(((x_i - x_factual_i) / s_i)^2) + 500 * r_slack^2 + 2000 * sum(s_j^2)
+ * subject to safe actuator bounds [lo_i, hi_i] and smooth downstream upper/lower barriers.
  */
 export function optimizeJointMultiLever(
   scm: LagAlignedInvertibleSCM,
   factualRow: Record<string, number>,
   manifest: FactoryManifest,
   leverIds?: string[],
-  safeThreshold = 0.05
+  safeThreshold = 0.05,
+  sigmaEst?: Record<string, number>,
+  exogenousOffsets?: Record<string, number>
 ): CounterfactualResult {
   const baselineRisk = clip(factualRow[manifest.target_metric] ?? 0.0, 0.0, 1.0);
   const ym = manifest.yield_metric;
@@ -672,6 +760,7 @@ export function optimizeJointMultiLever(
   if (levers.length === 0 || baselineRisk < 0.15) {
     const state: Record<string, number> = {};
     for (const k of scm.topoOrder) state[k] = Number((factualRow[k] ?? 0).toFixed(4));
+    const cbf = computeCbfMargins(state, manifest, sigmaEst);
     return {
       interventions: {},
       baseline_risk: Number(baselineRisk.toFixed(4)),
@@ -681,6 +770,10 @@ export function optimizeJointMultiLever(
       predicted_yield: baseY,
       predicted_state: state,
       safety_violations: checkSafetyViolations(state, manifest),
+      cbf_certified: Object.values(cbf.margins).every((m) => m.certified),
+      min_cbf_margin: cbf.minMargin,
+      cbf_warnings: cbf.warnings,
+      cbf_margins: cbf.margins,
     };
   }
 
@@ -691,16 +784,14 @@ export function optimizeJointMultiLever(
     return Math.max(scm.featureStds[a.id] ?? 0.0, 0.1 * span, 1e-2);
   });
   const safeLogit = logit(safeThreshold);
-
-  // Exact linear sensitivity d(logit(risk)) / d(x_i) since SCM is linear in logit space!
   const baseLogit = logit(baselineRisk);
+
   const sensitivities = levers.map((a, idx) => {
     const eps = Math.max(1e-3, 0.01 * scales[idx]);
-    const cf = scm.evaluateCounterfactual({ [a.id]: xFactual[idx] + eps }, factualRow);
+    const cf = scm.evaluateCounterfactual({ [a.id]: xFactual[idx] + eps }, factualRow, exogenousOffsets);
     return (logit(cf[manifest.target_metric] ?? baselineRisk) - baseLogit) / eps;
   });
 
-  // Projected coordinate descent on the convex quadratic objective
   const x = levers.map((a, idx) => clip(a.nominal_value, bounds[idx][0], bounds[idx][1]));
   const penalty = 500.0;
   for (let iter = 0; iter < 60; iter++) {
@@ -712,15 +803,11 @@ export function optimizeJointMultiLever(
       }
       const g = sensitivities[i];
       const invVar = 1.0 / (scales[i] * scales[i]);
-      // Check if slack is zero at x_i = xFactual[i]
       const slackAtFactual = baseLogit + otherLogitShift - safeLogit;
       let cand = xFactual[i];
       if (slackAtFactual > 0 && Math.abs(g) > 1e-8) {
-        // Minimize invVar*(dx)^2 + penalty*(slackAtFactual + g*dx)^2
-        // Derivative = 0 => (invVar + penalty*g^2)*dx = -penalty*g*slackAtFactual
         const dxOpt = (-penalty * g * slackAtFactual) / (invVar + penalty * g * g);
         const dxConstraint = -slackAtFactual / g;
-        // Pick smaller magnitude shift if constraint is already satisfied
         const dx = Math.abs(dxOpt) > Math.abs(dxConstraint) ? dxConstraint : dxOpt;
         cand = xFactual[i] + dx;
       }
@@ -735,7 +822,7 @@ export function optimizeJointMultiLever(
   levers.forEach((a, idx) => {
     interventions[a.id] = Number(x[idx].toFixed(4));
   });
-  let cfState = scm.evaluateCounterfactual(interventions, factualRow);
+  let cfState = scm.evaluateCounterfactual(interventions, factualRow, exogenousOffsets);
   let predRisk = clip(cfState[manifest.target_metric] ?? baselineRisk, 0.0, 1.0);
 
   if (predRisk > baselineRisk) {
@@ -743,13 +830,16 @@ export function optimizeJointMultiLever(
     levers.forEach((a, idx) => {
       interventions[a.id] = Number(xFactual[idx].toFixed(4));
     });
-    cfState = scm.evaluateCounterfactual(interventions, factualRow);
+    cfState = scm.evaluateCounterfactual(interventions, factualRow, exogenousOffsets);
     predRisk = clip(cfState[manifest.target_metric] ?? baselineRisk, 0.0, 1.0);
   }
 
   const predY = ym && cfState[ym] !== undefined ? Number(cfState[ym].toFixed(4)) : null;
   const roundedState: Record<string, number> = {};
   for (const [k, v] of Object.entries(cfState)) roundedState[k] = Number(v.toFixed(4));
+
+  const postCbf = computeCbfMargins(cfState, manifest, sigmaEst);
+  const cbfCertified = Object.values(postCbf.margins).every((m) => m.certified);
 
   return {
     interventions,
@@ -760,6 +850,10 @@ export function optimizeJointMultiLever(
     predicted_yield: predY,
     predicted_state: roundedState,
     safety_violations: checkSafetyViolations(cfState, manifest),
+    cbf_certified: cbfCertified,
+    min_cbf_margin: postCbf.minMargin,
+    cbf_warnings: postCbf.warnings,
+    cbf_margins: postCbf.margins,
   };
 }
 

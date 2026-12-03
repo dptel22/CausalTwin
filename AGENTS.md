@@ -109,7 +109,11 @@ npx tsc --noEmit
    - Preserve `_SAFE_ID_RE`, upload limits (`15 MB` CSV/SOP, `1 MB` JSON, `10 MB` P&ID image), and `[M4B]` CSV dimension limits (`MAX_CSV_ROWS = 50_000`, `MAX_CSV_COLS = 64`).
 6. **Deterministic Math & Prose Firewall (`backend/llm/`):**
    - LLMs (`Meta Llama API` or distilled `Q4_K_M` GGUF) NEVER invent causal edges, modify `SLSQP` setpoints, or invent `(doc_name, page_number)` SOP citations. Always overwrite or strip unverified outputs (`firewall_corrected`) and guarantee deterministic fallback when offline.
-7. **No Three.js / WebGL in M5 (`frontend/`):**
-   - Build the UI strictly as a **Hallmark `Rim: night` 2D Interactive P&ID Causal Schematic** (SVG + HTML + client-side `dagre` layout across `/`, `/app`, `/about`). Zero `three`, `@react-three/fiber`, or GLB dependencies.
+7. **Hallmark `Rim: night` 2D P&ID Default & Lazy 3D Physical Twin (`frontend/`):**
+   - Keep the default `/` and `/app` experience strictly as the **Hallmark `Rim: night` 2D Interactive P&ID Causal Schematic** (SVG + HTML + client-side `dagre` layout with lag-paced `+0 / +1 / +2` directional flows).
+   - In `v4.0`, the optional `3D Twin` (`FactoryTwin3D.tsx`) uses raw `three` split into an isolated `three-vendor` Vite chunk that MUST load lazily only when the user clicks `3D Twin` (zero Three.js bytes on `/` or 2D `/app`; zero `@react-three/fiber` or GLB dependencies; full `.dispose()` cleanup and WebGL fallback card).
 8. **Zero Fabricated Metrics (`docs/EVALUATION_SPEC.md`, `docs/SUBMISSION_DECK_GUIDE.md`):**
    - Never guess, copy, or extrapolate unrun M4B/M5/M5B numbers; cite only outputs directly observed from test/harness runs.
+9. **Reusable Verification Skills & Automated Harness (`docs/verification/`, `scripts/verify_all.mjs`):**
+   - Run `npm run verify` (offline Gates 1–6) and `npm run verify:live` (with live HTTP/API smoke Gate 7) after code changes; follow the domain playbooks in `docs/verification/README.md` during future bug-fixing sessions.
+

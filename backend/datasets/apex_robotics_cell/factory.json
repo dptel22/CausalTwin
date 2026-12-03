@@ -1,149 +1,122 @@
 {
   "factory_id": "apex_robotics_cell",
-  "factory_name": "Apex Precision Robotics Cell",
-  "description": "Servo-driven robotic assembly cell with bus-voltage and coating-line feed couplings; torque, thermal, and repeatability failure mode.",
+  "factory_name": "6-Axis Precision Robotics Cell",
+  "description": "Downstream 6-axis industrial robotic assembly cell coupled to the plant power bus and precision coating yield, featuring pneumatic gripper PLC control, Joint-3 torque hardware maintenance, and a vibration symptom trap.",
   "target_metric": "failure_risk",
+  "yield_metric": null,
   "sampling_interval_sec": 1.0,
   "assets": [
     {
       "id": "Servo_Bus_Voltage",
-      "label": "Servo Bus Voltage",
+      "label": "400V Servo DC Bus",
       "csv_column": "Servo_Bus_Voltage",
-      "asset_type": "sensor",
+      "asset_type": "plc_controller",
       "domain_type": "PROCESS_OPTIMIZATION",
       "stage": "start",
       "unit": "V",
       "bounds": {
-        "min": 320,
-        "max": 430,
-        "danger_below": 365
+        "min": 320.0,
+        "max": 440.0,
+        "danger_below": 365.0
       },
-      "nominal_value": 400,
-      "position_3d": [
-        -5,
-        0,
-        0
-      ]
+      "nominal_value": 400.0,
+      "position_3d": [-6.0, 0.0, -1.6]
     },
     {
       "id": "Gripper_Air_Pressure",
-      "label": "Gripper Air Pressure",
+      "label": "Pneumatic Gripper Regulator",
       "csv_column": "Gripper_Air_Pressure",
       "asset_type": "valve",
       "domain_type": "SOFTWARE_PLC_CONTROL",
       "stage": "start",
       "unit": "bar",
       "bounds": {
-        "min": 3.0,
-        "max": 7.0,
+        "min": 3.5,
+        "max": 7.5,
         "danger_below": 4.8
       },
-      "nominal_value": 5.8,
-      "position_3d": [
-        -3,
-        0,
-        0
-      ]
+      "nominal_value": 6.2,
+      "position_3d": [-3.6, 0.0, 1.8]
     },
     {
       "id": "Cycle_Speed_Override",
-      "label": "Cycle Speed Override",
+      "label": "Robot Cycle Speed Override",
       "csv_column": "Cycle_Speed_Override",
-      "asset_type": "plc_controller",
+      "asset_type": "feed_drive",
       "domain_type": "SOFTWARE_PLC_CONTROL",
-      "stage": "start",
+      "stage": "middle",
       "unit": "%",
       "bounds": {
-        "min": 50,
-        "max": 115,
-        "danger_above": 105
+        "min": 40.0,
+        "max": 130.0,
+        "danger_above": 105.0
       },
-      "nominal_value": 82,
-      "position_3d": [
-        -1,
-        0,
-        0
-      ]
+      "nominal_value": 85.0,
+      "position_3d": [-1.0, 0.0, -1.6]
     },
     {
       "id": "Joint3_Motor_Torque",
-      "label": "Joint 3 Motor Torque",
+      "label": "Joint-3 Harmonic Drive Torque",
       "csv_column": "Joint3_Motor_Torque",
-      "asset_type": "motor",
+      "asset_type": "robot_arm",
       "domain_type": "HARDWARE_MAINTENANCE",
       "stage": "middle",
       "unit": "Nm",
       "bounds": {
-        "min": 20,
-        "max": 100,
-        "danger_above": 85
+        "min": 20.0,
+        "max": 120.0,
+        "danger_above": 85.0
       },
-      "nominal_value": 48,
-      "position_3d": [
-        1,
-        0,
-        0
-      ]
+      "nominal_value": 52.0,
+      "position_3d": [1.6, 0.0, 0.0]
     },
     {
       "id": "Joint3_Temp",
-      "label": "Joint 3 Motor Temperature",
+      "label": "Joint-3 Stator Temperature",
       "csv_column": "Joint3_Temp",
-      "asset_type": "sensor",
+      "asset_type": "reactor",
       "domain_type": "OBSERVABLE_ONLY",
-      "stage": "middle",
-      "unit": "\u00b0C",
+      "stage": "end",
+      "unit": "°C",
       "bounds": {
-        "min": 20,
-        "max": 95,
-        "danger_above": 78
+        "min": 30.0,
+        "max": 110.0,
+        "danger_above": 78.0
       },
-      "nominal_value": 42,
-      "position_3d": [
-        3,
-        0,
-        0
-      ]
+      "nominal_value": 54.0,
+      "position_3d": [4.4, 0.0, 1.4]
     },
     {
       "id": "Positional_Repeatability_Error",
-      "label": "Positional Repeatability Error",
+      "label": "TCP Repeatability Error",
       "csv_column": "Positional_Repeatability_Error",
-      "asset_type": "sensor",
+      "asset_type": "manifold",
       "domain_type": "OBSERVABLE_ONLY",
-      "stage": "middle",
+      "stage": "end",
       "unit": "mm",
       "bounds": {
         "min": 0.01,
-        "max": 0.3,
+        "max": 0.45,
         "danger_above": 0.18
       },
-      "nominal_value": 0.06,
-      "position_3d": [
-        5,
-        0,
-        0
-      ]
+      "nominal_value": 0.05,
+      "position_3d": [4.4, 0.0, -1.4]
     },
     {
       "id": "Cycle_Vibration_Gauge",
-      "label": "Cycle Vibration Gauge",
+      "label": "Cell Frame Vibration Probe",
       "csv_column": "Cycle_Vibration_Gauge",
       "asset_type": "gauge",
       "domain_type": "SYMPTOM_TRAP",
-      "stage": "middle",
+      "stage": "end",
       "unit": "mm/s",
       "bounds": {
         "min": 0.2,
-        "max": 7.0,
+        "max": 9.0,
         "danger_above": 4.5
       },
-      "nominal_value": 1.0,
-      "position_3d": [
-        7,
-        0,
-        0
-      ]
+      "nominal_value": 1.4,
+      "position_3d": [6.6, 0.0, -2.4]
     },
     {
       "id": "failure_risk",
@@ -154,58 +127,24 @@
       "stage": "output",
       "unit": "prob",
       "bounds": {
-        "min": 0,
-        "max": 1,
+        "min": 0.0,
+        "max": 1.0,
         "danger_above": 0.25
       },
       "nominal_value": 0.025,
-      "position_3d": [
-        9,
-        0,
-        0
-      ]
+      "position_3d": [7.4, 0.0, 0.6]
     }
   ],
   "pipes": [
-    [
-      "Servo_Bus_Voltage",
-      "Joint3_Motor_Torque"
-    ],
-    [
-      "Cycle_Speed_Override",
-      "Joint3_Motor_Torque"
-    ],
-    [
-      "Gripper_Air_Pressure",
-      "Joint3_Motor_Torque"
-    ],
-    [
-      "Joint3_Motor_Torque",
-      "Joint3_Temp"
-    ],
-    [
-      "Joint3_Motor_Torque",
-      "Positional_Repeatability_Error"
-    ],
-    [
-      "Joint3_Temp",
-      "failure_risk"
-    ],
-    [
-      "Positional_Repeatability_Error",
-      "failure_risk"
-    ],
-    [
-      "Joint3_Motor_Torque",
-      "failure_risk"
-    ],
-    [
-      "Cycle_Vibration_Gauge",
-      "failure_risk"
-    ]
+    ["Servo_Bus_Voltage", "Joint3_Motor_Torque"],
+    ["Cycle_Speed_Override", "Joint3_Motor_Torque"],
+    ["Gripper_Air_Pressure", "Positional_Repeatability_Error"],
+    ["Joint3_Motor_Torque", "Joint3_Temp"],
+    ["Joint3_Motor_Torque", "Positional_Repeatability_Error"],
+    ["Joint3_Motor_Torque", "Cycle_Vibration_Gauge"],
+    ["Joint3_Temp", "Cycle_Vibration_Gauge"],
+    ["Joint3_Temp", "failure_risk"],
+    ["Positional_Repeatability_Error", "failure_risk"]
   ],
-  "sop_docs": [
-    "apex_robotics_cell_sop.md"
-  ],
-  "is_auto_inferred": false
+  "sop_docs": ["apex_robotics_cell_sop.md"]
 }

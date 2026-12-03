@@ -204,7 +204,7 @@ export function AboutEvalPage() {
 
                 {data.eval_scorecard && data.eval_scorecard.records.length > 0 && (
                   <div className="table-wrap">
-                    <h3>Layer 1 · Causal Discovery, Foil &amp; SLSQP Recourse</h3>
+                    <h3>Layer 1 | Causal Discovery, Foil &amp; SLSQP Recourse</h3>
                     <table className="data-table">
                       <thead>
                         <tr>
@@ -241,7 +241,7 @@ export function AboutEvalPage() {
 
                 {data.model_benchmarks.causal_tcn_skab.length > 0 && (
                   <div className="table-wrap">
-                    <h3>Layer 2 · Temporal Anomaly Encoder (SKAB Holdout)</h3>
+                    <h3>Layer 2 | Temporal Anomaly Encoder (SKAB Holdout)</h3>
                     <table className="data-table">
                       <thead>
                         <tr>
@@ -283,7 +283,7 @@ export function AboutEvalPage() {
 
                 {data.rag_benchmarks.length > 0 && (
                   <div className="table-wrap">
-                    <h3>Layer 3 · Hybrid SOP RAG Benchmarks</h3>
+                    <h3>Layer 3 | Hybrid SOP RAG Benchmarks</h3>
                     <table className="data-table">
                       <thead>
                         <tr>
@@ -321,7 +321,7 @@ export function AboutEvalPage() {
 
                 {data.model_benchmarks.copilot_ablation.length > 0 && (
                   <div className="table-wrap">
-                    <h3>Layer 4A · Copilot QLoRA &amp; Firewall Ablation</h3>
+                    <h3>Layer 4A | Copilot QLoRA &amp; Firewall Ablation</h3>
                     <table className="data-table">
                       <thead>
                         <tr>
@@ -355,7 +355,7 @@ export function AboutEvalPage() {
 
                 {data.model_benchmarks.pid_vision && (
                   <div className="table-wrap">
-                    <h3>Layer 4B · Multimodal P&amp;ID Vision ({data.model_benchmarks.pid_vision.model})</h3>
+                    <h3>Layer 4B | Multimodal P&amp;ID Vision ({data.model_benchmarks.pid_vision.model})</h3>
                     <p className="label-muted measure">
                       1st-Pass Validity:{" "}
                       {data.model_benchmarks.pid_vision.first_pass_validity_pct?.toFixed(1) ?? "—"}% | CSV Grounding:{" "}

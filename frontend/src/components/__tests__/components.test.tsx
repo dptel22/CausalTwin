@@ -17,6 +17,7 @@ import type {
 } from "../../api/types";
 import { ImportFactoryModal } from "../ImportFactoryModal";
 import { WorkOrderModal } from "../WorkOrderModal";
+import { StressTestModal } from "../StressTestModal";
 import { LandingPage } from "../../pages/LandingPage";
 import { AboutEvalPage } from "../../pages/AboutEvalPage";
 
@@ -271,7 +272,7 @@ describe("Option A UI Components", () => {
     );
 
     expect(screen.getByText("Inlet Mixing PID")).toBeInTheDocument();
-    expect(screen.getByText("+2 step")).toBeInTheDocument();
+    expect(screen.getAllByText("+2 step").length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText("Likely cause")).toBeInTheDocument();
     expect(screen.getByText("Downstream alarm")).toBeInTheDocument();
 
@@ -965,5 +966,210 @@ describe("LiveDemoStageBar and ControlDock v3.3 Copilot proofs", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Run Live RAG & Safety Test" }));
     expect(onRunRagAudit).toHaveBeenCalled();
+  });
+
+  it("renders v4.0 LiveDemoStageBar AWAITING_LOTO banner, ControlDock Blackboard/Ledger, and StressTestModal", async () => {
+    const onApproveLoto = vi.fn();
+    const onChangeAutonomyMode = vi.fn();
+    const onToggleStochastic = vi.fn();
+    const onOpenStressTest = vi.fn();
+
+    const incident: AutonomousIncidentReport = {
+      incident_id: "INC-401",
+      status: "AWAITING_LOTO",
+      detected_at_tick: 12,
+      detection_latency_ticks: 2,
+      triggered_by: "causal_tcn_onnx",
+      diagnosed_root_factory_id: "apex_robotics_cell",
+      diagnosed_root_asset_id: "Joint3_Servo_Drive",
+      diagnosed_root_label: "Joint-3 Servo Drive",
+      chaos_ground_truth_hit: true,
+      chaos_expected_factory_id: "apex_robotics_cell",
+      chaos_expected_asset_ids: ["Joint3_Servo_Drive"],
+      baseline_risk: 0.92,
+      overall_risk: 0.92,
+      foil_asset_label: "Cycle Vibration Gauge",
+      foil_relief_pct: 4.5,
+      causal_relief_pct: 84.2,
+      summary: "Joint-3 thermal drift localized.",
+      citations: [],
+      timestamp: "2026-12-03T00:00:00Z",
+      cbf_certified: true,
+      min_cbf_margin: 0.42,
+      llm_synthesis: "Supervisor verified tie-line safety margin.",
+      blackboard_trace: [
+        {
+          wave: 1,
+          sender_factory_id: "apex_robotics_cell",
+          target_factory_id: "multistage_line",
+          message_type: "PROPOSE_TIE_DELTA",
+          detail: "Request takt speed hold during torque ramp.",
+          delta_payload: { Cycle_Speed_Override: -5 },
+          min_cbf_margin: 0.42,
+        },
+      ],
+    };
+
+    const tick: LiveEnterpriseTick = {
+      enterprise_id: "apex_industrial_corp",
+      live_tick: 14,
+      overall_risk: 0.92,
+      agent_state: "AWAITING_LOTO",
+      tcn_scores: { apex_robotics_cell: 0.94 },
+      systems: {},
+      chaos_state: {
+        active: true,
+        scenario_name: "Robotics Joint-3 Overload",
+        injected_factory_id: "apex_robotics_cell",
+        injected_asset_ids: ["Joint3_Servo_Drive"],
+        injected_at_tick: 10,
+        revealed: false,
+      },
+      latest_incident: incident,
+      incident_log: [incident],
+      autonomy_mode: "autopilot",
+      spontaneous_shocks: true,
+      awaiting_loto_assets: { apex_robotics_cell: ["Joint3_Servo_Drive"] },
+      episode_ledger: [
+        {
+          episode_id: "EP-1",
+          incident_id: "INC-401",
+          tick_index: 14,
+          factory_id: "apex_robotics_cell",
+          strategy: "causal",
+          predicted_risk_after: 0.11,
+          observed_risk_after: 0.13,
+          falsification_error: 0.02,
+          sigma_est_scale: 1.05,
+          cbf_certified: true,
+          summary: "Ramped safely within DT-CBF.",
+          timestamp: "2026-12-03T00:00:00Z",
+        },
+      ],
+    };
+
+    render(
+      <>
+        <LiveDemoStageBar
+          demoMode="live"
+          onChangeMode={vi.fn()}
+          liveMonitorRunning={true}
+          onToggleLiveMonitor={vi.fn()}
+          liveTick={tick}
+          activeIncident={incident}
+          busyAction={null}
+          lastFixMessage={null}
+          onChangeAutonomyMode={onChangeAutonomyMode}
+          onToggleStochastic={onToggleStochastic}
+          onApproveLoto={onApproveLoto}
+          onOpenStressTest={onOpenStressTest}
+          onInjectRandomChaos={vi.fn()}
+          onApplyFoilFix={vi.fn()}
+          onApplyCausalFix={vi.fn()}
+          onResetHealthy={vi.fn()}
+          onInspectIncident={vi.fn()}
+        />
+        <ControlDock
+          drawerOpen={true}
+          activeTab="dispatch"
+          onTabChange={vi.fn()}
+          manifest={testManifest}
+          tick={testTick}
+          report={{
+            ...testReport,
+            cbf_certified: true,
+            min_cbf_margin: 0.42,
+            cbf_margins: {
+              Inlet_PID_Setpoint: {
+                asset_id: "Inlet_PID_Setpoint",
+                h_now: 0.42,
+                m_dyn: 0.35,
+                headroom_pct: 64.5,
+                slew_max: 4.5,
+                certified: true,
+              },
+            },
+          }}
+          liveTick={tick}
+          activeIncident={incident}
+          selectedAssetId="Inlet_PID_Setpoint"
+          onSelectAsset={vi.fn()}
+          interventions={{}}
+          onChangeIntervention={vi.fn()}
+          onCommitWhatIf={vi.fn()}
+          onResetIntervention={vi.fn()}
+          onResetAll={vi.fn()}
+          onExportWorkOrder={vi.fn()}
+          analyzing={false}
+          onRunAnalyze={vi.fn()}
+          chatMessages={[]}
+          chatBusy={false}
+          onSendChat={vi.fn()}
+        />
+      </>
+    );
+
+    expect(screen.getByText(/LOTO Safety Gate Active/i)).toBeInTheDocument();
+    expect(screen.getByText(/apex_robotics_cell:Joint3_Servo_Drive/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Approve LOTO Dispatch" }));
+    expect(onApproveLoto).toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Supervised" }));
+    expect(onChangeAutonomyMode).toHaveBeenCalledWith("supervised");
+    fireEvent.click(screen.getByRole("button", { name: "Shocks: ON" }));
+    expect(onToggleStochastic).toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Stress-Test" }));
+    expect(onOpenStressTest).toHaveBeenCalled();
+
+    expect(screen.getByText(/Blackboard Trace \(1\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Wave 1 \| apex_robotics_cell -> multistage_line/i)).toBeInTheDocument();
+    expect(screen.getByText(/Episode Ledger \(1\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Sigma scale 1\.05x/i)).toBeInTheDocument();
+
+    vi.spyOn(apiClient, "runEnterpriseStressTest").mockResolvedValue({
+      enterprise_id: "apex_industrial_corp",
+      n_trials: 3,
+      horizon_ticks: 12,
+      seed: 42,
+      causal_mean_risk_reduction_pct: 78.4,
+      foil_mean_risk_reduction_pct: 12.1,
+      placebo_mean_risk_reduction_pct: 0.4,
+      cbf_certification_rate_pct: 100,
+      root_recall_pct: 100,
+      elapsed_ms: 42,
+      trials: [
+        {
+          trial_index: 0,
+          fault_factories: ["apex_robotics_cell"],
+          fault_mechanism: "thermal_drift",
+          baseline_peak_risk: 0.91,
+          causal_cbf_risk: 0.14,
+          foil_risk: 0.81,
+          placebo_risk: 0.9,
+          cbf_certified: true,
+          root_recall_hit: true,
+        },
+      ],
+    });
+
+    // JSDOM <dialog>.showModal shim
+    if (!HTMLDialogElement.prototype.showModal) {
+      HTMLDialogElement.prototype.showModal = function showModal() {
+        this.setAttribute("open", "");
+      };
+    }
+    if (!HTMLDialogElement.prototype.close) {
+      HTMLDialogElement.prototype.close = function close() {
+        this.removeAttribute("open");
+      };
+    }
+
+    render(<StressTestModal open={true} enterpriseId="apex_industrial_corp" onClose={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Run Stress Test" }));
+    await waitFor(() => {
+      expect(screen.getByText(/Completed 3 trials in 42 ms/i)).toBeInTheDocument();
+    });
+    expect(screen.getByText("78.4%")).toBeInTheDocument();
+    expect(screen.getByText(/thermal_drift/i)).toBeInTheDocument();
   });
 });

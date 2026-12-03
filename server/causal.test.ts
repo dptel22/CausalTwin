@@ -94,3 +94,38 @@ test("Noisy-OR rollup and 40 healthy live ticks have zero false alarms", () => {
     assert.ok(tickObj.overall_risk < 0.2, `Tick ${i} overall_risk=${tickObj.overall_risk}`);
   }
 });
+
+test("v4.0 apex_robotics_cell analysis computes DT-CBF margins, <1e-5 ScmSnapshot parity, and LOTO SOP isolation", () => {
+  const ent = loadBundledEnterprise("apex_industrial_corp");
+  assert.equal(ent.factory_ids.length, 5);
+  assert.ok(ent.factory_ids.includes("apex_robotics_cell"));
+  assert.equal(ent.inter_system_links.length, 7);
+
+  const loaded = loadBundledFactory("apex_robotics_cell");
+  const rep = new LiveFactoryReplayer(loaded);
+  const win = rep.getWindow(350, 260);
+  const factual = win[win.length - 1];
+  const rag = new HybridRagEngine(true);
+
+  const { report, scm } = runFactoryAnalysis(loaded.manifest, win, 350, rag, factual);
+  assert.ok(report.factual_failure_risk > 0.8, `Expected robotics fault risk >0.8, got ${report.factual_failure_risk}`);
+  assert.equal(typeof report.cbf_certified, "boolean");
+  assert.ok(report.cbf_margins && Object.keys(report.cbf_margins).length > 0, "Expected populated DT-CBF margins");
+
+  const snap = report.scm_snapshot;
+  const iv = { Servo_Bus_Voltage: 400.0 };
+  const serverCf = scm.evaluateCounterfactual(iv, factual);
+  const clientCf = clientEvaluateScmSnapshot(snap, iv);
+  for (const node of snap.topo_order) {
+    const err = Math.abs(serverCf[node] - clientCf[node]);
+    assert.ok(err < 1e-5, `Robotics parity error on ${node}: ${err}`);
+  }
+
+  const robCits = rag.query("apex_robotics_cell", "LOTO-ROB-J3 joint 3 torque", 3);
+  assert.ok(robCits.length > 0 && robCits[0].doc_name === "apex_robotics_cell_sop.md");
+  const crossCits = rag.query("apex_utilities", "LOTO-ROB-J3 joint 3 torque", 3);
+  for (const c of crossCits) {
+    assert.notEqual(c.doc_name, "apex_robotics_cell_sop.md");
+  }
+});
+

@@ -1,10 +1,12 @@
 import { useMemo, useState } from "react";
 import type {
+  AutonomousIncidentReport,
   CopilotChatResponse,
   CounterfactualResult,
   DispatchActionKind,
   FactoryAnalysisReport,
   FactoryManifest,
+  LiveEnterpriseTick,
   TelemetryTick,
 } from "../api/types";
 import { stripMarkdownFormatting } from "../lib/humanLabels";
@@ -63,6 +65,8 @@ export interface ControlDockProps {
   onToggleFaultSandbox?: () => void;
   downstreamImpacts?: DownstreamImpactItem[];
   onNavigateImpact?: (factoryId: string, assetId: string) => void;
+  liveTick?: LiveEnterpriseTick | null;
+  activeIncident?: AutonomousIncidentReport | null;
 }
 
 function chipMetaForKind(kind: DispatchActionKind): { label: string; cls: string } {
@@ -109,6 +113,8 @@ export function ControlDock({
   onToggleFaultSandbox,
   downstreamImpacts = [],
   onNavigateImpact,
+  liveTick = null,
+  activeIncident = null,
 }: ControlDockProps) {
   const [input, setInput] = useState("");
 
@@ -260,9 +266,21 @@ export function ControlDock({
                     <div key={`${act.worker_name}-${act.asset_id}-${idx}`} className="ruled-row">
                       <div className="ruled-row__top">
                         <span className={meta.cls}>{meta.label}</span>
-                        {act.recommended_value !== null && (
-                          <span className="measure">Target {act.recommended_value.toFixed(1)}</span>
-                        )}
+                        <div className="app-topbar__group">
+                          {act.cbf_certified !== undefined && act.action_kind !== "SUPPRESSED_SYMPTOM" && (
+                            <span className={`chip ${act.cbf_certified ? "chip--ok" : "chip--warn"}`}>
+                              {act.cbf_certified ? "CBF OK" : "CBF Margin"}
+                            </span>
+                          )}
+                          {act.recommended_value !== null && (
+                            <span className="measure">
+                              Target {act.recommended_value.toFixed(1)}
+                              {act.min_cbf_margin !== undefined && act.min_cbf_margin !== null
+                                ? ` (h=${act.min_cbf_margin.toFixed(2)})`
+                                : ""}
+                            </span>
+                          )}
+                        </div>
                       </div>
                       <button
                         type="button"
@@ -303,6 +321,84 @@ export function ControlDock({
                     </div>
                   );
                 })}
+
+                {(() => {
+                  const inc = activeIncident ?? liveTick?.latest_incident ?? null;
+                  const trace = inc?.blackboard_trace ?? [];
+                  const ledger = liveTick?.episode_ledger ?? [];
+                  const latestSigmaScale = ledger.length > 0 ? ledger[ledger.length - 1].sigma_est_scale : null;
+                  return (
+                    <>
+                      {trace.length > 0 && (
+                        <div className="ruled-row" aria-label="Multi-agent blackboard trace">
+                          <div className="ruled-row__top">
+                            <span className="chip chip--cool">Blackboard Trace ({trace.length})</span>
+                            {inc?.llm_synthesis && (
+                              <span className="chip">Firewalled LLM Synthesis</span>
+                            )}
+                          </div>
+                          {inc?.llm_synthesis && (
+                            <p className="label-muted">{stripMarkdownFormatting(inc.llm_synthesis)}</p>
+                          )}
+                          <ul className="blackboard-list">
+                            {trace.map((msg, mIdx) => (
+                              <li key={`${msg.wave}-${msg.sender_factory_id}-${mIdx}`} className="blackboard-msg">
+                                <div className="blackboard-msg__meta">
+                                  <span className="chip">
+                                    Wave {msg.wave} | {msg.sender_factory_id}
+                                    {msg.target_factory_id ? ` -> ${msg.target_factory_id}` : ""}
+                                  </span>
+                                  <span className="label-muted measure">
+                                    {msg.message_type}
+                                    {msg.min_cbf_margin !== null
+                                      ? ` (h=${msg.min_cbf_margin.toFixed(2)})`
+                                      : ""}
+                                  </span>
+                                </div>
+                                <span>{stripMarkdownFormatting(msg.detail)}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+
+                      {ledger.length > 0 && (
+                        <div className="ruled-row" aria-label="Episode and falsification ledger">
+                          <div className="ruled-row__top">
+                            <span className="chip">Episode Ledger ({ledger.length})</span>
+                            {latestSigmaScale !== null && (
+                              <span className="label-muted measure">
+                                Sigma scale {latestSigmaScale.toFixed(2)}x
+                              </span>
+                            )}
+                          </div>
+                          <ul className="ledger-list">
+                            {ledger.slice(-6).reverse().map((ep) => {
+                              const recalibrated = Math.abs(ep.falsification_error) > 0.12;
+                              return (
+                                <li key={ep.episode_id} className="ledger-row">
+                                  <div className="ledger-row__top">
+                                    <span className="measure">
+                                      {ep.strategy.toUpperCase()} | t{ep.tick_index}
+                                    </span>
+                                    <span className={`chip ${recalibrated ? "chip--warn" : "chip--ok"}`}>
+                                      {recalibrated ? "Recalibrated" : "Verified"}
+                                    </span>
+                                  </div>
+                                  <span className="label-muted measure">
+                                    Pred {(ep.predicted_risk_after * 100).toFixed(1)}% vs Obs{" "}
+                                    {(ep.observed_risk_after * 100).toFixed(1)}% (err{" "}
+                                    {(ep.falsification_error * 100).toFixed(1)}%)
+                                  </span>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
               </>
             )}
           </>

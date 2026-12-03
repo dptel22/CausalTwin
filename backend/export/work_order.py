@@ -65,6 +65,13 @@ def build_work_order(report: FactoryAnalysisReport, manifest: FactoryManifest) -
             cur_val = float(report.scm_snapshot.factual_values.get(act.asset_id, act.recommended_value))
             asset = asset_map.get(act.asset_id)
             unit = asset.unit if asset else ""
+            payload = (
+                dict(act.plc_payload)
+                if act.plc_payload is not None
+                else {"register_tag": act.asset_id, "target_setpoint": act.recommended_value}
+            )
+            payload.setdefault("cbf_certified", act.cbf_certified)
+            payload.setdefault("steps_to_target", 1)
             plc_changes.append(
                 PlcChangeRequestItem(
                     asset_id=act.asset_id,
@@ -77,11 +84,7 @@ def build_work_order(report: FactoryAnalysisReport, manifest: FactoryManifest) -
                     ),
                     pct_change=float(act.pct_change if act.pct_change is not None else 0.0),
                     unit=unit,
-                    plc_payload=(
-                        act.plc_payload
-                        if act.plc_payload is not None
-                        else {"register_tag": act.asset_id, "target_setpoint": act.recommended_value}
-                    ),
+                    plc_payload=payload,
                     safety_bounds_verified=_is_within_safe_bounds(act.asset_id, act.recommended_value, asset_map),
                 )
             )
@@ -92,8 +95,8 @@ def build_work_order(report: FactoryAnalysisReport, manifest: FactoryManifest) -
         f"# Maintenance & PLC Dispatch Ticket — {wo_id}",
         "",
         f"- **Factory:** {manifest.factory_name} (`{manifest.factory_id}`)",
-        f"- **Tick:** `{report.tick_index}` | **Generated:** `{generated_at}` | **Priority:** `{overall_priority}`",
-        f"- **Risk Recovery (SLSQP):** `{report.factual_failure_risk * 100:.2f}%` -> **`{report.joint_predicted_risk * 100:.2f}%`**",
+        f"- **Tick:** `{report.tick_index}` | **Generated:** `{generated_at}` | **Priority:** `{overall_priority}` | **DT-CBF Certified:** `{report.cbf_certified}`",
+        f"- **Risk Recovery (SLSQP + DT-CBF):** `{report.factual_failure_risk * 100:.2f}%` -> **`{report.joint_predicted_risk * 100:.2f}%`**",
         "",
         "## Hardware Maintenance Work Orders",
     ]
@@ -106,8 +109,10 @@ def build_work_order(report: FactoryAnalysisReport, manifest: FactoryManifest) -
     lines.extend(["", "## PLC & Process Setpoint Change Requests"])
     if plc_changes:
         for plc in plc_changes:
+            steps = plc.plc_payload.get("steps_to_target", 1)
+            cbf_ok = plc.plc_payload.get("cbf_certified", report.cbf_certified)
             lines.append(
-                f"- **{plc.label}** (`{plc.asset_id}`): `{plc.current_value}` -> **`{plc.recommended_value} {plc.unit}`** (bounds verified: `{plc.safety_bounds_verified}`)"
+                f"- **{plc.label}** (`{plc.asset_id}`): `{plc.current_value}` -> **`{plc.recommended_value} {plc.unit}`** (bounds: `{plc.safety_bounds_verified}`, ramp: `{steps}` ticks, DT-CBF: `{cbf_ok}`)"
             )
     else:
         lines.append("- None required.")

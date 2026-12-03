@@ -61,6 +61,12 @@ This roadmap tracks verified completed milestones (`M0–M4`) and divides all re
   - Hidden-ground-truth chaos injection (`POST /chaos/inject`, `POST /chaos/clear`), side-by-side `"foil"` vs. `"causal"` live fixes (`POST /live/apply-fix`), external sensor push (`POST /ingest`), and `LiveDemoStageBar.tsx`.
   - Live question-aware `HybridRagEngine` querying, enterprise safety-override detection, firewall proof chips, and `Run Live RAG & Safety Test` checklist inside `ControlDock.tsx` (`tests/test_live_monitor_and_chaos.py`, `45/45` backend pytest passing).
 
+- [x] **v4.0 — 5-Plant Robotics Enterprise, DT-CBF Safety Barriers, Multi-Agent Blackboard, Lazy 3D Physical Twin & Reusable Verification Harness:**
+  - Added 5th plant `apex_robotics_cell` (`factory.json`, 400-tick `telemetry.csv` with `Cycle_Vibration_Gauge` symptom trap, 3-page `apex_robotics_cell_sop.md` with `LOTO-ROB-J3`) and expanded `apex_industrial_corp.json` to 5 plants and 7 cross-factory tie-lines.
+  - Implemented DT-CBF safety barrier margins across both Python (`backend/causal/recourse_optimizer.py`, `backend/main.py`) and Node (`server/causalEngine.ts`, `server.ts`), Multi-Agent Blackboard Wave 1/2/3 supervisor (`backend/agent/enterprise_supervisor.py`), SHS live autonomy (`Supervised`/`Auto-Pilot`/`AWAITING_LOTO` + 1-click LOTO Approve), Episode & Falsification Ledger, and bounded Monte Carlo `StressTestModal`.
+  - Upgraded 2D Hallmark P&ID with lag-paced `+0 / +1 / +2 step` directional flowing arrows, collapsible tie-line ribbons, 5-plant Factory Tab Strip, and lazy-loaded isolated `three-vendor` 3D Physical Twin (`FactoryTwin3D.tsx`) with procedural 6-axis robot arm, instanced particles, software-WebGL pacing, and full WebGL disposal.
+  - Added permanent verification playbooks (`docs/verification/`) and master automated harness (`npm run verify` / `npm run verify:live`, `scripts/verify_python_parity.py`), verified green across all 7 automated gates plus live headless Chromium E2E.
+
 ---
 
 ## Milestone 6 — Full-Stack Integration, Verification & SNH'26 Demo (Day 6)
@@ -68,3 +74,4 @@ This roadmap tracks verified completed milestones (`M0–M4`) and divides all re
 - [x] **6.1 SPA Static Serving:** `backend/main.py` serves built `frontend/dist` directly on `--workers 1`.
 - [x] **6.2 Live End-to-End Integration Probe:** Verified `GET /`, random chaos -> `live-monitor` SSE `INC-*` (`chaos_ground_truth_hit=True`) -> `/analyze` (`mode="live"`) -> `"foil"` vs. `"causal"` fix (`0.9708 -> 0.0486`) -> live RAG citations + unsafe override refusal.
 - [ ] **6.3 5-Section SNH'26 Pitch Deck & 3-Minute Live Demo:** Finalize slides from measured values in [SUBMISSION_DECK_GUIDE.md](SUBMISSION_DECK_GUIDE.md).
+
