@@ -1,4 +1,5 @@
 import type {
+  AiDeploymentTier,
   AnalyzeRequest,
   AttachSystemRequest,
   AutonomousIncidentReport,
@@ -20,6 +21,8 @@ import type {
   FactoryListResponse,
   FactoryManifest,
   FactoryTemplateResponse,
+  GeneralizedImportResponse,
+  GeneralizedImportSampleInfo,
   HealthResponse,
   ImportFactoryResponse,
   ImportPreviewResponse,
@@ -67,10 +70,12 @@ function guidanceForStatus(status: number, detail: string): string {
     case 422:
       return `Validation failed: ${detail}. Ensure >= 25 rows, >= 2 numeric columns, and valid asset targets.`;
     case 429:
-      return "A stress test is already running for this session. Wait for it to finish before starting another.";
+      return detail.toLowerCase().includes("stress")
+        ? "A stress test is currently running for this session. Wait a moment for it to finish before starting another."
+        : `Request rate limit or busy state (${detail}). Wait a second and retry.`;
     default:
       if (status >= 500) {
-        return "Backend returned a server error. Verify the FastAPI server logs and retry.";
+        return "Backend returned a server error. Verify the server logs and retry.";
       }
       return "Check your connection to the CausalTwin backend and retry.";
   }
@@ -305,6 +310,56 @@ export function simulateWhatIf(req: WhatIfRequest): Promise<CounterfactualResult
   });
 }
 
+export function listImportSamples(): Promise<{ samples: GeneralizedImportSampleInfo[] }> {
+  return apiFetch<{ samples: GeneralizedImportSampleInfo[] }>("/api/factories/import-samples");
+}
+
+export interface GeneralizedImportParams {
+  factoryName?: string;
+  telemetryFile?: File | null;
+  schematicImage?: File | null;
+  sopFile?: File | null;
+  notesText?: string;
+  sampleId?: string | null;
+  aiTier?: AiDeploymentTier;
+  commit?: boolean;
+}
+
+export function importGeneralizedFactory(
+  params: GeneralizedImportParams
+): Promise<GeneralizedImportResponse> {
+  const form = new FormData();
+  if (params.factoryName) form.append("factory_name", params.factoryName);
+  if (params.telemetryFile) form.append("telemetry_file", params.telemetryFile);
+  if (params.schematicImage) form.append("schematic_image", params.schematicImage);
+  if (params.sopFile) form.append("sop_file", params.sopFile);
+  if (params.notesText) form.append("notes_text", params.notesText);
+  if (params.sampleId) form.append("sample_id", params.sampleId);
+  if (params.aiTier) form.append("ai_tier", params.aiTier);
+  form.append("commit", params.commit ? "true" : "false");
+  return apiFetch<GeneralizedImportResponse>("/api/factories/import-generalized", {
+    method: "POST",
+    body: form,
+  });
+}
+
+export function analyzeSchematicUpgrade(params: {
+  factoryId: string;
+  goal?: string;
+  schematicImage?: File | null;
+  aiTier?: AiDeploymentTier;
+}): Promise<CopilotChatResponse> {
+  const form = new FormData();
+  form.append("factory_id", params.factoryId);
+  if (params.goal) form.append("goal", params.goal);
+  if (params.schematicImage) form.append("schematic_image", params.schematicImage);
+  if (params.aiTier) form.append("ai_tier", params.aiTier);
+  return apiFetch<CopilotChatResponse>("/api/copilot/upgrade-schematic", {
+    method: "POST",
+    body: form,
+  });
+}
+
 export function sendCopilotChat(req: CopilotChatRequest): Promise<CopilotChatResponse> {
   return apiFetch<CopilotChatResponse>("/api/copilot/chat", {
     method: "POST",
@@ -455,7 +510,7 @@ export interface StreamLiveMonitorOptions {
 
 export function streamLiveEnterpriseMonitor(opts: StreamLiveMonitorOptions): () => void {
   const sid = getSessionId();
-  const maxTicks = opts.maxTicks ?? 240;
+  const maxTicks = opts.maxTicks ?? 600;
   const intervalMs = opts.intervalMs ?? 600;
   const qs = new URLSearchParams({
     session_id: sid,
@@ -464,7 +519,7 @@ export function streamLiveEnterpriseMonitor(opts: StreamLiveMonitorOptions): () 
   });
   const url = `${API_BASE}/api/enterprises/${encodeURIComponent(opts.enterpriseId)}/live-monitor?${qs.toString()}`;
 
-  const MAX_RETRIES = 3;
+  const MAX_RETRIES = 4;
   let retryCount = 0;
   let closed = false;
   let activeEs: EventSource | null = null;
@@ -489,8 +544,15 @@ export function streamLiveEnterpriseMonitor(opts: StreamLiveMonitorOptions): () 
     activeEs = es;
 
     es.addEventListener("done", () => {
-      stop();
-      opts.onDone();
+      es.close();
+      if (activeEs === es) activeEs = null;
+      if (!closed) {
+        // Seamlessly auto-renew the live SSE stream so live monitoring never stalls silently
+        retryTimer = setTimeout(() => {
+          retryTimer = null;
+          connect();
+        }, 200);
+      }
     });
 
     es.addEventListener("tick", (ev: Event) => {
@@ -542,8 +604,8 @@ export function streamLiveEnterpriseMonitor(opts: StreamLiveMonitorOptions): () 
 export function injectEnterpriseChaos(
   enterpriseId: string,
   req: ChaosInjectRequest = { mode: "random" }
-): Promise<ChaosFaultState> {
-  return apiFetch<ChaosFaultState>(
+): Promise<ChaosFaultState & { live_tick?: LiveEnterpriseTick }> {
+  return apiFetch<ChaosFaultState & { live_tick?: LiveEnterpriseTick }>(
     `/api/enterprises/${encodeURIComponent(enterpriseId)}/chaos/inject`,
     {
       method: "POST",

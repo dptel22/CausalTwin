@@ -1,12 +1,15 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import type {
+  AiDeploymentTier,
   AutonomousIncidentReport,
   CopilotChatResponse,
   CounterfactualResult,
   DispatchActionKind,
   FactoryAnalysisReport,
   FactoryManifest,
+  InlineAssistantAction,
   LiveEnterpriseTick,
+  SchematicUpgradePlan,
   TelemetryTick,
 } from "../api/types";
 import {
@@ -16,6 +19,7 @@ import {
 } from "../lib/humanLabels";
 import { evaluateScmSnapshot } from "../lib/scmEvaluator";
 import { AssetInspector, type DownstreamImpactItem } from "./AssetInspector";
+import { SchematicDiffCard } from "./SchematicDiffCard";
 
 export type DockTab = "inspect" | "dispatch" | "copilot";
 
@@ -23,6 +27,7 @@ export interface ChatTranscriptItem {
   id: string;
   role: "operator" | "copilot" | "error";
   text: string;
+  proactive?: boolean;
   response?: CopilotChatResponse;
 }
 
@@ -61,6 +66,12 @@ export interface ControlDockProps {
   chatMessages: ChatTranscriptItem[];
   chatBusy: boolean;
   onSendChat: (message: string) => void;
+  aiTier?: AiDeploymentTier;
+  onChangeAiTier?: (tier: AiDeploymentTier) => void;
+  onExecuteInlineAction?: (action: InlineAssistantAction) => void;
+  onAnalyzeSchematicUpgrade?: (file: File | null, goal?: string) => void;
+  onSimulateUpgrade?: (plan: SchematicUpgradePlan) => void;
+  unreadProactiveCount?: number;
   historyValues?: number[];
   faultSandboxMode?: boolean;
   onToggleFaultSandbox?: () => void;
@@ -89,6 +100,14 @@ function chipMetaForKind(kind: DispatchActionKind): { label: string; cls: string
   }
 }
 
+function providerBadgeLabel(resp: CopilotChatResponse): string {
+  const provider = resp.token_usage?.provider;
+  const model = resp.token_usage?.model || "muse-ember-1.0";
+  if (provider === "meta_llama_api") return `Meta Cloud (${model})`;
+  if (provider === "local_qlora_gguf") return `On-Site Server (${model})`;
+  return "On-Site Safety Engine";
+}
+
 export function ControlDock({
   drawerOpen = true,
   onCloseDrawer,
@@ -111,6 +130,12 @@ export function ControlDock({
   chatMessages,
   chatBusy,
   onSendChat,
+  aiTier = "meta_cloud",
+  onChangeAiTier,
+  onExecuteInlineAction,
+  onAnalyzeSchematicUpgrade,
+  onSimulateUpgrade,
+  unreadProactiveCount = 0,
   historyValues,
   faultSandboxMode = false,
   onToggleFaultSandbox,
@@ -121,6 +146,7 @@ export function ControlDock({
   factoryNames,
 }: ControlDockProps) {
   const [input, setInput] = useState("");
+  const schematicInputRef = useRef<HTMLInputElement>(null);
 
   const predictedState = useMemo(() => {
     if (report?.scm_snapshot && Object.keys(interventions).length > 0) {
@@ -149,6 +175,15 @@ export function ControlDock({
     onSendChat(msg);
   };
 
+  const handleSchematicFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0] ?? null;
+    e.target.value = "";
+    if (file && onAnalyzeSchematicUpgrade) {
+      onAnalyzeSchematicUpgrade(file, input.trim() || undefined);
+      setInput("");
+    }
+  };
+
   return (
     <aside className="control-dock" aria-label="Equipment inspector drawer">
       {onCloseDrawer && (
@@ -167,6 +202,7 @@ export function ControlDock({
           aria-selected={activeTab === "inspect"}
           className="dock-tab"
           onClick={() => onTabChange("inspect")}
+          data-testid="dock-tab-inspect"
         >
           Controls
         </button>
@@ -176,6 +212,7 @@ export function ControlDock({
           aria-selected={activeTab === "dispatch"}
           className="dock-tab"
           onClick={() => onTabChange("dispatch")}
+          data-testid="dock-tab-dispatch"
         >
           Actions ({dispatchCount})
         </button>
@@ -185,8 +222,12 @@ export function ControlDock({
           aria-selected={activeTab === "copilot"}
           className="dock-tab"
           onClick={() => onTabChange("copilot")}
+          data-testid="dock-tab-copilot"
         >
           Assistant ({chatMessages.length})
+          {unreadProactiveCount > 0 && activeTab !== "copilot" && (
+            <span className="dock-tab-dot" aria-label={`${unreadProactiveCount} new incident brief`} />
+          )}
         </button>
       </div>
 
@@ -332,23 +373,84 @@ export function ControlDock({
         )}
 
         {activeTab === "copilot" && (
-          <div className="copilot-box">
+          <div className="copilot-box" data-testid="copilot-panel">
+            {/* Compact Engine Selector inside Assistant */}
+            <div className="assistant-tier-bar">
+              <div className="assistant-tier-label">
+                <span className="label-muted">Assistant engine</span>
+              </div>
+              {onChangeAiTier ? (
+                <select
+                  aria-label="Assistant engine"
+                  className="field assistant-tier-select"
+                  value={aiTier}
+                  onChange={(e) => onChangeAiTier(e.target.value as AiDeploymentTier)}
+                  data-testid="assistant-ai-tier"
+                >
+                  <option value="meta_cloud">Meta Cloud (Recommended)</option>
+                  <option value="onsite_edge">On-Site Private Server</option>
+                  <option value="deterministic">Offline Safety Engine</option>
+                </select>
+              ) : (
+                <span className="chip chip--cool">Meta Cloud</span>
+              )}
+            </div>
+
+            {/* Schematic Upload & Upgrade Advisor */}
+            {onAnalyzeSchematicUpgrade && (
+              <div className="assistant-upgrade-strip">
+                <input
+                  ref={schematicInputRef}
+                  type="file"
+                  accept="image/*,.svg"
+                  className="visually-hidden"
+                  onChange={handleSchematicFileChange}
+                  data-testid="assistant-schematic-input"
+                />
+                <button
+                  type="button"
+                  className="btn btn--secondary btn--sm"
+                  disabled={chatBusy}
+                  onClick={() => schematicInputRef.current?.click()}
+                  data-testid="assistant-upload-schematic-btn"
+                >
+                  Upload schematic
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--sm"
+                  disabled={chatBusy}
+                  onClick={() =>
+                    onAnalyzeSchematicUpgrade(
+                      null,
+                      "Upgrade this unit schematic with redundant isolation bypass valves, dual-voting thermal sensors, and anti-windup firmware interlocks."
+                    )
+                  }
+                  data-testid="assistant-sample-upgrade-btn"
+                >
+                  Try sample upgrade
+                </button>
+              </div>
+            )}
+
             <div className="copilot-prompts">
               <button
                 type="button"
                 className="btn btn--sm"
                 disabled={chatBusy}
-                onClick={() => onSendChat("What is driving the current alert in this unit?")}
+                onClick={() =>
+                  onSendChat("Diagnose the active fault, required firmware update, and which department engineer must sign LOTO.")
+                }
               >
-                What is driving the alert?
+                Full repair plan
               </button>
               <button
                 type="button"
                 className="btn btn--sm"
                 disabled={chatBusy}
-                onClick={() => onSendChat("Which SOP procedures and limits apply to this equipment?")}
+                onClick={() => onSendChat("Which SOP procedures and safety limits apply right now?")}
               >
-                Relevant SOP &amp; limits
+                SOP &amp; limits
               </button>
               <button
                 type="button"
@@ -361,9 +463,12 @@ export function ControlDock({
             </div>
 
             {chatMessages.length === 0 && (
-              <p className="label-muted">
-                Ask questions about equipment limits, root causes, cross-plant dependencies, or plant SOP procedures.
-              </p>
+              <div className="empty-state">
+                <p>
+                  When a fault occurs, a verified repair brief appears here automatically. Ask which team needs
+                  to sign off, review firmware changes, or upload a plant schematic for upgrade advice.
+                </p>
+              </div>
             )}
 
             {chatMessages.map((msg) => {
@@ -373,7 +478,7 @@ export function ControlDock({
                   ? { label: "Blocked — exceeds safety limits", cls: "chip chip--accent" }
                   : resp.firewall_corrected
                     ? { label: "Adjusted to safe limits", cls: "chip chip--warn" }
-                    : { label: "Verified against SOP & limits", cls: "chip chip--ok" }
+                    : { label: "Checked against plant SOPs", cls: "chip chip--ok" }
                 : null;
 
               const displayText =
@@ -382,7 +487,11 @@ export function ControlDock({
                   : stripMarkdownFormatting(msg.text);
 
               return (
-                <div key={msg.id} className="ruled-row">
+                <div
+                  key={msg.id}
+                  className={`ruled-row ${msg.proactive ? "assistant-proactive-msg" : ""}`}
+                  data-testid={msg.proactive ? "proactive-brief-card" : undefined}
+                >
                   <div className="ruled-row__top">
                     <span
                       className={
@@ -390,18 +499,74 @@ export function ControlDock({
                           ? "chip chip--accent"
                           : msg.role === "error"
                             ? "chip chip--bad"
-                            : "chip chip--cool"
+                            : msg.proactive
+                              ? "chip chip--warn"
+                              : "chip chip--cool"
                       }
                     >
                       {msg.role === "operator"
                         ? "Engineer"
                         : msg.role === "error"
                           ? "Assistant unavailable"
-                          : "Assistant"}
+                          : msg.proactive
+                            ? "Active Fault Brief"
+                            : "Assistant"}
                     </span>
                     {safetyChip && <span className={safetyChip.cls}>{safetyChip.label}</span>}
                   </div>
+
                   <p>{displayText}</p>
+
+                  {resp && resp.inline_actions && resp.inline_actions.length > 0 && onExecuteInlineAction && (
+                    <div className="assistant-inline-actions">
+                      {resp.inline_actions.map((act) => (
+                        <button
+                          key={act.id}
+                          type="button"
+                          className={`btn btn--sm ${
+                            act.variant === "primary" ||
+                            act.action_type === "plc_ramp" ||
+                            act.action_type === "stage_firmware" ||
+                            act.action_type === "sign_dept_loto" ||
+                            act.action_type === "complete_hw_repair"
+                              ? "btn--primary"
+                              : "btn--secondary"
+                          }`}
+                          disabled={chatBusy}
+                          onClick={() => onExecuteInlineAction(act)}
+                          data-testid={`inline-action-${act.action_type}`}
+                        >
+                          {act.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {resp?.upgrade_plan && (
+                    <SchematicDiffCard
+                      plan={resp.upgrade_plan}
+                      onSimulateUpgrade={onSimulateUpgrade}
+                      onOpenWorkOrders={onExportWorkOrder}
+                    />
+                  )}
+
+                  {resp && resp.tool_traces && resp.tool_traces.length > 0 && (
+                    <details className="citation-details tool-trace-details">
+                      <summary>
+                        How this was verified ({resp.tool_traces.length} checks · {providerBadgeLabel(resp)})
+                      </summary>
+                      <div className="tool-trace-list">
+                        {resp.tool_traces.map((t, idx) => (
+                          <div key={`${t.tool_name}-${idx}`} className="tool-trace-row">
+                            <span className={`tool-status-dot status-${t.status.toLowerCase()}`} />
+                            <code className="tool-name-code">{t.tool_name}</code>
+                            <span className="label-muted">{t.summary}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </details>
+                  )}
+
                   {resp && resp.citations.length > 0 && (
                     <div className="copilot-proof">
                       {resp.citations.slice(0, 4).map((cit, cIdx) => (
@@ -427,16 +592,18 @@ export function ControlDock({
                 id="dock-copilot-input"
                 className="field"
                 type="text"
-                placeholder="Ask about equipment, limits, or SOPs"
+                placeholder="Ask about compound fixes, firmware, LOTO, or upgrades..."
                 value={input}
                 disabled={chatBusy}
                 onChange={(e) => setInput(e.target.value)}
+                data-testid="copilot-chat-input"
               />
               <button
                 type="submit"
                 className="btn btn--secondary"
                 disabled={chatBusy || !input.trim()}
                 aria-busy={chatBusy}
+                data-testid="copilot-chat-send"
               >
                 Send
               </button>
@@ -457,10 +624,11 @@ export function ControlDock({
         <button
           type="button"
           className="btn btn--secondary"
-          disabled={!report}
+          disabled={!report && !liveTick}
           onClick={onExportWorkOrder}
+          data-testid="dock-work-order-btn"
         >
-          Work order
+          Work orders
         </button>
         {!report && (
           <button

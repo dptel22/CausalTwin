@@ -70,7 +70,16 @@ Every stateful endpoint isolates factories, replay ticks, fitted SCM caches, tok
 | `POST` | `/api/enterprises/{enterprise_id}/live/apply-fix` | Apply `"foil"` vs. `"causal"` remediation in live simulator (`LiveApplyFixResponse`) | JSON `LiveApplyFixRequest` | `400`, `404`, `422` |
 | `POST` | `/api/enterprises/{enterprise_id}/ingest` | External sensor override push into live enterprise simulator (`LiveIngestRequest`) | JSON `LiveIngestRequest` | `400`, `404`, `422` |
 
-*(Note: `POST /api/copilot/chat` also accepts `mode: "historical" | "live"` and `enterprise_id` so live queries inspect live simulator state, query `HybridRagEngine` per question, and check safety overrides across connected factories.)*
+*(Note: `POST /api/copilot/chat` also accepts `mode: "historical" | "live"`, `enterprise_id`, and `ai_tier: "meta_cloud" | "onsite_edge" | "deterministic"` so live queries run the 7-tool verified orchestrator and check safety overrides across connected factories.)*
+
+### 2.5 CausalTwin v5.0 Multimodal Onboarding, Upgrade Advisor & Nonlinear Remediation Endpoints
+| Method | Path | Purpose | Key Params / Body | Errors |
+| :--- | :--- | :--- | :--- | :--- |
+| `GET` | `/api/factories/import-samples` | List built-in 1-click customer onboarding bundles (`sample_chiller_loop`, `sample_cleanroom_hvac`) | None | `200` |
+| `POST` | `/api/factories/import-generalized` | Plug-and-play multimodal import accepting any mix of `telemetry_file` (`CSV/TSV/JSON/NDJSON`), `schematic_image` (`PNG/JPG/WebP/SVG`), `sop_file` (`PDF/MD/TXT`), `notes_text`, or `sample_id`; generates 200-tick physically correlated starter telemetry on partial bundles | Multipart form + `factory_name`, `ai_tier`, `commit` (`bool`) | `400`, `413`, `422` |
+| `POST` | `/api/copilot/upgrade-schematic` | Analyze an uploaded or sample unit schematic via `muse-ember-1.0` / `muse-spark-1.3-contributor` (or on-site edge / deterministic) to return Hardware + IEC 61131-3 Firmware upgrade recommendations and Before/After SVG diff | Multipart `schematic_image` (optional) + `factory_id`, `goal`, `ai_tier` | `400`, `404`, `422` |
+| `POST` | `/api/export/work-order` | Now supports `mode: "live"` + `enterprise_id` (fixes live tick > 400 exports) and includes live `department_tickets` and `firmware_patches` in `cmms_payload` and `markdown_ticket` | JSON `WorkOrderExportRequest` | `400`, `404`, `422` |
+| `POST` | `/api/enterprises/{enterprise_id}/live/apply-fix` | Supports nonlinear multi-track strategies: `plc_ramp`, `stage_firmware`, `dispatch_dept_loto`, `sign_dept_loto`, `complete_hw_repair`, `causal`, `foil`, `loto_approve`; returns atomic `live_tick` snapshot | JSON `LiveApplyFixRequest` (`strategy`, optional `factory_id`, `asset_id`, `ticket_id`) | `400`, `404`, `422` |
 
 ---
 

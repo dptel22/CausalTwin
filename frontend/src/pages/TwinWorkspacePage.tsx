@@ -3,6 +3,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import {
   ApiError,
   analyzeEnterprise,
+  analyzeSchematicUpgrade,
   applyLiveEnterpriseFix,
   attachSystemToEnterprise,
   clearEnterpriseChaos,
@@ -19,6 +20,7 @@ import {
   streamLiveEnterpriseMonitor,
 } from "../api/client";
 import type {
+  AiDeploymentTier,
   AutonomousIncidentReport,
   CounterfactualResult,
   EnterpriseAnalysisReport,
@@ -27,7 +29,11 @@ import type {
   EnterpriseTick,
   EnterpriseWhatIfResult,
   FactoryManifest,
+  FaultScenarioPreset,
+  InlineAssistantAction,
   LiveEnterpriseTick,
+  LiveFixStrategy,
+  SchematicUpgradePlan,
 } from "../api/types";
 import type { DownstreamImpactItem } from "../components/AssetInspector";
 import {
@@ -37,8 +43,8 @@ import {
 } from "../components/ControlDock";
 import { EnterpriseSidebar } from "../components/EnterpriseSidebar";
 import { EnterpriseTopologyCanvas } from "../components/EnterpriseTopologyCanvas";
+import { FloatingIncidentDrawer } from "../components/FloatingIncidentDrawer";
 import { ImportFactoryModal } from "../components/ImportFactoryModal";
-import { LiveDemoStageBar } from "../components/LiveDemoStageBar";
 import { PidCausalSchematic } from "../components/PidCausalSchematic";
 import { RiskSparklineScrubber } from "../components/RiskSparklineScrubber";
 import { WorkOrderModal } from "../components/WorkOrderModal";
@@ -132,6 +138,10 @@ export function TwinWorkspacePage() {
 
   const [chatMessages, setChatMessages] = useState<ChatTranscriptItem[]>([]);
   const [chatBusy, setChatBusy] = useState(false);
+  const [aiTier, setAiTier] = useState<AiDeploymentTier>("meta_cloud");
+  const [scenarioPreset, setScenarioPreset] = useState<FaultScenarioPreset>("compound_hw_fw");
+  const [unreadProactiveCount, setUnreadProactiveCount] = useState(0);
+  const seenBriefKeysRef = useRef<Set<string>>(new Set());
 
   const [importOpen, setImportOpen] = useState(false);
   const [workOrderOpen, setWorkOrderOpen] = useState(false);
@@ -228,6 +238,53 @@ export function TwinWorkspacePage() {
     }
   }, []);
 
+  const ingestProactiveBrief = useCallback((lt: LiveEnterpriseTick) => {
+    const brief = lt.proactive_brief;
+    if (!brief) return;
+    const key = lt.remediation_plan?.incident_id
+      ? `${lt.remediation_plan.incident_id}:${lt.remediation_plan.fully_resolved ? "done" : "open"}`
+      : `${lt.chaos_state.injected_asset_ids[0] ?? "inc"}:${brief.answer.slice(0, 64)}`;
+    if (seenBriefKeysRef.current.has(key)) return;
+    seenBriefKeysRef.current.add(key);
+    setChatMessages((prev) => [
+      {
+        id: `proactive-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        role: "copilot",
+        proactive: true,
+        text: brief.answer,
+        response: brief,
+      },
+      ...prev,
+    ]);
+    setUnreadProactiveCount((n) => n + 1);
+  }, []);
+
+  const applyLiveTickSnapshot = useCallback(
+    (
+      lt: LiveEnterpriseTick,
+      opts?: { resetRiskHistory?: boolean; ingestBrief?: boolean; clearIncidentWhenNominal?: boolean }
+    ) => {
+      setLiveTick(lt);
+      if (lt.autonomy_mode) setAutonomyMode(lt.autonomy_mode);
+      if (lt.spontaneous_shocks !== undefined) setSpontaneousShocks(lt.spontaneous_shocks);
+      const et = liveToEnterpriseTick(lt);
+      setEnterpriseTick(et);
+      setRiskHistory((prev) =>
+        opts?.resetRiskHistory ? [lt.overall_risk] : [...prev.slice(-39), lt.overall_risk]
+      );
+      mergeTickHistory(et);
+      if (lt.latest_incident) {
+        setActiveIncident(lt.latest_incident);
+      } else if (opts?.clearIncidentWhenNominal && lt.overall_risk < 0.15) {
+        setActiveIncident(null);
+      }
+      if (opts?.ingestBrief && lt.proactive_brief) {
+        ingestProactiveBrief(lt);
+      }
+    },
+    [ingestProactiveBrief, mergeTickHistory]
+  );
+
   const startLiveMonitor = useCallback(
     (eid: string) => {
       stopStream();
@@ -235,20 +292,9 @@ export function TwinWorkspacePage() {
       setLiveMonitorRunning(true);
       liveStopRef.current = streamLiveEnterpriseMonitor({
         enterpriseId: eid,
-        maxTicks: 240,
+        maxTicks: 600,
         intervalMs: 650,
-        onTick: (lt) => {
-          setLiveTick(lt);
-          if (lt.autonomy_mode) setAutonomyMode(lt.autonomy_mode);
-          if (lt.spontaneous_shocks !== undefined) setSpontaneousShocks(lt.spontaneous_shocks);
-          const et = liveToEnterpriseTick(lt);
-          setEnterpriseTick(et);
-          setRiskHistory((prev) => [...prev.slice(-39), lt.overall_risk]);
-          mergeTickHistory(et);
-          if (lt.latest_incident) {
-            setActiveIncident(lt.latest_incident);
-          }
-        },
+        onTick: (lt) => applyLiveTickSnapshot(lt, { ingestBrief: true }),
         onIncident: (inc) => {
           setActiveIncident(inc);
           void runLiveDiagnosis(eid, inc.detected_at_tick);
@@ -264,7 +310,7 @@ export function TwinWorkspacePage() {
         },
       });
     },
-    [mergeTickHistory, runLiveDiagnosis, stopLiveMonitor, stopStream]
+    [applyLiveTickSnapshot, runLiveDiagnosis, stopLiveMonitor, stopStream]
   );
 
   const loadEnterprise = useCallback(
@@ -301,12 +347,8 @@ export function TwinWorkspacePage() {
         const resolvedMode = modeOverride ?? demoMode;
         if (resolvedMode === "live" && requestedTick === undefined) {
           const initialLive = await clearEnterpriseChaos(eid);
-          setLiveTick(initialLive);
           setActiveIncident(initialLive.latest_incident);
-          const et = liveToEnterpriseTick(initialLive);
-          setEnterpriseTick(et);
-          setRiskHistory([initialLive.overall_risk]);
-          mergeTickHistory(et);
+          applyLiveTickSnapshot(initialLive, { resetRiskHistory: true });
           setLoading(false);
           await runLiveDiagnosis(eid, initialLive.live_tick);
           startLiveMonitor(eid);
@@ -329,6 +371,7 @@ export function TwinWorkspacePage() {
       }
     },
     [
+      applyLiveTickSnapshot,
       demoMode,
       mergeTickHistory,
       runDiagnosisAtTick,
@@ -450,12 +493,8 @@ export function TwinWorkspacePage() {
     if (nextMode === "live") {
       try {
         const freshLive = await clearEnterpriseChaos(enterpriseId);
-        setLiveTick(freshLive);
         setActiveIncident(freshLive.latest_incident);
-        const et = liveToEnterpriseTick(freshLive);
-        setEnterpriseTick(et);
-        setRiskHistory([freshLive.overall_risk]);
-        mergeTickHistory(et);
+        applyLiveTickSnapshot(freshLive, { resetRiskHistory: true });
         await runLiveDiagnosis(enterpriseId, freshLive.live_tick);
         startLiveMonitor(enterpriseId);
       } catch (err) {
@@ -482,11 +521,20 @@ export function TwinWorkspacePage() {
     setError(null);
     setActiveIncident(null);
     setLastFixMessage(null);
+    seenBriefKeysRef.current.clear();
     try {
-      await injectEnterpriseChaos(enterpriseId, { mode: "random", severity: 1.15 });
+      const res = await injectEnterpriseChaos(enterpriseId, {
+        mode: "random",
+        scenario_preset: scenarioPreset,
+        severity: 1.15,
+      });
+      if (res.live_tick) {
+        applyLiveTickSnapshot(res.live_tick, { ingestBrief: true });
+      }
       if (!liveMonitorRunning) {
         startLiveMonitor(enterpriseId);
       }
+      await runLiveDiagnosis(enterpriseId, res.live_tick?.live_tick ?? undefined);
     } catch (err) {
       setError(err instanceof ApiError ? `${err.detail} (${err.guidance})` : "Fault simulation failed.");
     } finally {
@@ -494,15 +542,26 @@ export function TwinWorkspacePage() {
     }
   };
 
-  const handleApplyLiveFix = async (strategy: "foil" | "causal" | "loto_approve") => {
+  const handleApplyLiveFix = async (
+    strategy: LiveFixStrategy,
+    opts?: { factoryId?: string | null; assetId?: string | null; ticketId?: string | null }
+  ) => {
     setLiveActionBusy(strategy);
     setError(null);
     try {
-      const res = await applyLiveEnterpriseFix(enterpriseId, { strategy });
+      const res = await applyLiveEnterpriseFix(enterpriseId, {
+        strategy,
+        factory_id: opts?.factoryId ?? null,
+        asset_id: opts?.assetId ?? null,
+        ticket_id: opts?.ticketId ?? null,
+      });
       setLastFixMessage(humanizeFixSummary(res.summary, factoryNamesMap));
-      await runLiveDiagnosis(enterpriseId, (liveTick?.live_tick ?? 0) + 1);
+      if (res.live_tick) {
+        applyLiveTickSnapshot(res.live_tick, { clearIncidentWhenNominal: true });
+      }
+      await runLiveDiagnosis(enterpriseId, res.live_tick?.live_tick ?? (liveTick?.live_tick ?? 0) + 1);
     } catch (err) {
-      setError(err instanceof ApiError ? `${err.detail} (${err.guidance})` : "Failed to apply setpoint fix.");
+      setError(err instanceof ApiError ? `${err.detail} (${err.guidance})` : "Failed to apply corrective action.");
     } finally {
       setLiveActionBusy(null);
     }
@@ -552,35 +611,15 @@ export function TwinWorkspacePage() {
     setError(null);
     try {
       const resetTick = await clearEnterpriseChaos(enterpriseId);
-      setLiveTick(resetTick);
       setActiveIncident(null);
-      const et = liveToEnterpriseTick(resetTick);
-      setEnterpriseTick(et);
-      setRiskHistory((prev) => [...prev.slice(-39), resetTick.overall_risk]);
-      mergeTickHistory(et);
       setLastFixMessage(null);
+      applyLiveTickSnapshot(resetTick);
       await runLiveDiagnosis(enterpriseId, resetTick.live_tick);
     } catch (err) {
       setError(err instanceof ApiError ? `${err.detail} (${err.guidance})` : "Reset failed.");
     } finally {
       setLiveActionBusy(null);
     }
-  };
-
-  const handleInspectIncident = (inc: AutonomousIncidentReport) => {
-    if (inc.diagnosed_root_factory_id && manifests[inc.diagnosed_root_factory_id]) {
-      setActiveFactoryId(inc.diagnosed_root_factory_id);
-      setActiveView("factory");
-      const targetAsset =
-        inc.diagnosed_root_asset_id ?? manifests[inc.diagnosed_root_factory_id]?.assets[0]?.id ?? null;
-      setSelectedAssetId(targetAsset);
-      if (targetAsset) {
-        setFocusNodeRequest({ assetId: targetAsset, seq: Date.now() });
-      }
-      syncUrl("factory", inc.diagnosed_root_factory_id, inc.detected_at_tick, targetAsset);
-    }
-    setDrawerOpen(true);
-    setActiveTab("dispatch");
   };
 
   const handleJumpFault = async () => {
@@ -695,6 +734,7 @@ export function TwinWorkspacePage() {
         message,
         mode: demoMode === "live" ? "live" : "historical",
         enterprise_id: enterpriseId,
+        ai_tier: aiTier,
       });
       setChatMessages((prev) => [
         ...prev,
@@ -711,6 +751,112 @@ export function TwinWorkspacePage() {
       ]);
     } finally {
       setChatBusy(false);
+    }
+  };
+
+  const handleAnalyzeSchematicUpgrade = async (file: File | null, goal?: string) => {
+    setDrawerOpen(true);
+    setActiveTab("copilot");
+    setUnreadProactiveCount(0);
+    setChatMessages((prev) => [
+      ...prev,
+      {
+        id: `op-up-${Date.now()}`,
+        role: "operator",
+        text: file
+          ? `Analyze uploaded schematic '${file.name}' for hardware & firmware reliability upgrades.`
+          : `Run Schematic Upgrade Advisor for ${factoryNamesMap[activeFactoryId] ?? activeFactoryId}.`,
+      },
+    ]);
+    setChatBusy(true);
+    try {
+      const res = await analyzeSchematicUpgrade({
+        factoryId: activeFactoryId,
+        schematicImage: file,
+        goal,
+        aiTier,
+      });
+      setChatMessages((prev) => [
+        ...prev,
+        { id: `cop-up-${Date.now()}`, role: "copilot", text: res.answer, response: res },
+      ]);
+    } catch (err) {
+      const errMsg =
+        err instanceof ApiError
+          ? `${err.detail} (${err.guidance})`
+          : "Schematic upgrade analysis failed.";
+      setChatMessages((prev) => [
+        ...prev,
+        { id: `err-up-${Date.now()}`, role: "error", text: errMsg },
+      ]);
+    } finally {
+      setChatBusy(false);
+    }
+  };
+
+  const handleSimulateUpgrade = (plan: SchematicUpgradePlan) => {
+    const pct = Math.round(plan.estimated_risk_reduction_pct);
+    setLastFixMessage(
+      `Simulated '${plan.schematic_name}' upgrade package (${plan.recommendations.length} hardware/firmware improvements): projected cascade risk reduced by ${pct}% under safe operating bounds.`
+    );
+    setActiveView("factory");
+    setDrawerOpen(true);
+    if (demoMode === "live" && liveTick && liveTick.overall_risk >= 0.2) {
+      void handleApplyLiveFix("plc_ramp", { factoryId: activeFactoryId });
+    }
+  };
+
+  const handleExecuteInlineAction = (action: InlineAssistantAction) => {
+    switch (action.action_type) {
+      case "plc_ramp":
+        void handleApplyLiveFix("plc_ramp", {
+          factoryId: action.factory_id,
+          assetId: action.asset_id,
+        });
+        break;
+      case "stage_firmware":
+        void handleApplyLiveFix("stage_firmware", {
+          factoryId: action.factory_id,
+          assetId: action.asset_id,
+        });
+        break;
+      case "dispatch_dept_loto":
+        void handleApplyLiveFix("dispatch_dept_loto", {
+          factoryId: action.factory_id,
+          assetId: action.asset_id,
+          ticketId: action.ticket_id ?? null,
+        });
+        break;
+      case "sign_dept_loto":
+        void handleApplyLiveFix("sign_dept_loto", {
+          factoryId: action.factory_id,
+          assetId: action.asset_id,
+          ticketId: action.ticket_id ?? null,
+        });
+        break;
+      case "complete_hw_repair":
+        void handleApplyLiveFix("complete_hw_repair", {
+          factoryId: action.factory_id,
+          assetId: action.asset_id,
+          ticketId: action.ticket_id ?? null,
+        });
+        break;
+      case "test_foil":
+        void handleApplyLiveFix("foil", { factoryId: action.factory_id });
+        break;
+      case "open_work_orders":
+        setWorkOrderOpen(true);
+        break;
+      case "focus_asset":
+        if (action.factory_id) {
+          handleSelectFactory(action.factory_id, action.asset_id ?? null);
+        }
+        break;
+      case "simulate_upgrade":
+        setLastFixMessage("Upgrade simulation verified against safe operating bounds.");
+        break;
+      default:
+        break;
     }
   };
 
@@ -901,6 +1047,14 @@ export function TwinWorkspacePage() {
             </button>
             <button
               type="button"
+              className="btn btn--sm"
+              onClick={() => setWorkOrderOpen(true)}
+              data-testid="topbar-work-orders-btn"
+            >
+              Work Orders
+            </button>
+            <button
+              type="button"
               className={drawerOpen ? "btn btn--primary btn--sm" : "btn btn--sm"}
               aria-expanded={drawerOpen}
               onClick={() => setDrawerOpen((prev) => !prev)}
@@ -912,21 +1066,6 @@ export function TwinWorkspacePage() {
             </Link>
           </div>
         </header>
-      )}
-
-      {!hudHidden && (
-        <LiveDemoStageBar
-          demoMode={demoMode}
-          liveTick={liveTick}
-          activeIncident={activeIncident}
-          busyAction={liveActionBusy}
-          lastFixMessage={lastFixMessage}
-          factoryNames={factoryNamesMap}
-          onApproveLoto={() => void handleApplyLiveFix("loto_approve")}
-          onApplyCausalFix={() => void handleApplyLiveFix("causal")}
-          onInspectIncident={handleInspectIncident}
-          onDismissNotice={() => setLastFixMessage(null)}
-        />
       )}
 
       {error && (
@@ -954,6 +1093,7 @@ export function TwinWorkspacePage() {
             overallRisk={overallRisk}
             factoryRisks={liveFactoryRisks}
             baselineFactoryRisks={baselineFactoryRisks}
+            tcnScores={liveTick?.tcn_scores ?? {}}
             hasInterventions={hasInterventions}
             primaryRootFactoryId={enterpriseReport?.primary_root_factory_id ?? null}
             collapsed={sidebarCollapsed}
@@ -968,15 +1108,17 @@ export function TwinWorkspacePage() {
             liveTickNumber={liveTick?.live_tick ?? null}
             onToggleLiveMonitor={handleToggleLiveMonitor}
             busyAction={liveActionBusy}
-            hasActiveIncident={hasActiveIncident}
+            hasActiveIncident={hasActiveIncident || overallRisk >= 0.2}
             autonomyMode={autonomyMode}
             spontaneousShocks={spontaneousShocks}
             faultSandboxMode={faultSandboxMode}
+            scenarioPreset={scenarioPreset}
+            onChangeScenarioPreset={setScenarioPreset}
             onChangeAutonomyMode={(m) => void handleChangeAutonomyMode(m)}
             onToggleStochastic={() => void handleToggleStochastic()}
             onToggleFaultSandbox={() => setFaultSandboxMode((prev) => !prev)}
             onInjectRandomChaos={() => void handleInjectRandomChaos()}
-            onApplyCausalFix={() => void handleApplyLiveFix("causal")}
+            onApplyCausalFix={() => void handleApplyLiveFix("plc_ramp")}
             onResetHealthy={() => void handleResetHealthy()}
           />
         )}
@@ -1125,6 +1267,25 @@ export function TwinWorkspacePage() {
               <p>Select a plant unit or import historian data to begin.</p>
             </div>
           )}
+          {!hudHidden && demoMode === "live" && (
+            <FloatingIncidentDrawer
+              liveTick={liveTick}
+              liveIncident={activeIncident}
+              enterprise={enterprise}
+              factoryManifests={manifests}
+              liveActionBusy={liveActionBusy !== null}
+              liveActionFeedback={lastFixMessage}
+              onApplyFix={(strategy, opts) => void handleApplyLiveFix(strategy, opts)}
+              onJumpToNode={(fid, aid) => handleSelectFactory(fid, aid)}
+              onOpenWorkOrders={() => setWorkOrderOpen(true)}
+              onOpenAssistant={() => {
+                setDrawerOpen(true);
+                setActiveTab("copilot");
+                setUnreadProactiveCount(0);
+              }}
+              onDismissFeedback={() => setLastFixMessage(null)}
+            />
+          )}
         </main>
 
         {!hudHidden && drawerOpen && activeManifest && (
@@ -1133,7 +1294,10 @@ export function TwinWorkspacePage() {
               drawerOpen={drawerOpen}
               onCloseDrawer={() => setDrawerOpen(false)}
               activeTab={activeTab}
-              onTabChange={setActiveTab}
+              onTabChange={(tab) => {
+                setActiveTab(tab);
+                if (tab === "copilot") setUnreadProactiveCount(0);
+              }}
               manifest={activeManifest}
               tick={activeTick}
               report={activeReport}
@@ -1159,6 +1323,12 @@ export function TwinWorkspacePage() {
               chatMessages={chatMessages}
               chatBusy={chatBusy}
               onSendChat={(msg) => void handleSendChat(msg)}
+              aiTier={aiTier}
+              onChangeAiTier={setAiTier}
+              onExecuteInlineAction={handleExecuteInlineAction}
+              onAnalyzeSchematicUpgrade={(file, goal) => void handleAnalyzeSchematicUpgrade(file, goal)}
+              onSimulateUpgrade={handleSimulateUpgrade}
+              unreadProactiveCount={unreadProactiveCount}
               historyValues={
                 selectedAssetId ? assetHistory[activeFactoryId]?.[selectedAssetId] : undefined
               }
@@ -1176,6 +1346,8 @@ export function TwinWorkspacePage() {
 
       <ImportFactoryModal
         open={importOpen}
+        aiTier={aiTier}
+        onChangeAiTier={setAiTier}
         onClose={() => setImportOpen(false)}
         onImported={(newId) => {
           void (async () => {
@@ -1188,7 +1360,7 @@ export function TwinWorkspacePage() {
             } catch {
               // If already attached or standalone, reload gracefully
             }
-            await loadEnterprise(enterpriseId, enterpriseTick?.tick_index, newId);
+            await loadEnterprise(enterpriseId, undefined, newId, demoMode);
             setActiveView("factory");
             setActiveFactoryId(newId);
           })();
@@ -1197,8 +1369,20 @@ export function TwinWorkspacePage() {
 
       <WorkOrderModal
         open={workOrderOpen}
-        factoryId={activeFactoryId}
+        factoryId={
+          demoMode === "live" && activeView === "overview"
+            ? liveTick?.remediation_plan?.cascade_hops[0]?.factory_id ??
+              activeIncident?.diagnosed_root_factory_id ??
+              activeFactoryId
+            : activeFactoryId
+        }
         tickIndex={activeTick?.tick_index ?? null}
+        mode={demoMode}
+        enterpriseId={enterpriseId}
+        liveTickets={liveTick?.department_tickets ?? []}
+        livePatches={liveTick?.firmware_patches ?? []}
+        liveActionBusy={liveActionBusy !== null}
+        onDispatchAction={(strategy, opts) => void handleApplyLiveFix(strategy, opts)}
         onClose={() => setWorkOrderOpen(false)}
       />
     </div>

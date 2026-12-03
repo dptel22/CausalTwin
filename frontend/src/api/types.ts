@@ -293,18 +293,209 @@ export interface PidImportResponse {
   assumptions: ImportAssumptionsReport;
 }
 
+export type AiDeploymentTier = "meta_cloud" | "onsite_edge" | "deterministic";
+
+export type FaultScenarioPreset =
+  | "compound_hw_fw"
+  | "dual_root_cascade"
+  | "hardware_loto"
+  | "plc_drift"
+  | "random";
+
+export type DepartmentName =
+  | "Mechanical Maintenance"
+  | "Electrical & Controls"
+  | "Process Safety"
+  | "Robotics Reliability";
+
+export type DepartmentTicketStatus =
+  | "DRAFT"
+  | "ROUTED_TO_DEPT"
+  | "LOTO_SIGNED"
+  | "ENGINEER_DISPATCHED"
+  | "PART_REPLACED_VERIFIED";
+
+export interface FirmwarePatchSpec {
+  patch_id: string;
+  controller_id: string;
+  factory_id: string;
+  factory_name: string;
+  asset_id: string;
+  asset_label: string;
+  current_version: string;
+  target_version: string;
+  language: "IEC_61131_3_ST";
+  summary: string;
+  diff_lines: string[];
+  sha256: string;
+  safety_verified: boolean;
+  status: "PENDING" | "VERIFYING" | "FLASHING" | "ACTIVE";
+  applied_at_iso?: string | null;
+}
+
+export interface DepartmentWorkOrderTicket {
+  ticket_id: string;
+  incident_id: string;
+  factory_id: string;
+  factory_name: string;
+  asset_id: string;
+  asset_label: string;
+  department: DepartmentName;
+  assignee_name: string;
+  status: DepartmentTicketStatus;
+  parts_required: string[];
+  loto_steps: string[];
+  safety_warnings: string[];
+  citations: RagCitation[];
+  signed_by: string | null;
+  updated_at_iso: string;
+}
+
+export interface CascadeTraceHop {
+  step: number;
+  factory_id: string;
+  factory_name: string;
+  asset_id: string;
+  asset_label: string;
+  role: "ROOT_CAUSE" | "TIE_LINE_IMPACT" | "DOWNSTREAM_SYMPTOM";
+  risk: number;
+  lag_ticks: number;
+  link_label: string | null;
+}
+
+export interface NonlinearRemediationPlan {
+  incident_id: string;
+  scenario_preset: FaultScenarioPreset;
+  scenario_title: string;
+  is_compound: boolean;
+  requires_plc_ramp: boolean;
+  requires_firmware_patch: boolean;
+  requires_hardware_loto: boolean;
+  plc_ramp_status: "NOT_REQUIRED" | "PENDING" | "RAMPING" | "CONTAINED" | "COMPLETED";
+  plc_ramp_progress: number;
+  plc_ramp_steps_total: number;
+  plc_ramp_steps_done: number;
+  firmware_status: "NOT_REQUIRED" | "PENDING" | "ACTIVE";
+  hardware_status: "NOT_REQUIRED" | "PENDING_DISPATCH" | "AWAITING_LOTO" | "IN_REPAIR" | "VERIFIED";
+  cascade_hops: CascadeTraceHop[];
+  residual_hazard_note: string | null;
+  partial_containment_active: boolean;
+  fully_resolved: boolean;
+}
+
+export interface ToolExecutionTrace {
+  tool_name: string;
+  status: "VERIFIED" | "BLOCKED" | "FALLBACK";
+  latency_ms: number;
+  summary: string;
+}
+
+export interface InlineAssistantAction {
+  id: string;
+  label: string;
+  action_type:
+    | "plc_ramp"
+    | "stage_firmware"
+    | "dispatch_dept_loto"
+    | "sign_dept_loto"
+    | "complete_hw_repair"
+    | "test_foil"
+    | "focus_asset"
+    | "open_work_orders"
+    | "simulate_upgrade"
+    | "import_upgraded_unit";
+  factory_id?: string | null;
+  asset_id?: string | null;
+  ticket_id?: string | null;
+  variant?: "primary" | "secondary" | "danger";
+}
+
+export interface SchematicUpgradeNode {
+  id: string;
+  label: string;
+  stage: string;
+  is_new?: boolean;
+  domain_type?: string;
+}
+
+export interface SchematicUpgradeRecommendation {
+  category: "HARDWARE" | "FIRMWARE" | "INSTRUMENTATION";
+  title: string;
+  department: DepartmentName;
+  impact_summary: string;
+  detail: string;
+  code_diff?: string[];
+}
+
+export interface SchematicUpgradePlan {
+  plan_id: string;
+  factory_id: string;
+  factory_name: string;
+  schematic_name: string;
+  detected_nodes: string[];
+  detected_pipes: [string, string][];
+  bottlenecks: string[];
+  recommendations: SchematicUpgradeRecommendation[];
+  estimated_risk_reduction_pct: number;
+  before_nodes: SchematicUpgradeNode[];
+  after_nodes: SchematicUpgradeNode[];
+  before_edges: [string, string][];
+  after_edges: [string, string][];
+  added_edges: [string, string][];
+  model_used: string;
+  provider: "meta_llama_api" | "local_qlora_gguf" | "deterministic_fallback";
+  cache_hit: boolean;
+  citations: RagCitation[];
+}
+
+export interface GeneralizedImportSampleInfo {
+  sample_id: string;
+  title: string;
+  industry: string;
+  description: string;
+  has_csv: boolean;
+  has_schematic: boolean;
+  has_sop: boolean;
+  schematic_svg: string;
+}
+
+export interface SopExtractedLimit {
+  asset_id: string;
+  label: string;
+  danger_above: number | null;
+  danger_below: number | null;
+  unit: string;
+  citation: string;
+}
+
+export interface GeneralizedImportResponse extends PidImportResponse {
+  industry_domain: string;
+  telemetry_format: "csv" | "tsv" | "json" | "ndjson" | "synthetic_from_schematic";
+  synthetic_telemetry_generated: boolean;
+  sop_limits_extracted: SopExtractedLimit[];
+  schematic_preview_svg?: string | null;
+}
+
 export interface CopilotChatRequest {
   factory_id: string;
   tick_index?: number | null;
   window_size?: number;
   message: string;
   model_preference?: "auto" | "cloud_meta" | "local_gguf" | "deterministic";
+  ai_tier?: AiDeploymentTier;
   mode?: "historical" | "live";
   enterprise_id?: string | null;
 }
 
 export interface CopilotChatResponse {
-  intent: "APPLY_JOINT_FIX" | "EXPLAIN_TRAP" | "SAFETY_REFUSAL" | "INSPECT_SOP" | "GENERAL_QA";
+  intent:
+    | "APPLY_JOINT_FIX"
+    | "EXPLAIN_TRAP"
+    | "SAFETY_REFUSAL"
+    | "INSPECT_SOP"
+    | "SCHEMATIC_UPGRADE"
+    | "PROACTIVE_BRIEFING"
+    | "GENERAL_QA";
   answer: string;
   actions: AgentDispatchAction[];
   suppressed_explanation: string;
@@ -313,6 +504,11 @@ export interface CopilotChatResponse {
   firewall_verified: boolean;
   firewall_corrected: boolean;
   token_usage: TokenUsageRecord;
+  tool_traces?: ToolExecutionTrace[];
+  inline_actions?: InlineAssistantAction[];
+  upgrade_plan?: SchematicUpgradePlan | null;
+  ai_tier_active?: AiDeploymentTier;
+  proactive?: boolean;
 }
 
 export interface WorkOrderExportRequest {
@@ -320,6 +516,8 @@ export interface WorkOrderExportRequest {
   tick_index?: number | null;
   window_size?: number;
   format?: "json" | "markdown";
+  mode?: "historical" | "live";
+  enterprise_id?: string | null;
 }
 
 export interface CmmsWorkOrderItem {
@@ -329,6 +527,8 @@ export interface CmmsWorkOrderItem {
   stage: string;
   priority: string;
   assignee_role: string;
+  department?: DepartmentName;
+  ticket_status?: DepartmentTicketStatus;
   summary: string;
   safety_warnings: string[];
   citations: RagCitation[];
@@ -357,9 +557,12 @@ export interface WorkOrderExportResponse {
     priority: string;
     work_orders: CmmsWorkOrderItem[];
     plc_change_requests: PlcChangeRequestItem[];
+    firmware_change_requests?: FirmwarePatchSpec[];
   };
   loto_checklist: string[];
   markdown_ticket: string;
+  department_tickets?: DepartmentWorkOrderTicket[];
+  firmware_patches?: FirmwarePatchSpec[];
 }
 
 export interface EvalMetricRecord {
@@ -559,6 +762,7 @@ export interface LiveStochasticRequest {
 
 export interface ChaosInjectRequest {
   mode?: "random" | "targeted";
+  scenario_preset?: FaultScenarioPreset;
   factory_id?: string | null;
   asset_id?: string | null;
   severity?: number;
@@ -567,6 +771,7 @@ export interface ChaosInjectRequest {
 export interface ChaosFaultState {
   active: boolean;
   scenario_name: string;
+  scenario_preset?: FaultScenarioPreset;
   injected_factory_id: string | null;
   injected_asset_ids: string[];
   injected_factory_ids?: string[];
@@ -591,7 +796,16 @@ export interface EpisodeRecord {
   incident_id: string;
   tick_index: number;
   factory_id: string;
-  strategy: "foil" | "causal" | "loto_approve" | "autopilot";
+  strategy:
+    | "foil"
+    | "causal"
+    | "loto_approve"
+    | "autopilot"
+    | "plc_ramp"
+    | "stage_firmware"
+    | "dispatch_dept_loto"
+    | "sign_dept_loto"
+    | "complete_hw_repair";
   predicted_risk_after: number;
   observed_risk_after: number;
   falsification_error: number;
@@ -601,13 +815,26 @@ export interface EpisodeRecord {
   timestamp: string;
 }
 
+export type LiveFixStrategy =
+  | "foil"
+  | "causal"
+  | "loto_approve"
+  | "plc_ramp"
+  | "stage_firmware"
+  | "dispatch_dept_loto"
+  | "sign_dept_loto"
+  | "complete_hw_repair";
+
 export interface LiveApplyFixRequest {
-  strategy: "foil" | "causal" | "loto_approve";
+  strategy: LiveFixStrategy;
   factory_id?: string | null;
+  asset_id?: string | null;
+  ticket_id?: string | null;
+  signer_name?: string | null;
 }
 
 export interface LiveApplyFixResponse {
-  strategy: "foil" | "causal" | "loto_approve";
+  strategy: LiveFixStrategy;
   factory_id: string;
   applied_interventions: Record<string, number>;
   physically_actuatable: boolean;
@@ -618,6 +845,10 @@ export interface LiveApplyFixResponse {
   ramp_steps?: number;
   awaiting_loto_assets?: string[];
   episode_record?: EpisodeRecord | null;
+  live_tick?: LiveEnterpriseTick;
+  remediation_plan?: NonlinearRemediationPlan | null;
+  department_tickets?: DepartmentWorkOrderTicket[];
+  firmware_patches?: FirmwarePatchSpec[];
 }
 
 export interface AutonomousIncidentReport {
@@ -665,6 +896,10 @@ export interface LiveEnterpriseTick {
   regime_modes?: Record<string, string>;
   episode_ledger?: EpisodeRecord[];
   active_ramp_progress?: Record<string, number>;
+  remediation_plan?: NonlinearRemediationPlan | null;
+  department_tickets?: DepartmentWorkOrderTicket[];
+  firmware_patches?: FirmwarePatchSpec[];
+  proactive_brief?: CopilotChatResponse | null;
 }
 
 export interface StressTestRequest {

@@ -71,24 +71,24 @@ const ENGINEER_ROLES = [
   {
     num: "03",
     role: "Plant Operations & Shift Teams",
-    headline: "Turn root-cause findings into SOP-verified maintenance orders",
+    headline: "Coordinate PLC stabilization, firmware updates, and LOTO sign-off together",
     detail:
-      "Ask plain-language questions about plant operating manuals and export CMMS work orders and lockout-tagout checklists with exact SOP page references for SAP PM or IBM Maximo.",
+      "When faults span both controls and physical hardware, CausalTwin stages safe PLC stabilization, generates controller firmware diffs, routes LOTO permits to the right department engineer, and advises on schematic upgrades.",
   },
 ];
 
 const FAQ_PREVIEW = [
   {
-    q: "Does CausalTwin ever write directly to live PLCs without operator sign-off?",
-    a: "No. CausalTwin operates read-only by default and enforces human-in-the-loop approval plus lockout-tagout (LOTO) gates for physical hardware maintenance.",
+    q: "Does CausalTwin ever write directly to live PLCs or bypass LOTO sign-off?",
+    a: "No. CausalTwin operates read-only by default, separates software PLC stabilization from controller firmware patches, and requires explicit department LOTO sign-off for physical hardware repairs.",
   },
   {
     q: "Can we deploy CausalTwin on-premise inside an air-gapped plant network?",
-    a: "Yes. CausalTwin runs in a self-contained container with local SOP indexing and deterministic safety verification, requiring zero outbound internet access.",
+    a: "Yes. Choose Meta Cloud for rapid multimodal onboarding or run completely on-site with an air-gapped local model server, local SOP indexing, and deterministic safety verification with zero outbound traffic.",
   },
   {
-    q: "What data is required to start a plant pilot?",
-    a: "One standard historian CSV export (up to 50,000 rows and 64 tags) is enough to map operating bands and process links. Adding SOP PDFs or a P&ID image is optional.",
+    q: "What files are required to onboard a new plant unit?",
+    a: "Upload whatever you have on hand—CSV, TSV, or JSON historian exports, a P&ID schematic, an SOP PDF, or engineering notes. Even schematic-only partial bundles automatically build a correlated starter simulation.",
   },
 ];
 

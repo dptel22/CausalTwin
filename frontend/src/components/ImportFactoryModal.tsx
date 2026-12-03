@@ -2,36 +2,43 @@ import { useEffect, useRef, useState } from "react";
 import {
   ApiError,
   getFactoryTemplate,
-  importFactory,
-  importPidFactory,
+  importGeneralizedFactory,
+  listImportSamples,
 } from "../api/client";
 import type {
+  AiDeploymentTier,
   FactoryManifest,
-  ImportFactoryResponse,
-  ImportPreviewResponse,
-  PidImportResponse,
+  GeneralizedImportResponse,
+  GeneralizedImportSampleInfo,
 } from "../api/types";
 
 export interface ImportFactoryModalProps {
   open: boolean;
+  aiTier?: AiDeploymentTier;
+  onChangeAiTier?: (tier: AiDeploymentTier) => void;
   onClose: () => void;
   onImported: (factoryId: string, manifest: FactoryManifest) => void;
 }
 
-export function ImportFactoryModal({ open, onClose, onImported }: ImportFactoryModalProps) {
+export function ImportFactoryModal({
+  open,
+  aiTier = "meta_cloud",
+  onChangeAiTier,
+  onClose,
+  onImported,
+}: ImportFactoryModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const [tab, setTab] = useState<"csv" | "pid">("csv");
-  const [factoryName, setFactoryName] = useState("Custom Plant Line");
-  const [csvFile, setCsvFile] = useState<File | null>(null);
-  const [manifestFile, setManifestFile] = useState<File | null>(null);
+  const [factoryName, setFactoryName] = useState("");
+  const [telemetryFile, setTelemetryFile] = useState<File | null>(null);
+  const [schematicFile, setSchematicFile] = useState<File | null>(null);
   const [sopFile, setSopFile] = useState<File | null>(null);
-  const [pidImage, setPidImage] = useState<File | null>(null);
+  const [notesText, setNotesText] = useState("");
+  const [selectedSampleId, setSelectedSampleId] = useState<string | null>(null);
+  const [samples, setSamples] = useState<GeneralizedImportSampleInfo[]>([]);
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [preview, setPreview] = useState<ImportPreviewResponse | null>(null);
-  const [pidDraft, setPidDraft] = useState<PidImportResponse | null>(null);
-  const [draftJsonText, setDraftJsonText] = useState("");
+  const [preview, setPreview] = useState<GeneralizedImportResponse | null>(null);
 
   useEffect(() => {
     const dlg = dialogRef.current;
@@ -42,6 +49,9 @@ export function ImportFactoryModal({ open, onClose, onImported }: ImportFactoryM
       } else {
         dlg.setAttribute("open", "");
       }
+      listImportSamples()
+        .then((res) => setSamples(res.samples))
+        .catch(() => setSamples([]));
     } else {
       if (typeof dlg.close === "function") {
         if (dlg.open) dlg.close();
@@ -54,7 +64,7 @@ export function ImportFactoryModal({ open, onClose, onImported }: ImportFactoryM
   const handleClose = () => {
     setError(null);
     setPreview(null);
-    setPidDraft(null);
+    setSelectedSampleId(null);
     onClose();
   };
 
@@ -70,118 +80,70 @@ export function ImportFactoryModal({ open, onClose, onImported }: ImportFactoryM
       a.click();
       URL.revokeObjectURL(url);
     } catch (err) {
-      const msg = err instanceof ApiError ? err.guidance : "Failed to fetch starter template.";
-      setError(msg);
+      setError(err instanceof ApiError ? err.guidance : "Failed to fetch starter template.");
     }
   };
 
-  const handlePreviewCsv = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!csvFile) {
-      setError("Select a telemetry CSV file first.");
-      return;
-    }
+  const runPreview = async (sampleIdOverride: string | null) => {
     setBusy(true);
     setError(null);
+    setSelectedSampleId(sampleIdOverride);
     try {
-      const res = await importFactory({
-        factoryName: factoryName.trim() || "Custom Factory",
-        telemetryCsv: csvFile,
-        manifestJson: manifestFile,
-        sopFile,
-        preview: true,
-      });
-      if ("preview_only" in res && res.preview_only) {
-        setPreview(res as ImportPreviewResponse);
-      } else {
-        const committed = res as ImportFactoryResponse;
-        onImported(committed.factory_id, committed.manifest);
-        handleClose();
-      }
-    } catch (err) {
-      if (err instanceof ApiError) {
-        setError(`${err.detail} (${err.guidance})`);
-      } else {
-        setError("Import preview failed.");
-      }
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleCommitCsv = async () => {
-    if (!csvFile) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const res = await importFactory({
-        factoryName: factoryName.trim() || "Custom Factory",
-        telemetryCsv: csvFile,
-        manifestJson: manifestFile,
-        sopFile,
-        preview: false,
-      });
-      onImported(res.factory_id, res.manifest);
-      handleClose();
-    } catch (err) {
-      setError(err instanceof ApiError ? `${err.detail} (${err.guidance})` : "Commit failed.");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleRunPidImport = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!pidImage || !csvFile) {
-      setError("Select both a P&ID diagram image and a telemetry CSV.");
-      return;
-    }
-    setBusy(true);
-    setError(null);
-    try {
-      const res = await importPidFactory({
-        factoryName: factoryName.trim() || "Custom P&ID Factory",
-        pidImage,
-        telemetryCsv: csvFile,
-        sopFile,
+      const res = await importGeneralizedFactory({
+        factoryName: factoryName.trim() || undefined,
+        telemetryFile: sampleIdOverride ? null : telemetryFile,
+        schematicImage: sampleIdOverride ? null : schematicFile,
+        sopFile: sampleIdOverride ? null : sopFile,
+        notesText: sampleIdOverride ? undefined : notesText,
+        sampleId: sampleIdOverride,
+        aiTier,
         commit: false,
       });
-      setPidDraft(res);
-      setDraftJsonText(JSON.stringify(res.draft_manifest, null, 2));
+      setPreview(res);
+      if (!factoryName.trim()) {
+        setFactoryName(res.draft_manifest.factory_name);
+      }
     } catch (err) {
       setError(
         err instanceof ApiError
           ? `${err.detail} (${err.guidance})`
-          : "P&ID vision import failed."
+          : "Multimodal normalization preview failed."
       );
     } finally {
       setBusy(false);
     }
   };
 
-  const handleCommitPidDraft = async () => {
-    if (!csvFile) return;
+  const handlePreviewSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!telemetryFile && !schematicFile && !sopFile && !notesText.trim() && !selectedSampleId) {
+      setError(
+        "Upload any combination of telemetry (CSV/TSV/JSON), schematic image, SOP manual, engineering notes, or select a built-in customer sample below."
+      );
+      return;
+    }
+    await runPreview(selectedSampleId);
+  };
+
+  const handleCommit = async () => {
     setBusy(true);
     setError(null);
     try {
-      JSON.parse(draftJsonText);
-      const manifestBlob = new Blob([draftJsonText], { type: "application/json" });
-      const res = await importFactory({
-        factoryName: factoryName.trim() || "Custom P&ID Factory",
-        telemetryCsv: csvFile,
-        manifestJson: manifestBlob,
-        sopFile,
-        preview: false,
+      const res = await importGeneralizedFactory({
+        factoryName: factoryName.trim() || preview?.draft_manifest.factory_name || "Custom Plant Unit",
+        telemetryFile: selectedSampleId ? null : telemetryFile,
+        schematicImage: selectedSampleId ? null : schematicFile,
+        sopFile: selectedSampleId ? null : sopFile,
+        notesText: selectedSampleId ? undefined : notesText,
+        sampleId: selectedSampleId,
+        aiTier,
+        commit: true,
       });
-      onImported(res.factory_id, res.manifest);
+      onImported(res.factory_id, res.draft_manifest);
       handleClose();
     } catch (err) {
       setError(
-        err instanceof SyntaxError
-          ? "Draft manifest JSON has a syntax error. Fix JSON before committing."
-          : err instanceof ApiError
-            ? `${err.detail} (${err.guidance})`
-            : "Commit failed."
+        err instanceof ApiError ? `${err.detail} (${err.guidance})` : "Failed to launch digital twin."
       );
     } finally {
       setBusy(false);
@@ -193,50 +155,29 @@ export function ImportFactoryModal({ open, onClose, onImported }: ImportFactoryM
   return (
     <dialog
       ref={dialogRef}
-      className="rim-dialog"
+      className="rim-dialog rim-dialog--wide"
       aria-labelledby="import-dialog-title"
+      data-testid="import-factory-modal"
       onCancel={(e) => {
         e.preventDefault();
         handleClose();
       }}
     >
       <div className="dialog-head">
-        <h2 id="import-dialog-title">Connect plant unit</h2>
+        <div>
+          <h2 id="import-dialog-title">Connect a Plant Unit</h2>
+          <p className="label-muted" style={{ margin: "2px 0 0" }}>
+            Upload whatever files you have — spreadsheets, P&amp;ID drawings, SOP manuals, or quick notes. Missing telemetry is estimated automatically so you can start right away.
+          </p>
+        </div>
         <div className="workspace-bar__group">
           <button type="button" className="btn btn--sm" onClick={handleDownloadTemplate}>
-            Download template CSV
+            Template CSV
           </button>
           <button type="button" className="btn btn--sm" onClick={handleClose}>
             Close
           </button>
         </div>
-      </div>
-
-      <div className="dialog-tabs" role="tablist" aria-label="Import mode">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === "csv"}
-          className="dialog-tab"
-          onClick={() => {
-            setTab("csv");
-            setError(null);
-          }}
-        >
-          Raw CSV + SOP
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === "pid"}
-          className="dialog-tab"
-          onClick={() => {
-            setTab("pid");
-            setError(null);
-          }}
-        >
-          From P&amp;ID diagram
-        </button>
       </div>
 
       <div className="dialog-body">
@@ -246,199 +187,219 @@ export function ImportFactoryModal({ open, onClose, onImported }: ImportFactoryM
           </div>
         )}
 
-        {tab === "csv" && (
-          <form className="form-grid" onSubmit={handlePreviewCsv}>
-            <div className="form-row">
-              <label htmlFor="imp-factory-name">Plant unit name</label>
-              <input
-                id="imp-factory-name"
-                className="field"
-                type="text"
-                value={factoryName}
-                onChange={(e) => setFactoryName(e.target.value)}
-              />
-            </div>
-
-            <div className="form-row">
-              <label htmlFor="imp-csv">Historian CSV (max 15 MB, 50k rows, 64 columns)</label>
-              <input
-                id="imp-csv"
-                className="field"
-                type="file"
-                accept=".csv,text/csv"
-                onChange={(e) => setCsvFile(e.target.files?.[0] ?? null)}
-              />
-            </div>
-
-            <div className="form-row">
-              <label htmlFor="imp-manifest">Optional equipment configuration (JSON)</label>
-              <input
-                id="imp-manifest"
-                className="field"
-                type="file"
-                accept=".json,application/json"
-                onChange={(e) => setManifestFile(e.target.files?.[0] ?? null)}
-              />
-            </div>
-
-            <div className="form-row">
-              <label htmlFor="imp-sop">Optional SOP manual (PDF or Markdown)</label>
-              <input
-                id="imp-sop"
-                className="field"
-                type="file"
-                accept=".pdf,.md,.txt"
-                onChange={(e) => setSopFile(e.target.files?.[0] ?? null)}
-              />
-            </div>
-
-            <div className="workspace-bar__group">
-              <button
-                type="submit"
-                className="btn btn--secondary"
-                disabled={busy}
-                aria-busy={busy}
-              >
-                Preview import
-              </button>
-              {preview && (
-                <button
-                  type="button"
-                  className="btn btn--primary"
-                  disabled={busy}
-                  onClick={handleCommitCsv}
+        {/* 1-Click Built-in Customer Samples */}
+        {samples.length > 0 && (
+          <div className="import-sample-strip">
+            <div className="import-sample-head">
+              <strong>Try a sample plant bundle (1 click)</strong>
+              {onChangeAiTier && (
+                <select
+                  aria-label="Import parsing engine"
+                  className="field assistant-tier-select"
+                  value={aiTier}
+                  onChange={(e) => onChangeAiTier(e.target.value as AiDeploymentTier)}
                 >
-                  Save &amp; open line
-                </button>
+                  <option value="meta_cloud">Meta Cloud Vision (Recommended)</option>
+                  <option value="onsite_edge">On-Site Private Server</option>
+                  <option value="deterministic">Offline Parser</option>
+                </select>
               )}
             </div>
-          </form>
-        )}
-
-        {tab === "csv" && preview && (
-          <div className="form-grid">
-            <h3>Inferred line setup</h3>
-            <table className="data-table">
-              <tbody>
-                <tr>
-                  <th>Rows / raw columns</th>
-                  <td className="measure">
-                    {preview.assumptions.row_count} / {preview.assumptions.raw_column_count}
-                  </td>
-                </tr>
-                <tr>
-                  <th>Target source</th>
-                  <td className="measure">
-                    {preview.assumptions.target_source} ({preview.assumptions.target_column_name})
-                  </td>
-                </tr>
-                <tr>
-                  <th>Dropped columns</th>
-                  <td className="measure">
-                    {preview.assumptions.dropped_columns.length > 0
-                      ? preview.assumptions.dropped_columns.join(", ")
-                      : "None"}
-                  </td>
-                </tr>
-                <tr>
-                  <th>Inferred bounds</th>
-                  <td>
-                    {preview.assumptions.bounds_inferred_from_percentile
-                      ? "Derived from observed percentiles"
-                      : "Explicit manifest bounds"}
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-            {preview.assumptions.warnings.length > 0 && (
-              <div className="status-banner status-banner--warn">
-                <span>{preview.assumptions.warnings.join(" | ")}</span>
-              </div>
-            )}
+            <div className="import-sample-grid">
+              {samples.map((s) => {
+                const tags = [
+                  s.has_csv ? "Telemetry" : null,
+                  s.has_schematic ? "P&ID Schematic" : null,
+                  s.has_sop ? "SOP Manual" : null,
+                ].filter((t): t is string => t !== null);
+                return (
+                  <button
+                    key={s.sample_id}
+                    type="button"
+                    className={`import-sample-card ${selectedSampleId === s.sample_id ? "selected" : ""}`}
+                    disabled={busy}
+                    onClick={() => runPreview(s.sample_id)}
+                    data-testid={`import-sample-${s.sample_id}`}
+                  >
+                    <div className="import-sample-title">{s.title}</div>
+                    <div className="label-muted">{s.industry}</div>
+                    <p className="import-sample-desc">{s.description}</p>
+                    <div className="import-sample-tags">
+                      {tags.map((tag) => (
+                        <span key={tag} className="chip">
+                          {tag}
+                        </span>
+                      ))}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         )}
 
-        {tab === "pid" && (
-          <form className="form-grid" onSubmit={handleRunPidImport}>
+        <form className="form-grid" onSubmit={handlePreviewSubmit}>
+          <div className="import-two-col">
             <div className="form-row">
-              <label htmlFor="pid-factory-name">Plant unit name</label>
+              <label htmlFor="gen-factory-name">Plant unit name (optional)</label>
               <input
-                id="pid-factory-name"
+                id="gen-factory-name"
                 className="field"
                 type="text"
+                placeholder="e.g., East Chiller Loop CH-04"
                 value={factoryName}
                 onChange={(e) => setFactoryName(e.target.value)}
               />
             </div>
+
             <div className="form-row">
-              <label htmlFor="pid-image">P&amp;ID diagram image (PNG, JPG, WebP)</label>
+              <label htmlFor="gen-telemetry">Telemetry export (CSV, TSV, JSON, NDJSON — optional)</label>
               <input
-                id="pid-image"
+                id="gen-telemetry"
                 className="field"
                 type="file"
-                accept="image/png,image/jpeg,image/webp"
-                onChange={(e) => setPidImage(e.target.files?.[0] ?? null)}
+                accept=".csv,.tsv,.json,.ndjson,.jsonl,.txt"
+                onChange={(e) => {
+                  setSelectedSampleId(null);
+                  setTelemetryFile(e.target.files?.[0] ?? null);
+                }}
               />
             </div>
+
             <div className="form-row">
-              <label htmlFor="pid-csv">Telemetry CSV</label>
+              <label htmlFor="gen-schematic">P&amp;ID or system schematic (PNG, JPG, WebP, SVG — optional)</label>
               <input
-                id="pid-csv"
+                id="gen-schematic"
                 className="field"
                 type="file"
-                accept=".csv,text/csv"
-                onChange={(e) => setCsvFile(e.target.files?.[0] ?? null)}
+                accept="image/*,.svg"
+                onChange={(e) => {
+                  setSelectedSampleId(null);
+                  setSchematicFile(e.target.files?.[0] ?? null);
+                }}
               />
             </div>
+
             <div className="form-row">
-              <label htmlFor="pid-sop">Optional SOP manual (PDF or Markdown)</label>
+              <label htmlFor="gen-sop">SOP manual / safety datasheet (PDF, MD, TXT — optional)</label>
               <input
-                id="pid-sop"
+                id="gen-sop"
                 className="field"
                 type="file"
                 accept=".pdf,.md,.txt"
-                onChange={(e) => setSopFile(e.target.files?.[0] ?? null)}
+                onChange={(e) => {
+                  setSelectedSampleId(null);
+                  setSopFile(e.target.files?.[0] ?? null);
+                }}
               />
             </div>
-            <div className="workspace-bar__group">
-              <button
-                type="submit"
-                className="btn btn--secondary"
-                disabled={busy}
-                aria-busy={busy}
-              >
-                Analyze P&amp;ID diagram
-              </button>
-              {pidDraft && (
-                <button
-                  type="button"
-                  className="btn btn--primary"
-                  disabled={busy}
-                  onClick={handleCommitPidDraft}
-                >
-                  Commit edited manifest
-                </button>
-              )}
-            </div>
-          </form>
-        )}
+          </div>
 
-        {tab === "pid" && pidDraft && (
-          <div className="form-grid">
+          <div className="form-row">
+            <label htmlFor="gen-notes">Engineering notes or tag descriptions (optional)</label>
+            <textarea
+              id="gen-notes"
+              className="field"
+              rows={2}
+              placeholder="e.g., Inlet valve feeds primary compressor -> heat exchanger; high vibration trips compressor above 5.5 mm/s..."
+              value={notesText}
+              onChange={(e) => {
+                setSelectedSampleId(null);
+                setNotesText(e.target.value);
+              }}
+            />
+          </div>
+
+          <div className="workspace-bar__group">
+            <button
+              type="submit"
+              className="btn btn--secondary"
+              disabled={busy}
+              aria-busy={busy}
+              data-testid="import-preview-btn"
+            >
+              {busy ? "Analyzing files..." : "Preview unit setup"}
+            </button>
+            {preview && (
+              <button
+                type="button"
+                className="btn btn--primary"
+                disabled={busy}
+                onClick={handleCommit}
+                data-testid="import-commit-btn"
+              >
+                Open unit in workspace ({preview.draft_manifest.assets.length} equipment nodes)
+              </button>
+            )}
+          </div>
+        </form>
+
+        {preview && (
+          <div className="form-grid import-preview-panel" data-testid="import-preview-panel">
             <div className="status-banner status-banner--ok">
-              <span>Diagram parsed and ready to save.</span>
-            </div>
-            <details className="citation-details">
-              <summary>Advanced: edit inferred equipment configuration</summary>
-              <div className="form-row" style={{ marginTop: "var(--space-xs)" }}>
-                <label htmlFor="pid-draft-json">Equipment configuration (JSON)</label>
-                <textarea
-                  id="pid-draft-json"
-                  className="code-area"
-                  value={draftJsonText}
-                  onChange={(e) => setDraftJsonText(e.target.value)}
-                />
+              <div>
+                <strong>{preview.draft_manifest.factory_name}</strong> · {preview.industry_domain}
+                <div className="label-muted">
+                  Format: {preview.telemetry_format} · {preview.total_ticks} readings ·{" "}
+                  {preview.extracted_pipes.length} connections
+                  {preview.synthetic_telemetry_generated ? " · Starter simulation generated" : ""}
+                </div>
               </div>
+              <button
+                type="button"
+                className="btn btn--primary btn--sm"
+                disabled={busy}
+                onClick={handleCommit}
+              >
+                Open unit
+              </button>
+            </div>
+
+            {preview.sop_limits_extracted.length > 0 && (
+              <div>
+                <h3 style={{ marginBottom: 6 }}>Safety Limits Extracted from SOP</h3>
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Asset / Tag</th>
+                      <th>Limit</th>
+                      <th>Source Clause</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {preview.sop_limits_extracted.slice(0, 6).map((lim, idx) => (
+                      <tr key={`${lim.asset_id}-${idx}`}>
+                        <td>{lim.label}</td>
+                        <td className="measure">
+                          {lim.danger_above !== null ? `> ${lim.danger_above}` : ""}
+                          {lim.danger_below !== null ? `< ${lim.danger_below}` : ""} {lim.unit}
+                        </td>
+                        <td className="label-muted">{lim.citation}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {preview.assumptions.warnings.length > 0 && (
+              <ul className="import-notes-list">
+                {preview.assumptions.warnings.map((n, idx) => (
+                  <li key={idx} className="label-muted">
+                    {n}
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            <details className="citation-details">
+              <summary>
+                Inspect Inferred Manifest ({preview.draft_manifest.assets.length} assets,{" "}
+                {preview.extracted_pipes.length} pipes)
+              </summary>
+              <pre className="firmware-diff-box" style={{ marginTop: 6 }}>
+                {JSON.stringify(preview.draft_manifest, null, 2)}
+              </pre>
             </details>
           </div>
         )}

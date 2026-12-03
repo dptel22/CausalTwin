@@ -49,6 +49,39 @@ export function computeRobustBaseline(values: number[]): [number, number] {
   return [med, scale];
 }
 
+function splitCsvLine(line: string, sep: string): string[] {
+  const fields: string[] = [];
+  let cur = "";
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        cur += '"';
+        i += 1;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === sep && !inQuotes) {
+      fields.push(cur.trim());
+      cur = "";
+    } else {
+      cur += ch;
+    }
+  }
+  fields.push(cur.trim());
+  return fields;
+}
+
+function resolveConfinedPath(baseDir: string, ...segments: string[]): string {
+  const baseResolved = path.resolve(baseDir);
+  const resolved = path.resolve(baseResolved, ...segments);
+  if (resolved !== baseResolved && !resolved.startsWith(baseResolved + path.sep)) {
+    throw Object.assign(new Error("Invalid path outside dataset directory."), { status: 400 });
+  }
+  return resolved;
+}
+
 export function parseCsvText(rawText: string): { headers: string[]; dataRows: Record<string, string>[] } {
   const clean = rawText.replace(/^\uFEFF/, "").trim();
   if (!clean) {
@@ -60,7 +93,7 @@ export function parseCsvText(rawText: string): { headers: string[]; dataRows: Re
   }
   const headerLine = lines[0];
   const sep = headerLine.split(";").length > headerLine.split(",").length ? ";" : ",";
-  const headers = headerLine.split(sep).map((h) => h.trim().replace(/^"|"$/g, ""));
+  const headers = splitCsvLine(headerLine, sep);
   if (headers.length > MAX_CSV_COLS) {
     throw new Error(`CSV exceeds maximum column limit (${MAX_CSV_COLS}).`);
   }
@@ -69,11 +102,11 @@ export function parseCsvText(rawText: string): { headers: string[]; dataRows: Re
   }
   const dataRows: Record<string, string>[] = [];
   for (let i = 1; i < lines.length; i++) {
-    const parts = lines[i].split(sep);
+    const parts = splitCsvLine(lines[i], sep);
     if (parts.length < headers.length) continue;
     const row: Record<string, string> = {};
     for (let j = 0; j < headers.length; j++) {
-      row[headers[j]] = (parts[j] ?? "").trim().replace(/^"|"$/g, "");
+      row[headers[j]] = parts[j] ?? "";
     }
     dataRows.push(row);
   }
@@ -140,25 +173,22 @@ function topoSortEnterprise(ent: Omit<EnterpriseManifest, "topo_order">): string
 
 const _factoryCache = new Map<string, LoadedFactory>();
 const _enterpriseCache = new Map<string, EnterpriseManifest>();
-
-export function listBundledFactories(): Array<{
+type BundledFactorySummary = {
   factory_id: string;
   factory_name: string;
   description: string;
   asset_count: number;
   target_metric: string;
   is_custom: boolean;
-}> {
+};
+let _bundledFactoriesListCache: BundledFactorySummary[] | null = null;
+let _bundledEnterprisesListCache: EnterpriseManifest[] | null = null;
+
+export function listBundledFactories(): BundledFactorySummary[] {
+  if (_bundledFactoriesListCache) return _bundledFactoriesListCache;
   if (!fs.existsSync(DATASETS_DIR)) return [];
   const entries = fs.readdirSync(DATASETS_DIR, { withFileTypes: true });
-  const results: Array<{
-    factory_id: string;
-    factory_name: string;
-    description: string;
-    asset_count: number;
-    target_metric: string;
-    is_custom: boolean;
-  }> = [];
+  const results: BundledFactorySummary[] = [];
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
     const manifestPath = path.join(DATASETS_DIR, entry.name, "factory.json");
@@ -174,14 +204,15 @@ export function listBundledFactories(): Array<{
       is_custom: false,
     });
   }
-  return results.sort((a, b) => a.factory_id.localeCompare(b.factory_id));
+  _bundledFactoriesListCache = results.sort((a, b) => a.factory_id.localeCompare(b.factory_id));
+  return _bundledFactoriesListCache;
 }
 
 export function loadBundledFactory(factoryId: string): LoadedFactory {
   const cached = _factoryCache.get(factoryId);
   if (cached) return cached;
 
-  const dir = path.join(DATASETS_DIR, factoryId);
+  const dir = resolveConfinedPath(DATASETS_DIR, factoryId);
   const manifestPath = path.join(dir, "factory.json");
   const csvPath = path.join(dir, "telemetry.csv");
   if (!fs.existsSync(manifestPath) || !fs.existsSync(csvPath)) {
@@ -211,15 +242,17 @@ export function loadBundledFactory(factoryId: string): LoadedFactory {
 }
 
 export function listBundledEnterprises(): EnterpriseManifest[] {
+  if (_bundledEnterprisesListCache) return _bundledEnterprisesListCache;
   if (!fs.existsSync(ENTERPRISES_DIR)) return [];
   const files = fs.readdirSync(ENTERPRISES_DIR).filter((f) => f.endsWith(".json")).sort();
-  return files.map((f) => loadBundledEnterprise(f.replace(/\.json$/, "")));
+  _bundledEnterprisesListCache = files.map((f) => loadBundledEnterprise(f.replace(/\.json$/, "")));
+  return _bundledEnterprisesListCache;
 }
 
 export function loadBundledEnterprise(enterpriseId: string): EnterpriseManifest {
   const cached = _enterpriseCache.get(enterpriseId);
   if (cached) return cached;
-  const fpath = path.join(ENTERPRISES_DIR, `${enterpriseId}.json`);
+  const fpath = resolveConfinedPath(ENTERPRISES_DIR, `${enterpriseId}.json`);
   if (!fs.existsSync(fpath)) {
     throw new Error(`Enterprise '${enterpriseId}' not found.`);
   }

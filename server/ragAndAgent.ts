@@ -11,14 +11,19 @@ import type {
   CmmsWorkOrderItem,
   CopilotChatRequest,
   CopilotChatResponse,
+  DepartmentWorkOrderTicket,
   DispatchActionKind,
   EnterpriseAnalysisReport,
   EnterpriseManifest,
   EpisodeRecord,
   FactoryAnalysisReport,
   FactoryManifest,
+  FaultScenarioPreset,
+  FirmwarePatchSpec,
   LiveApplyFixResponse,
   LiveEnterpriseTick,
+  LiveFixStrategy,
+  NonlinearRemediationPlan,
   PlcChangeRequestItem,
   RagCitation,
   StressTestRequest,
@@ -47,6 +52,12 @@ import {
   computeRobustBaseline,
   type LoadedFactory,
 } from "./dataLoader";
+import {
+  buildCascadeTraceHops,
+  buildDepartmentTicketForAsset,
+  buildFirmwarePatchForAsset,
+  buildProactiveIncidentBrief,
+} from "./v5ToolsAndPhysics";
 
 // ---------------------------------------------------------------------------
 // Hybrid BM25 + TF-IDF Document RAG strictly scoped by factory_id
@@ -686,10 +697,19 @@ export function answerCopilotQuery(
 // CMMS Work Order + LOTO Markdown Exporter
 // ---------------------------------------------------------------------------
 
-export function buildWorkOrder(report: FactoryAnalysisReport, manifest: FactoryManifest): WorkOrderExportResponse {
+export function buildWorkOrder(
+  report: FactoryAnalysisReport,
+  manifest: FactoryManifest,
+  extra?: {
+    departmentTickets?: DepartmentWorkOrderTicket[];
+    firmwarePatches?: FirmwarePatchSpec[];
+  }
+): WorkOrderExportResponse {
   const woId = `WO-${manifest.factory_id.toUpperCase()}-T${report.tick_index}`;
   const generatedAt = new Date().toISOString().replace(/\.\d+Z$/, "Z");
   const assetMap = new Map(manifest.assets.map((a) => [a.id, a]));
+  const deptTickets = extra?.departmentTickets ?? [];
+  const fwPatches = extra?.firmwarePatches ?? [];
 
   const workOrders: CmmsWorkOrderItem[] = [];
   const plcChanges: PlcChangeRequestItem[] = [];
@@ -701,13 +721,18 @@ export function buildWorkOrder(report: FactoryAnalysisReport, manifest: FactoryM
       if (!lotoChecklist.includes(warn)) lotoChecklist.push(warn);
     }
     if (act.action_kind === "HARDWARE_WORK_ORDER") {
+      const matchTicket = deptTickets.find((t) => t.asset_id === act.asset_id);
       workOrders.push({
-        work_order_item_id: `${woId}-HW${hwIdx++}`,
+        work_order_item_id: matchTicket?.ticket_id ?? `${woId}-HW${hwIdx++}`,
         asset_id: act.asset_id,
         label: act.label,
         stage: act.stage,
         priority: act.priority,
-        assignee_role: act.assignee_role ?? "Mechanical Maintenance Technician",
+        assignee_role: matchTicket
+          ? `${matchTicket.department} — ${matchTicket.assignee_name}`
+          : act.assignee_role ?? "Mechanical Maintenance Technician",
+        department: matchTicket?.department,
+        ticket_status: matchTicket?.status,
         summary: act.summary,
         safety_warnings: act.safety_warnings,
         citations: act.citations,
@@ -736,23 +761,55 @@ export function buildWorkOrder(report: FactoryAnalysisReport, manifest: FactoryM
     }
   }
 
+  for (const t of deptTickets) {
+    for (const step of t.loto_steps) {
+      if (!lotoChecklist.includes(step)) lotoChecklist.push(step);
+    }
+    if (!workOrders.some((w) => w.work_order_item_id === t.ticket_id)) {
+      workOrders.push({
+        work_order_item_id: t.ticket_id,
+        asset_id: t.asset_id,
+        label: `${t.asset_label} (${t.factory_name})`,
+        stage: "start",
+        priority: "CRITICAL",
+        assignee_role: `${t.department} — ${t.assignee_name}`,
+        department: t.department,
+        ticket_status: t.status,
+        summary: `Physical hardware maintenance & parts replacement (${t.parts_required.join(", ")}). Status: ${t.status}.`,
+        safety_warnings: t.safety_warnings,
+        citations: t.citations,
+      });
+    }
+  }
+
   const priority =
-    report.factual_failure_risk >= 0.5
+    report.factual_failure_risk >= 0.5 || deptTickets.length > 0
       ? "P1_IMMEDIATE"
-      : workOrders.length > 0 || plcChanges.length > 0
-      ? "P2_HIGH"
-      : "P3_ROUTINE";
+      : workOrders.length > 0 || plcChanges.length > 0 || fwPatches.length > 0
+        ? "P2_HIGH"
+        : "P3_ROUTINE";
 
   const lines = [
-    `# Maintenance & PLC Dispatch Ticket — ${woId}`,
+    `# Maintenance, Firmware & PLC Dispatch Ticket — ${woId}`,
     "",
     `- **Factory:** ${manifest.factory_name} (\`${manifest.factory_id}\`)`,
     `- **Tick:** \`${report.tick_index}\` | **Generated:** \`${generatedAt}\` | **Priority:** \`${priority}\``,
     `- **Risk Recovery:** \`${(report.factual_failure_risk * 100).toFixed(2)}%\` -> **\`${(report.joint_predicted_risk * 100).toFixed(2)}%\`**`,
     "",
-    "## Hardware Maintenance Work Orders",
+    "## Department Hardware Maintenance & LOTO Orders",
     ...(workOrders.length > 0
-      ? workOrders.map((wo) => `- **[${wo.work_order_item_id}] ${wo.label}** (${wo.stage}): ${wo.summary}`)
+      ? workOrders.map(
+          (wo) =>
+            `- **[${wo.work_order_item_id}] ${wo.label}** (${wo.assignee_role} | Status: \`${wo.ticket_status ?? "ROUTED_TO_DEPT"}\`): ${wo.summary}`
+        )
+      : ["- None required."]),
+    "",
+    "## PLC Firmware / IEC 61131-3 Logic Patches",
+    ...(fwPatches.length > 0
+      ? fwPatches.map(
+          (fw) =>
+            `- **[${fw.patch_id}] ${fw.controller_id}** (\`${fw.current_version}\` -> \`${fw.target_version}\`, Status: \`${fw.status}\`, SHA-256: \`${fw.sha256}\`): ${fw.summary}`
+        )
       : ["- None required."]),
     "",
     "## PLC & Process Setpoint Change Requests",
@@ -780,9 +837,12 @@ export function buildWorkOrder(report: FactoryAnalysisReport, manifest: FactoryM
       priority,
       work_orders: workOrders,
       plc_change_requests: plcChanges,
+      firmware_change_requests: fwPatches,
     },
     loto_checklist: lotoChecklist,
     markdown_ticket: lines.join("\n"),
+    department_tickets: deptTickets,
+    firmware_patches: fwPatches,
   };
 }
 
@@ -839,6 +899,13 @@ export class LiveEnterpriseSimulator {
   episodeLedger: EpisodeRecord[] = [];
   latestLiveRows: Record<string, Record<string, number>> = {};
 
+  // v5 Nonlinear 3-track remediation state
+  firmwareBugActive: Record<string, boolean> = {};
+  firmwarePatches: FirmwarePatchSpec[] = [];
+  departmentTickets: DepartmentWorkOrderTicket[] = [];
+  remediationPlan: NonlinearRemediationPlan | null = null;
+  proactiveBrief: CopilotChatResponse | null = null;
+
   private rng: () => number;
   private arNoise: Record<string, Record<string, number>> = {};
   private wearState: Record<string, Record<string, number>> = {};
@@ -854,6 +921,7 @@ export class LiveEnterpriseSimulator {
   private chaosState: ChaosFaultState = {
     active: false,
     scenario_name: "",
+    scenario_preset: "random",
     injected_factory_id: null,
     injected_asset_ids: [],
     injected_factory_ids: [],
@@ -1076,16 +1144,21 @@ export class LiveEnterpriseSimulator {
       }
 
       const scmRisk = clip(noisy[man.target_metric] ?? 0.024, 0.015, 0.995);
-      if (quadHazard > 0 || maxWear > 0.15) {
-        const shsRisk = 1 - Math.exp(-(quadHazard + 0.55 * maxWear * maxWear));
+      const fwBug = Boolean(this.firmwareBugActive[fid]);
+      const fwResidual = fwBug ? 0.36 + 0.04 * Math.sin(this.liveTick * 0.7) : 0;
+
+      if (quadHazard > 0 || maxWear > 0.12 || fwBug) {
+        const shsRisk = 1 - Math.exp(-(quadHazard + 0.58 * maxWear * maxWear + fwResidual));
         noisy[man.target_metric] = clip(Math.max(scmRisk, shsRisk), 0.02, 0.995);
       } else {
         // Calm healthy floor (~0.024 -> 5-factory noisy-OR ~11.4% < 20%, 0 false alarms)
         noisy[man.target_metric] = clip(Math.min(scmRisk, 0.028), 0.018, 0.03);
       }
 
-      if (maxWear >= 0.35 || noisy[man.target_metric] >= 0.55) {
+      if (maxWear >= 0.3 || noisy[man.target_metric] >= 0.55) {
         this.regimeModes[fid] = noisy[man.target_metric] >= 0.65 ? "SHOCKED" : "DEGRADING";
+      } else if (fwBug) {
+        this.regimeModes[fid] = "DEGRADING";
       } else if (noisy[man.target_metric] < 0.15 && maxWear < 0.05) {
         this.regimeModes[fid] = "NOMINAL";
       }
@@ -1095,6 +1168,77 @@ export class LiveEnterpriseSimulator {
       this.latestLiveRows[fid] = { ...noisy };
     }
     if (!recordOnly) this.liveTick += 1;
+    this.syncRemediationPlanProgress();
+  }
+
+  private syncRemediationPlanProgress(): void {
+    const plan = this.remediationPlan;
+    if (!plan) return;
+
+    const rampKeys = Object.values(this.activeRamps).flatMap((m) => Object.values(m));
+    if (rampKeys.length > 0) {
+      const avgProg =
+        rampKeys.reduce((acc, r) => acc + clip(1 - r.stepsLeft / Math.max(1, r.totalSteps), 0, 1), 0) /
+        rampKeys.length;
+      const doneSteps = Math.max(1, Math.round(avgProg * plan.plc_ramp_steps_total));
+      plan.plc_ramp_status = "RAMPING";
+      plan.plc_ramp_progress = Number(avgProg.toFixed(3));
+      plan.plc_ramp_steps_done = doneSteps;
+    } else if (plan.plc_ramp_status === "RAMPING") {
+      plan.plc_ramp_progress = 1;
+      plan.plc_ramp_steps_done = plan.plc_ramp_steps_total;
+      const pendingOther =
+        (plan.requires_firmware_patch && plan.firmware_status !== "ACTIVE") ||
+        (plan.requires_hardware_loto && plan.hardware_status !== "VERIFIED");
+      plan.plc_ramp_status = pendingOther ? "CONTAINED" : "COMPLETED";
+    }
+
+    const fwDone = !plan.requires_firmware_patch || this.firmwarePatches.every((p) => p.status === "ACTIVE");
+    plan.firmware_status = !plan.requires_firmware_patch ? "NOT_REQUIRED" : fwDone ? "ACTIVE" : "PENDING";
+
+    const hwTickets = this.departmentTickets;
+    if (!plan.requires_hardware_loto || hwTickets.length === 0) {
+      plan.hardware_status = "NOT_REQUIRED";
+    } else if (hwTickets.every((t) => t.status === "PART_REPLACED_VERIFIED")) {
+      plan.hardware_status = "VERIFIED";
+    } else if (hwTickets.some((t) => t.status === "LOTO_SIGNED" || t.status === "ENGINEER_DISPATCHED")) {
+      plan.hardware_status = "IN_REPAIR";
+    } else {
+      plan.hardware_status = "AWAITING_LOTO";
+    }
+
+    const plcReady =
+      !plan.requires_plc_ramp ||
+      plan.plc_ramp_status === "CONTAINED" ||
+      plan.plc_ramp_status === "COMPLETED";
+
+    if (plcReady && fwDone && (!plan.requires_hardware_loto || plan.hardware_status === "VERIFIED")) {
+      plan.plc_ramp_status = plan.requires_plc_ramp ? "COMPLETED" : "NOT_REQUIRED";
+      plan.partial_containment_active = false;
+      plan.fully_resolved = true;
+      plan.residual_hazard_note = null;
+      this.chaosState.active = false;
+      this.agentState = "RESOLVED";
+      if (this.latestIncident) this.latestIncident.status = "REMEDIATED";
+    } else {
+      plan.fully_resolved = false;
+      plan.partial_containment_active = plan.plc_ramp_status === "CONTAINED" || plan.plc_ramp_status === "RAMPING";
+      const missing: string[] = [];
+      if (plan.requires_plc_ramp && plan.plc_ramp_status === "PENDING") {
+        missing.push("PLC containment ramp");
+      }
+      if (plan.requires_firmware_patch && !fwDone) {
+        missing.push("IEC 61131-3 firmware patch (windup recurrence risk active)");
+      }
+      if (plan.requires_hardware_loto && plan.hardware_status !== "VERIFIED") {
+        const dept = hwTickets[0]?.department ?? "Maintenance";
+        missing.push(`${dept} LOTO sign-off & physical part replacement`);
+      }
+      plan.residual_hazard_note =
+        missing.length > 0
+          ? `Partial containment only — residual hazard remains until completed: ${missing.join(" + ")}.`
+          : null;
+    }
   }
 
   private buildTickPayload(mutateState = true): { tickObj: LiveEnterpriseTick; shouldTrigger: boolean } {
@@ -1219,6 +1363,10 @@ export class LiveEnterpriseSimulator {
         regime_modes: { ...this.regimeModes },
         episode_ledger: this.episodeLedger.slice(-12),
         active_ramp_progress: { ...this.activeRampProgress },
+        remediation_plan: this.remediationPlan ? { ...this.remediationPlan } : null,
+        department_tickets: this.departmentTickets.map((t) => ({ ...t })),
+        firmware_patches: this.firmwarePatches.map((p) => ({ ...p })),
+        proactive_brief: this.proactiveBrief,
       },
       shouldTrigger,
     };
@@ -1252,7 +1400,7 @@ export class LiveEnterpriseSimulator {
     return this.currentSnapshot();
   }
 
-  injectChaos(req: ChaosInjectRequest): ChaosFaultState {
+  injectChaos(req: ChaosInjectRequest, ragEngine?: HybridRagEngine): ChaosFaultState {
     this.chaosEpoch += 1;
     this.activeChaosOffsets = {};
     this.activeBiasDrift = {};
@@ -1262,19 +1410,47 @@ export class LiveEnterpriseSimulator {
     this.lastDiagnosisTick = -999;
     this.agentState = "MONITORING";
     this.activeRampProgress = {};
+    this.firmwareBugActive = {};
+    this.firmwarePatches = [];
+    this.departmentTickets = [];
+    this.remediationPlan = null;
+    this.proactiveBrief = null;
+
     for (const fid of this.enterprise.factory_ids) {
       this.activeRamps[fid] = {};
       this.awaitingLotoAssets[fid] = [];
       this.agentStates[fid] = "MONITORING";
       this.regimeModes[fid] = "NOMINAL";
+      this.firmwareBugActive[fid] = false;
       for (const a of this.manifests[fid].assets) this.wearState[fid][a.id] = 0;
     }
 
-    const severity = clip(req.severity ?? 1.0, 0.2, 2.0);
+    const severity = clip(req.severity ?? 1.15, 0.2, 2.0);
+    const preset: FaultScenarioPreset =
+      req.scenario_preset ?? (req.mode === "targeted" ? "plc_drift" : "compound_hw_fw");
+
     const injectedFids: string[] = [];
     const injectedByFactory: Record<string, string[]> = {};
     let mechanism = "abrupt_shock";
     let scenarioName = "";
+
+    const activateDriver = (fid: string, drv: AssetSpec, withWear: boolean, withDrift: boolean) => {
+      const span = Math.max(drv.bounds.max - drv.bounds.min, 1e-4);
+      const sign = drv.bounds.danger_below !== null && drv.bounds.danger_above === null ? -1 : 1;
+      this.activeChaosOffsets[fid] ??= {};
+      this.activeBiasDrift[fid] ??= {};
+      this.activeChaosOffsets[fid][drv.id] = sign * 0.34 * span * severity;
+      if (withDrift) {
+        this.activeBiasDrift[fid][drv.id] = sign * 0.015 * span;
+      }
+      if (withWear || drv.domain_type === "HARDWARE_MAINTENANCE") {
+        this.wearState[fid][drv.id] = Math.min(1.0, 0.72 * severity);
+      }
+      this.regimeModes[fid] = "SHOCKED";
+      if (!injectedFids.includes(fid)) injectedFids.push(fid);
+      injectedByFactory[fid] ??= [];
+      if (!injectedByFactory[fid].includes(drv.id)) injectedByFactory[fid].push(drv.id);
+    };
 
     if (req.mode === "targeted" && req.factory_id) {
       const fid = req.factory_id;
@@ -1284,70 +1460,91 @@ export class LiveEnterpriseSimulator {
         ? man.assets.find((a) => a.id === req.asset_id)
         : man.assets.find((a) => ACTIONABLE_DOMAINS.has(a.domain_type));
       if (!asset) throw new Error(`Unknown asset_id '${req.asset_id}' in '${fid}'.`);
-      const span = Math.max(asset.bounds.max - asset.bounds.min, 1e-4);
-      const sign = asset.bounds.danger_below !== null && asset.bounds.danger_above === null ? -1 : 1;
-      this.activeChaosOffsets[fid] = { [asset.id]: sign * 0.34 * span * severity };
-      if (asset.domain_type === "HARDWARE_MAINTENANCE") {
-        this.wearState[fid][asset.id] = Math.min(1.0, 0.72 * severity);
-      }
-      this.regimeModes[fid] = "SHOCKED";
-      injectedFids.push(fid);
-      injectedByFactory[fid] = [asset.id];
+      activateDriver(fid, asset, asset.domain_type === "HARDWARE_MAINTENANCE", false);
       scenarioName = `Targeted Fault: ${man.factory_name} (${asset.label})`;
+    } else if (preset === "compound_hw_fw") {
+      // Nonlinear Compound Fault: Hardware Seal/Pump Wear + PLC Firmware Anti-Windup Bug + Setpoint Drift
+      mechanism = "compound_hw_firmware";
+      const fid = this.manifests["skab_water_loop"] ? "skab_water_loop" : this.enterprise.factory_ids[0];
+      const man = this.manifests[fid];
+      const hwAsset =
+        man.assets.find((a) => a.domain_type === "HARDWARE_MAINTENANCE") ??
+        man.assets.find((a) => ACTIONABLE_DOMAINS.has(a.domain_type))!;
+      const plcAsset =
+        man.assets.find(
+          (a) =>
+            (a.domain_type === "SOFTWARE_PLC_CONTROL" || a.domain_type === "PROCESS_OPTIMIZATION") &&
+            a.id !== hwAsset.id
+        ) ?? hwAsset;
+      activateDriver(fid, hwAsset, true, false);
+      if (plcAsset.id !== hwAsset.id) activateDriver(fid, plcAsset, false, true);
+      this.firmwareBugActive[fid] = true;
+      scenarioName = `Compound Hardware + Firmware Cascade (${this.enterprise.factory_roles[fid] || man.factory_name})`;
+    } else if (preset === "dual_root_cascade") {
+      // Nonlinear Dual-Root Cross-Plant Cascade: Two upstream utilities/cooling units failing simultaneously
+      mechanism = "dual_root_cascade";
+      const candidates = ["apex_utilities", "skab_water_loop"].filter((f) => Boolean(this.manifests[f]));
+      const chosenFids = candidates.length >= 2 ? candidates : this.enterprise.factory_ids.slice(0, 2);
+      for (const fid of chosenFids) {
+        const man = this.manifests[fid];
+        const drv =
+          man.assets.find((a) => a.domain_type === "HARDWARE_MAINTENANCE") ??
+          man.assets.find((a) => ACTIONABLE_DOMAINS.has(a.domain_type));
+        if (drv) activateDriver(fid, drv, drv.domain_type === "HARDWARE_MAINTENANCE", true);
+        this.firmwareBugActive[fid] = fid === chosenFids[0];
+      }
+      scenarioName = `Dual-Root Cross-Plant Cascade (${chosenFids.map((f) => this.enterprise.factory_roles[f] || f).join(" + ")})`;
+    } else if (preset === "hardware_loto") {
+      mechanism = "hardware_wear_loto";
+      const fid =
+        this.enterprise.factory_ids.find((f) =>
+          this.manifests[f].assets.some((a) => a.domain_type === "HARDWARE_MAINTENANCE")
+        ) ?? this.enterprise.factory_ids[0];
+      const man = this.manifests[fid];
+      const hw =
+        man.assets.find((a) => a.domain_type === "HARDWARE_MAINTENANCE") ??
+        man.assets.find((a) => ACTIONABLE_DOMAINS.has(a.domain_type))!;
+      activateDriver(fid, hw, true, false);
+      scenarioName = `Hardware Mechanical Failure (${this.enterprise.factory_roles[fid] || man.factory_name}: ${hw.label})`;
+    } else if (preset === "plc_drift") {
+      mechanism = "plc_setpoint_drift";
+      const fid =
+        this.enterprise.factory_ids.find((f) =>
+          this.manifests[f].assets.some((a) => a.domain_type === "SOFTWARE_PLC_CONTROL")
+        ) ?? this.enterprise.factory_ids[0];
+      const man = this.manifests[fid];
+      const plc =
+        man.assets.find((a) => a.domain_type === "SOFTWARE_PLC_CONTROL") ??
+        man.assets.find((a) => ACTIONABLE_DOMAINS.has(a.domain_type))!;
+      activateDriver(fid, plc, false, true);
+      scenarioName = `Software PLC Setpoint Drift (${this.enterprise.factory_roles[fid] || man.factory_name}: ${plc.label})`;
     } else {
+      // Unscripted random chaos (includes compound + multi-plant scenarios)
       const mechs = ["gradual_wear_sde", "abrupt_shock", "bias_drift"];
       mechanism = mechs[Math.floor(this.rng() * mechs.length)];
-      const k = 1 + Math.floor(this.rng() * Math.min(3, this.enterprise.factory_ids.length));
+      const k = 1 + Math.floor(this.rng() * Math.min(2, this.enterprise.factory_ids.length));
       const pool = [...this.enterprise.factory_ids];
       for (let i = pool.length - 1; i > 0; i--) {
         const j = Math.floor(this.rng() * (i + 1));
         [pool[i], pool[j]] = [pool[j], pool[i]];
       }
       const pickedFids = pool.slice(0, k);
-      const names: string[] = [];
-
       for (const fid of pickedFids) {
         const man = this.manifests[fid];
         const drivers = man.assets.filter((a) => ACTIONABLE_DOMAINS.has(a.domain_type));
         if (drivers.length === 0) continue;
-        const nDrv = Math.min(drivers.length, 1 + Math.floor(this.rng() * 2));
-        const dPool = [...drivers];
-        for (let i = dPool.length - 1; i > 0; i--) {
-          const j = Math.floor(this.rng() * (i + 1));
-          [dPool[i], dPool[j]] = [dPool[j], dPool[i]];
-        }
-        const chosenDrivers = dPool.slice(0, nDrv);
-        injectedFids.push(fid);
-        injectedByFactory[fid] = chosenDrivers.map((d) => d.id);
-        this.activeChaosOffsets[fid] = {};
-        this.activeBiasDrift[fid] = {};
-
-        for (const drv of chosenDrivers) {
-          const span = Math.max(drv.bounds.max - drv.bounds.min, 1e-4);
-          const sign = drv.bounds.danger_below !== null && drv.bounds.danger_above === null ? -1 : 1;
-          if (mechanism === "gradual_wear_sde") {
-            this.wearState[fid][drv.id] = Math.min(1.0, 0.65 * severity);
-            this.activeChaosOffsets[fid][drv.id] = sign * 0.24 * span * severity;
-          } else if (mechanism === "bias_drift") {
-            this.activeChaosOffsets[fid][drv.id] = sign * 0.22 * span * severity;
-            this.activeBiasDrift[fid][drv.id] = sign * 0.03 * span * severity;
-          } else {
-            this.activeChaosOffsets[fid][drv.id] = sign * 0.35 * span * severity;
-            if (drv.domain_type === "HARDWARE_MAINTENANCE") {
-              this.wearState[fid][drv.id] = Math.min(1.0, 0.7 * severity);
-            }
-          }
-        }
-        this.regimeModes[fid] = mechanism === "gradual_wear_sde" ? "DEGRADING" : "SHOCKED";
-        names.push(man.factory_name);
+        const drv = drivers[Math.floor(this.rng() * drivers.length)];
+        activateDriver(fid, drv, mechanism === "gradual_wear_sde" || drv.domain_type === "HARDWARE_MAINTENANCE", mechanism === "bias_drift");
+        if (mechanism === "bias_drift") this.firmwareBugActive[fid] = true;
       }
-      scenarioName = `Unscripted ${mechanism} (${injectedFids.length} plant${injectedFids.length > 1 ? "s" : ""}: ${names.slice(0, 2).join(", ")})`;
+      scenarioName = `Unscripted ${mechanism} (${injectedFids.map((f) => this.enterprise.factory_roles[f] || f).join(", ")})`;
     }
 
     const allAssets = Object.values(injectedByFactory).flat();
     this.chaosState = {
       active: true,
       scenario_name: scenarioName,
+      scenario_preset: preset,
       injected_factory_id: injectedFids[0] ?? null,
       injected_asset_ids: allAssets,
       injected_factory_ids: injectedFids,
@@ -1357,6 +1554,14 @@ export class LiveEnterpriseSimulator {
       revealed: false,
     };
     this.advancePhysics(true);
+
+    // Immediately run Blackboard diagnosis so Floating Drawer + Proactive Assistant appear instantaneously
+    if (ragEngine) {
+      const liveRows: Record<string, Record<string, number>> = {};
+      for (const [fid, row] of Object.entries(this.latestLiveRows)) liveRows[fid] = { ...row };
+      this.runBlackboardDiagnosis(ragEngine, liveRows, this.liveTick, this.chaosEpoch, "causal_tcn_onnx");
+    }
+
     return { ...this.chaosState };
   }
 
@@ -1369,16 +1574,25 @@ export class LiveEnterpriseSimulator {
     this.diagnosisInFlight = false;
     this.agentState = "MONITORING";
     this.activeRampProgress = {};
+    this.firmwareBugActive = {};
+    this.firmwarePatches = [];
+    this.departmentTickets = [];
+    this.remediationPlan = null;
+    this.proactiveBrief = null;
+    this.latestIncident = null;
+
     for (const fid of this.enterprise.factory_ids) {
       this.activeRamps[fid] = {};
       this.awaitingLotoAssets[fid] = [];
       this.agentStates[fid] = "MONITORING";
       this.regimeModes[fid] = "NOMINAL";
+      this.firmwareBugActive[fid] = false;
       for (const a of this.manifests[fid].assets) this.wearState[fid][a.id] = 0;
     }
     this.chaosState = {
       active: false,
       scenario_name: "",
+      scenario_preset: "random",
       injected_factory_id: null,
       injected_asset_ids: [],
       injected_factory_ids: [],
@@ -1649,13 +1863,119 @@ export class LiveEnterpriseSimulator {
       const r = entReport.system_reports[fid];
       if (r && r.factual_failure_risk >= 0.25) this.agentStates[fid] = "ACTION_READY";
     }
+
+    // Build v5 Nonlinear 3-Track Remediation Plan + Firmware Patches + Department LOTO Tickets + Proactive Brief
+    const faultedFids = this.enterprise.factory_ids.filter(
+      (fid) =>
+        Object.keys(this.activeChaosOffsets[fid] ?? {}).length > 0 ||
+        Object.values(this.wearState[fid] ?? {}).some((w) => w > 0.1) ||
+        this.firmwareBugActive[fid] ||
+        (entReport.system_reports[fid]?.factual_failure_risk ?? 0) >= 0.25
+    );
+
+    const newPatches: FirmwarePatchSpec[] = [];
+    const newTickets: DepartmentWorkOrderTicket[] = [];
+    let hasPlcTrack = false;
+
+    for (const fid of faultedFids) {
+      const man = this.manifests[fid];
+      const fName = this.enterprise.factory_roles[fid] || man.factory_name;
+      const fRep = entReport.system_reports[fid];
+      const injectedAssets = this.chaosState.injected_assets_by_factory?.[fid] ?? [];
+
+      for (const aid of Object.keys(this.activeChaosOffsets[fid] ?? {})) {
+        const a = man.assets.find((x) => x.id === aid);
+        if (a && (a.domain_type === "SOFTWARE_PLC_CONTROL" || a.domain_type === "PROCESS_OPTIMIZATION")) {
+          hasPlcTrack = true;
+        }
+      }
+
+      if (this.firmwareBugActive[fid]) {
+        const fwAsset =
+          man.assets.find((a) => injectedAssets.includes(a.id)) ??
+          man.assets.find((a) => ACTIONABLE_DOMAINS.has(a.domain_type)) ??
+          man.assets[0];
+        if (fwAsset) {
+          newPatches.push(buildFirmwarePatchForAsset(fid, fName, fwAsset));
+        }
+      }
+
+      const wornAssets = Object.entries(this.wearState[fid] ?? {})
+        .filter(([, w]) => w > 0.12)
+        .map(([aid]) => aid);
+      for (const aid of wornAssets) {
+        const a = man.assets.find((x) => x.id === aid);
+        if (!a) continue;
+        if (!this.awaitingLotoAssets[fid].includes(aid)) this.awaitingLotoAssets[fid].push(aid);
+        const actMatch = fRep?.dispatch_actions.find((d) => d.asset_id === aid);
+        newTickets.push(
+          buildDepartmentTicketForAsset({
+            incidentId: inc.incident_id,
+            factoryId: fid,
+            factoryName: fName,
+            asset: a,
+            citations: actMatch?.citations ?? cits,
+            safetyWarnings: actMatch?.safety_warnings ?? [],
+          })
+        );
+      }
+    }
+
+    if (!hasPlcTrack && (newPatches.length > 0 || newTickets.length > 0 || faultedFids.length > 0)) {
+      hasPlcTrack = true;
+    }
+
+    this.firmwarePatches = newPatches;
+    this.departmentTickets = newTickets;
+    const cascadeHops = buildCascadeTraceHops(
+      this.enterprise,
+      this.manifests,
+      entReport.system_reports,
+      rootFid ?? faultedFids[0] ?? null,
+      rootAid
+    );
+
+    const requiresFw = newPatches.length > 0;
+    const requiresHw = newTickets.length > 0;
+    const isCompound = (requiresFw && requiresHw) || faultedFids.length >= 2 || (hasPlcTrack && (requiresFw || requiresHw));
+
+    this.remediationPlan = {
+      incident_id: inc.incident_id,
+      scenario_preset: this.chaosState.scenario_preset ?? "compound_hw_fw",
+      scenario_title: this.chaosState.scenario_name || `Active Incident (${rootLabel ?? "Process Unit"})`,
+      is_compound: isCompound,
+      requires_plc_ramp: hasPlcTrack,
+      requires_firmware_patch: requiresFw,
+      requires_hardware_loto: requiresHw,
+      plc_ramp_status: hasPlcTrack ? "PENDING" : "NOT_REQUIRED",
+      plc_ramp_progress: 0,
+      plc_ramp_steps_total: 4,
+      plc_ramp_steps_done: 0,
+      firmware_status: requiresFw ? "PENDING" : "NOT_REQUIRED",
+      hardware_status: requiresHw ? "AWAITING_LOTO" : "NOT_REQUIRED",
+      cascade_hops: cascadeHops,
+      residual_hazard_note: isCompound
+        ? "Compound nonlinear fault: PLC containment ramp lowers risk partially, but Firmware Patch and/or Department LOTO hardware repair must complete to clear the incident."
+        : null,
+      partial_containment_active: false,
+      fully_resolved: false,
+    };
+
+    this.proactiveBrief = buildProactiveIncidentBrief({
+      incident: inc,
+      plan: this.remediationPlan,
+      tickets: this.departmentTickets,
+      patches: this.firmwarePatches,
+      citations: cits,
+    });
+
     this.diagnosisInFlight = false;
     return inc;
   }
 
   tryAutopilotCas(epochSnap: number, incident: AutonomousIncidentReport): LiveApplyFixResponse | null {
     if (this.chaosEpoch !== epochSnap || this.autonomyMode !== "autopilot") return null;
-    return this.applyFix("causal", incident.diagnosed_root_factory_id, true);
+    return this.applyFix("plc_ramp", incident.diagnosed_root_factory_id, true);
   }
 
   private recordEpisode(
@@ -1694,59 +2014,221 @@ export class LiveEnterpriseSimulator {
   }
 
   applyFix(
-    strategy: "foil" | "causal" | "loto_approve",
+    strategy: LiveFixStrategy,
     factoryId?: string | null,
-    fromAutopilot = false
+    fromAutopilot = false,
+    opts?: { assetId?: string | null; ticketId?: string | null; signerName?: string | null }
   ): LiveApplyFixResponse {
+    const curTick = this.currentSnapshot();
+
+    // Always resolve enterprise-wide faulted factories first (fixes 0 root lever bug on viewed healthy plant!)
+    const enterpriseFaultedFids = this.enterprise.factory_ids.filter(
+      (f) =>
+        Object.keys(this.activeChaosOffsets[f] ?? {}).length > 0 ||
+        Object.values(this.wearState[f] ?? {}).some((w) => w > 0.05) ||
+        (this.awaitingLotoAssets[f]?.length ?? 0) > 0 ||
+        this.firmwareBugActive[f] ||
+        (curTick.systems[f]?.failure_risk ?? 0) >= 0.2
+    );
+
     const targetFid =
-      factoryId || this.latestEnterpriseReport?.primary_root_factory_id || this.enterprise.factory_ids[0];
+      (factoryId && enterpriseFaultedFids.includes(factoryId) ? factoryId : null) ||
+      enterpriseFaultedFids[0] ||
+      this.latestEnterpriseReport?.primary_root_factory_id ||
+      factoryId ||
+      this.enterprise.factory_ids[0];
+
     const man = this.manifests[targetFid];
     if (!man) throw new Error(`Unknown factory_id '${targetFid}'.`);
     const rep = this.latestReports[targetFid];
-    const curTick = this.currentSnapshot();
-    const riskBefore = curTick.systems[targetFid]?.failure_risk ?? 0;
+    const riskBefore = curTick.overall_risk;
 
+    // 1. Standard Correlation AI Foil comparison
     if (strategy === "foil") {
       const foilLabel = rep?.correlation_foil.top_correlated_label ?? "Correlated Sensor";
       this.advancePhysics(false);
       const afterTick = this.buildTickPayload(false).tickObj;
-      const riskAfter = afterTick.systems[targetFid]?.failure_risk ?? riskBefore;
       if (this.latestIncident) {
         this.latestIncident.status = "FOIL_TESTED";
         this.latestIncident.overall_risk = afterTick.overall_risk;
       }
-      const summary = `Standard AI targeted ${foilLabel} (symptom readout — non-actuatable). Risk stayed at ${(riskAfter * 100).toFixed(1)}%.`;
-      const ep = this.recordEpisode(targetFid, "foil", Math.max(0.05, riskBefore * 0.2), riskAfter, false, summary);
+      const summary = `Standard AI targeted ${foilLabel} (downstream symptom gauge — non-actuatable). Plant risk stayed at ${(afterTick.overall_risk * 100).toFixed(1)}%.`;
+      const ep = this.recordEpisode(targetFid, "foil", Math.max(0.05, riskBefore * 0.2), afterTick.overall_risk, false, summary);
       return {
         strategy: "foil",
         factory_id: targetFid,
         applied_interventions: {},
         physically_actuatable: false,
         risk_before: Number(riskBefore.toFixed(4)),
-        risk_after: Number(riskAfter.toFixed(4)),
+        risk_after: Number(afterTick.overall_risk.toFixed(4)),
         overall_risk_after: afterTick.overall_risk,
         summary,
         ramp_steps: 0,
-        awaiting_loto_assets: [...(this.awaitingLotoAssets[targetFid] ?? [])],
+        awaiting_loto_assets: Object.values(this.awaitingLotoAssets).flat(),
         episode_record: ep,
+        live_tick: afterTick,
+        remediation_plan: this.remediationPlan ? { ...this.remediationPlan } : null,
+        department_tickets: this.departmentTickets.map((t) => ({ ...t })),
+        firmware_patches: this.firmwarePatches.map((p) => ({ ...p })),
       };
     }
 
-    const fidsToFix = Array.from(
-      new Set([
-        targetFid,
-        ...this.enterprise.factory_ids.filter(
-          (f) =>
-            Object.keys(this.activeChaosOffsets[f] ?? {}).length > 0 ||
-            Object.values(this.wearState[f] ?? {}).some((w) => w > 0.05) ||
-            (this.awaitingLotoAssets[f]?.length ?? 0) > 0
-        ),
-      ])
-    );
-
+    const fidsToFix = Array.from(new Set([...enterpriseFaultedFids, targetFid]));
     const applied: Record<string, number> = {};
-    const lotoBlocked: string[] = [];
     let maxRampSteps = 0;
+    let summary = "";
+
+    // 2. Stage & Flash IEC 61131-3 Firmware Patch (clears live recurrence physics!)
+    if (strategy === "stage_firmware") {
+      let flashedCount = 0;
+      const nowIso = new Date().toISOString();
+      for (const patch of this.firmwarePatches) {
+        if (opts?.assetId && patch.asset_id !== opts.assetId) continue;
+        patch.status = "ACTIVE";
+        patch.applied_at_iso = nowIso;
+        this.firmwareBugActive[patch.factory_id] = false;
+        delete this.activeBiasDrift[patch.factory_id]?.[patch.asset_id];
+        flashedCount += 1;
+      }
+      for (const fid of fidsToFix) {
+        if (!opts?.assetId) this.firmwareBugActive[fid] = false;
+      }
+      this.advancePhysics(true);
+      this.syncRemediationPlanProgress();
+      const afterTick = this.buildTickPayload(false).tickObj;
+      const remainingHw = this.departmentTickets.some((t) => t.status !== "PART_REPLACED_VERIFIED");
+      summary =
+        flashedCount > 0
+          ? `Flashed ${flashedCount} IEC 61131-3 firmware patch(es) (${this.firmwarePatches[0]?.target_version ?? "v4.13.2"}). Recurrence loop cleared; plant risk ${(riskBefore * 100).toFixed(1)}% -> ${(afterTick.overall_risk * 100).toFixed(1)}%${remainingHw ? " (hardware LOTO repair still required)" : ""}.`
+          : "All controller firmware versions are already up to date.";
+      const ep = this.recordEpisode(targetFid, "stage_firmware", afterTick.overall_risk, afterTick.overall_risk, true, summary);
+      return {
+        strategy,
+        factory_id: targetFid,
+        applied_interventions: applied,
+        physically_actuatable: true,
+        risk_before: Number(riskBefore.toFixed(4)),
+        risk_after: Number(afterTick.overall_risk.toFixed(4)),
+        overall_risk_after: afterTick.overall_risk,
+        summary,
+        ramp_steps: 0,
+        awaiting_loto_assets: Object.values(this.awaitingLotoAssets).flat(),
+        episode_record: ep,
+        live_tick: afterTick,
+        remediation_plan: this.remediationPlan ? { ...this.remediationPlan } : null,
+        department_tickets: this.departmentTickets.map((t) => ({ ...t })),
+        firmware_patches: this.firmwarePatches.map((p) => ({ ...p })),
+      };
+    }
+
+    // 3. Department LOTO Sign-Off Step (ROUTED_TO_DEPT -> LOTO_SIGNED -> ENGINEER_DISPATCHED)
+    if (strategy === "dispatch_dept_loto" || strategy === "sign_dept_loto") {
+      const signer = opts?.signerName?.trim() || "Shift Reliability Lead";
+      const nowIso = new Date().toISOString();
+      let updated = 0;
+      for (const ticket of this.departmentTickets) {
+        if (opts?.ticketId && ticket.ticket_id !== opts.ticketId) continue;
+        if (ticket.status === "DRAFT" || ticket.status === "ROUTED_TO_DEPT") {
+          ticket.status = "LOTO_SIGNED";
+          ticket.signed_by = signer;
+          ticket.updated_at_iso = nowIso;
+          updated += 1;
+        }
+      }
+      this.syncRemediationPlanProgress();
+      const afterTick = this.buildTickPayload(false).tickObj;
+      const firstT = this.departmentTickets[0];
+      summary =
+        updated > 0 && firstT
+          ? `LOTO signed by ${signer} for ${firstT.department} (${firstT.assignee_name}). Ticket ${firstT.ticket_id} authorized for physical part replacement.`
+          : "Department LOTO sign-off already recorded — ready to confirm physical repair.";
+      const ep = this.recordEpisode(targetFid, strategy, afterTick.overall_risk, afterTick.overall_risk, true, summary);
+      return {
+        strategy,
+        factory_id: targetFid,
+        applied_interventions: applied,
+        physically_actuatable: true,
+        risk_before: Number(riskBefore.toFixed(4)),
+        risk_after: Number(afterTick.overall_risk.toFixed(4)),
+        overall_risk_after: afterTick.overall_risk,
+        summary,
+        ramp_steps: 0,
+        awaiting_loto_assets: Object.values(this.awaitingLotoAssets).flat(),
+        episode_record: ep,
+        live_tick: afterTick,
+        remediation_plan: this.remediationPlan ? { ...this.remediationPlan } : null,
+        department_tickets: this.departmentTickets.map((t) => ({ ...t })),
+        firmware_patches: this.firmwarePatches.map((p) => ({ ...p })),
+      };
+    }
+
+    // 4. Complete Hardware Part Replacement & LOTO Clearance (loto_approve or complete_hw_repair)
+    if (strategy === "loto_approve" || strategy === "complete_hw_repair") {
+      const signer = opts?.signerName?.trim() || "Shift Reliability Lead";
+      const nowIso = new Date().toISOString();
+      let clearedHw = 0;
+
+      for (const ticket of this.departmentTickets) {
+        if (opts?.ticketId && ticket.ticket_id !== opts.ticketId) continue;
+        ticket.signed_by = ticket.signed_by || signer;
+        ticket.status = "PART_REPLACED_VERIFIED";
+        ticket.updated_at_iso = nowIso;
+        this.wearState[ticket.factory_id][ticket.asset_id] = 0;
+        delete this.activeChaosOffsets[ticket.factory_id]?.[ticket.asset_id];
+        delete this.activeBiasDrift[ticket.factory_id]?.[ticket.asset_id];
+        delete this.externalOverrides[ticket.factory_id]?.[ticket.asset_id];
+        this.awaitingLotoAssets[ticket.factory_id] = (this.awaitingLotoAssets[ticket.factory_id] ?? []).filter(
+          (id) => id !== ticket.asset_id
+        );
+        const nomV = this.nominalRows[ticket.factory_id]?.[ticket.asset_id] ?? 0;
+        applied[`${ticket.factory_id}:${ticket.asset_id}`] = Number(nomV.toFixed(4));
+        clearedHw += 1;
+      }
+
+      // Also clear any awaiting LOTO assets not yet backed by a ticket
+      for (const fid of fidsToFix) {
+        for (const aid of [...(this.awaitingLotoAssets[fid] ?? [])]) {
+          this.wearState[fid][aid] = 0;
+          delete this.activeChaosOffsets[fid]?.[aid];
+          delete this.activeBiasDrift[fid]?.[aid];
+          this.awaitingLotoAssets[fid] = this.awaitingLotoAssets[fid].filter((id) => id !== aid);
+          applied[`${fid}:${aid}`] = Number((this.nominalRows[fid]?.[aid] ?? 0).toFixed(4));
+          clearedHw += 1;
+        }
+      }
+
+      this.advancePhysics(true);
+      this.syncRemediationPlanProgress();
+      const afterTick = this.buildTickPayload(false).tickObj;
+      const fwStillPending = this.firmwarePatches.some((p) => p.status !== "ACTIVE");
+      summary = fwStillPending
+        ? `Hardware replacement verified (${clearedHw} asset(s), LOTO cleared), reducing risk ${(riskBefore * 100).toFixed(1)}% -> ${(afterTick.overall_risk * 100).toFixed(1)}%. Flash PLC firmware ${this.firmwarePatches[0]?.target_version ?? "v4.13.2"} to eliminate recurrence hazard.`
+        : `Department LOTO hardware repair completed (${clearedHw} asset(s)): plant risk ${(riskBefore * 100).toFixed(1)}% -> ${(afterTick.overall_risk * 100).toFixed(1)}%.`;
+
+      const ep = this.recordEpisode(targetFid, strategy, afterTick.overall_risk, afterTick.overall_risk, true, summary);
+      return {
+        strategy,
+        factory_id: targetFid,
+        applied_interventions: applied,
+        physically_actuatable: true,
+        risk_before: Number(riskBefore.toFixed(4)),
+        risk_after: Number(afterTick.overall_risk.toFixed(4)),
+        overall_risk_after: afterTick.overall_risk,
+        summary,
+        ramp_steps: 1,
+        awaiting_loto_assets: Object.values(this.awaitingLotoAssets).flat(),
+        episode_record: ep,
+        live_tick: afterTick,
+        remediation_plan: this.remediationPlan ? { ...this.remediationPlan } : null,
+        department_tickets: this.departmentTickets.map((t) => ({ ...t })),
+        firmware_patches: this.firmwarePatches.map((p) => ({ ...p })),
+      };
+    }
+
+    // 5. PLC Containment Ramp ("plc_ramp" or "causal"): animated 4-tick DT-CBF ramp on software/process levers
+    // On compound faults, preserves hardware wear & firmware recurrence honestly so risk drops to partial containment!
+    const isCompound = Boolean(this.remediationPlan?.is_compound);
+    const lotoBlocked: string[] = [];
 
     for (const fid of fidsToFix) {
       const fMan = this.manifests[fid];
@@ -1771,77 +2253,76 @@ export class LiveEnterpriseSimulator {
         const curV = this.latestLiveRows[fid]?.[aid] ?? asset.nominal_value;
         const nomV = this.nominalRows[fid][aid] ?? asset.nominal_value;
 
-        if (asset.domain_type === "HARDWARE_MAINTENANCE") {
-          if (fromAutopilot && strategy !== "loto_approve") {
-            if (!this.awaitingLotoAssets[fid].includes(aid)) this.awaitingLotoAssets[fid].push(aid);
-            lotoBlocked.push(`${fid}:${aid}`);
-            this.agentStates[fid] = "AWAITING_LOTO";
-            continue;
+        if (asset.domain_type === "HARDWARE_MAINTENANCE" && (this.wearState[fid][aid] ?? 0) > 0.1) {
+          // Physical hardware cannot be healed by a software PLC click — partially relieve load, keep LOTO gate!
+          if (!this.awaitingLotoAssets[fid].includes(aid)) this.awaitingLotoAssets[fid].push(aid);
+          lotoBlocked.push(`${fid}:${aid}`);
+          this.agentStates[fid] = "AWAITING_LOTO";
+          // Apply software containment derating (cuts chaos offset in half, leaves physical wear for LOTO repair)
+          if (this.activeChaosOffsets[fid]?.[aid]) {
+            this.activeChaosOffsets[fid][aid] = this.activeChaosOffsets[fid][aid] * 0.35;
           }
-          this.wearState[fid][aid] = 0;
-          delete this.activeChaosOffsets[fid]?.[aid];
-          delete this.activeBiasDrift[fid]?.[aid];
-          delete this.externalOverrides[fid]?.[aid];
-          this.awaitingLotoAssets[fid] = this.awaitingLotoAssets[fid].filter((id) => id !== aid);
-          applied[fid === targetFid ? aid : `${fid}:${aid}`] = Number(nomV.toFixed(4));
-        } else if (asset.domain_type === "SOFTWARE_PLC_CONTROL" || asset.domain_type === "PROCESS_OPTIMIZATION") {
-          const { slewMax, stepsToTarget } = computeSlewSchedule(asset, curV, nomV, 0.22);
-          applied[fid === targetFid ? aid : `${fid}:${aid}`] = Number(nomV.toFixed(4));
-          this.wearState[fid][aid] = 0;
-          delete this.activeBiasDrift[fid]?.[aid];
-          delete this.externalOverrides[fid]?.[aid];
-          if (fromAutopilot && stepsToTarget > 1) {
-            const rampSteps = Math.min(stepsToTarget, 4);
-            this.activeRamps[fid][aid] = {
-              target: nomV,
-              slewMax: Math.max(slewMax, Math.abs(this.activeChaosOffsets[fid]?.[aid] ?? 0) / rampSteps),
-              stepsLeft: rampSteps,
-              totalSteps: rampSteps,
-            };
-            maxRampSteps = Math.max(maxRampSteps, rampSteps);
-          } else {
-            delete this.activeChaosOffsets[fid]?.[aid];
-            delete this.activeRamps[fid]?.[aid];
-            maxRampSteps = Math.max(maxRampSteps, Math.max(1, stepsToTarget));
-          }
+          this.wearState[fid][aid] = Math.min(this.wearState[fid][aid], 0.42);
+          applied[`${fid}:${aid}`] = Number((nomV + (curV - nomV) * 0.35).toFixed(4));
+          maxRampSteps = Math.max(maxRampSteps, 4);
+          continue;
+        }
+
+        const { slewMax, stepsToTarget } = computeSlewSchedule(asset, curV, nomV, 0.22);
+        const rampSteps = Math.max(2, Math.min(4, Math.max(stepsToTarget, 4)));
+        applied[fid === targetFid ? aid : `${fid}:${aid}`] = Number(nomV.toFixed(4));
+        delete this.activeBiasDrift[fid]?.[aid];
+        delete this.externalOverrides[fid]?.[aid];
+
+        const curOff = this.activeChaosOffsets[fid]?.[aid] ?? 0;
+        if (Math.abs(curOff) > 1e-4) {
+          this.activeRamps[fid][aid] = {
+            target: nomV,
+            slewMax: Math.max(slewMax, Math.abs(curOff) / rampSteps),
+            stepsLeft: rampSteps,
+            totalSteps: rampSteps,
+          };
+          maxRampSteps = Math.max(maxRampSteps, rampSteps);
         }
       }
 
-      if (this.awaitingLotoAssets[fid].length === 0) {
+      if (this.awaitingLotoAssets[fid].length === 0 && !this.firmwareBugActive[fid] && Object.keys(this.activeRamps[fid] ?? {}).length === 0) {
         this.regimeModes[fid] = "NOMINAL";
         this.agentStates[fid] = "RESOLVED";
       }
     }
 
-    this.advancePhysics(true);
-    const afterTick = this.buildTickPayload(false).tickObj;
-    const riskAfter = afterTick.systems[targetFid]?.failure_risk ?? 0;
-    const anyLoto = Object.values(this.awaitingLotoAssets).some((arr) => arr.length > 0);
+    if (this.remediationPlan && this.remediationPlan.requires_plc_ramp) {
+      this.remediationPlan.plc_ramp_status = maxRampSteps > 0 ? "RAMPING" : "CONTAINED";
+      this.remediationPlan.plc_ramp_steps_total = Math.max(1, maxRampSteps || 4);
+      this.remediationPlan.plc_ramp_steps_done = 1;
+      this.remediationPlan.plc_ramp_progress = 0.25;
+    }
 
-    let summary: string;
-    if (anyLoto) {
-      this.agentState = "AWAITING_LOTO";
+    // Advance 1 step immediately so the engineer sees instant physical movement on the P&ID
+    this.advancePhysics(false);
+    this.syncRemediationPlanProgress();
+    const afterTick = this.buildTickPayload(false).tickObj;
+    const anyLoto = Object.values(this.awaitingLotoAssets).some((arr) => arr.length > 0);
+    const anyFw = this.firmwarePatches.some((p) => p.status !== "ACTIVE");
+
+    if (anyLoto || anyFw) {
+      this.agentState = anyLoto ? "AWAITING_LOTO" : "ACTION_READY";
       if (this.latestIncident) {
-        this.latestIncident.status = "AWAITING_LOTO";
+        this.latestIncident.status = anyLoto ? "AWAITING_LOTO" : "DIAGNOSED";
         this.latestIncident.overall_risk = afterTick.overall_risk;
       }
-      summary = `Auto-Pilot applied bounded PLC/process DT-CBF ramp (${Object.keys(applied).length} levers) and parked hardware maintenance (${lotoBlocked.join(", ")}) in AWAITING_LOTO for human approval.`;
+      summary = `PLC containment ramp active (${Object.keys(applied).length} lever(s), ${maxRampSteps || 4}-tick DT-CBF slew): plant risk ${(riskBefore * 100).toFixed(1)}% -> ${(afterTick.overall_risk * 100).toFixed(1)}%. ${isCompound ? "Residual risk remains until Firmware Patch and Department LOTO repair complete." : `Hardware LOTO pending for ${lotoBlocked.join(", ")}.`}`;
     } else {
-      this.chaosState.active = false;
-      this.agentState = "RESOLVED";
-      if (this.latestIncident) {
-        this.latestIncident.status = "REMEDIATED";
-        this.latestIncident.overall_risk = afterTick.overall_risk;
-      }
-      const tag = strategy === "loto_approve" ? "LOTO Hardware Maintenance" : fromAutopilot ? "Auto-Pilot DT-CBF" : "CausalTwin DT-CBF";
-      summary = `${tag} restored ${Object.keys(applied).length} root lever(s) across ${fidsToFix.length} plant(s) (${maxRampSteps}-tick ramp): risk ${(riskBefore * 100).toFixed(1)}% -> ${(riskAfter * 100).toFixed(1)}%.`;
+      const tag = fromAutopilot ? "Auto-Pilot DT-CBF" : "CausalTwin DT-CBF";
+      summary = `${tag} initiated ${maxRampSteps || 4}-tick safe ramp on ${Object.keys(applied).length} root lever(s) across ${fidsToFix.length} plant(s): risk ${(riskBefore * 100).toFixed(1)}% -> ${(afterTick.overall_risk * 100).toFixed(1)}%.`;
     }
 
     const ep = this.recordEpisode(
       targetFid,
       fromAutopilot ? "autopilot" : strategy,
       rep?.joint_predicted_risk ?? 0.05,
-      riskAfter,
+      afterTick.overall_risk,
       rep?.cbf_certified ?? true,
       summary
     );
@@ -1852,12 +2333,16 @@ export class LiveEnterpriseSimulator {
       applied_interventions: applied,
       physically_actuatable: true,
       risk_before: Number(riskBefore.toFixed(4)),
-      risk_after: Number(riskAfter.toFixed(4)),
+      risk_after: Number(afterTick.overall_risk.toFixed(4)),
       overall_risk_after: afterTick.overall_risk,
       summary,
-      ramp_steps: maxRampSteps,
-      awaiting_loto_assets: [...(this.awaitingLotoAssets[targetFid] ?? [])],
+      ramp_steps: maxRampSteps || 4,
+      awaiting_loto_assets: Object.values(this.awaitingLotoAssets).flat(),
       episode_record: ep,
+      live_tick: afterTick,
+      remediation_plan: this.remediationPlan ? { ...this.remediationPlan } : null,
+      department_tickets: this.departmentTickets.map((t) => ({ ...t })),
+      firmware_patches: this.firmwarePatches.map((p) => ({ ...p })),
     };
   }
 }

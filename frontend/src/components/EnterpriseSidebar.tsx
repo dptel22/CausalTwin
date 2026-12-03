@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import type {
   EnterpriseFactorySummary,
   EnterpriseManifest,
+  FaultScenarioPreset,
 } from "../api/types";
 
 export interface EnterpriseSidebarProps {
@@ -12,6 +13,7 @@ export interface EnterpriseSidebarProps {
   overallRisk: number;
   factoryRisks: Record<string, number>;
   baselineFactoryRisks: Record<string, number>;
+  tcnScores?: Record<string, number>;
   hasInterventions: boolean;
   primaryRootFactoryId: string | null;
   collapsed: boolean;
@@ -20,7 +22,7 @@ export interface EnterpriseSidebarProps {
   onSelectFactory: (factoryId: string) => void;
   onOpenImport: () => void;
   onDeleteCustomFactory?: (factoryId: string) => void;
-  // Collapsible Simulation Tools props (optional for standalone renders)
+  // Collapsible Simulation Tools props (collapsed by default so all 5 plant units stay visible)
   demoMode?: "live" | "historical";
   onChangeDemoMode?: (mode: "live" | "historical") => void;
   liveMonitorRunning?: boolean;
@@ -31,6 +33,8 @@ export interface EnterpriseSidebarProps {
   autonomyMode?: "supervised" | "autopilot";
   spontaneousShocks?: boolean;
   faultSandboxMode?: boolean;
+  scenarioPreset?: FaultScenarioPreset;
+  onChangeScenarioPreset?: (preset: FaultScenarioPreset) => void;
   onChangeAutonomyMode?: (mode: "supervised" | "autopilot") => void;
   onToggleStochastic?: () => void;
   onToggleFaultSandbox?: () => void;
@@ -47,6 +51,7 @@ export function EnterpriseSidebar({
   overallRisk,
   factoryRisks,
   baselineFactoryRisks,
+  tcnScores = {},
   hasInterventions,
   primaryRootFactoryId,
   collapsed,
@@ -65,6 +70,8 @@ export function EnterpriseSidebar({
   autonomyMode = "supervised",
   spontaneousShocks = false,
   faultSandboxMode = false,
+  scenarioPreset = "compound_hw_fw",
+  onChangeScenarioPreset,
   onChangeAutonomyMode,
   onToggleStochastic,
   onToggleFaultSandbox,
@@ -75,7 +82,8 @@ export function EnterpriseSidebar({
   const [filter, setFilter] = useState("");
   const [enterpriseExpanded, setEnterpriseExpanded] = useState(true);
   const [overviewExpanded, setOverviewExpanded] = useState(true);
-  const [simExpanded, setSimExpanded] = useState(true);
+  // Collapsed by default so Plant Overview + all 5 units remain unobstructed on 720p/900p screens
+  const [simExpanded, setSimExpanded] = useState(false);
 
   const visibleFactoryIds = useMemo(() => {
     const ids = enterprise?.factory_ids ?? [];
@@ -115,7 +123,8 @@ export function EnterpriseSidebar({
             type="button"
             className="btn btn--sm"
             onClick={onOpenImport}
-            title="Connect plant CSV or P&ID diagram"
+            title="Plug-and-play multimodal plant import (CSV/TSV/JSON, P&ID, SOP)"
+            data-testid="sidebar-import-btn"
           >
             + Import
           </button>
@@ -203,6 +212,7 @@ export function EnterpriseSidebar({
                         const risk = factoryRisks[fid] ?? 0;
                         const baseRisk = baselineFactoryRisks[fid] ?? risk;
                         const riskDelta = risk - baseRisk;
+                        const tcn = tcnScores[fid];
                         const isActive = activeView === "factory" && activeFactoryId === fid;
                         const isRoot = primaryRootFactoryId === fid;
 
@@ -212,6 +222,7 @@ export function EnterpriseSidebar({
                               type="button"
                               className={`sidebar-item sidebar-item--child ${isActive ? "sidebar-item--active" : ""}`}
                               onClick={() => onSelectFactory(fid)}
+                              data-testid={`sidebar-unit-${fid}`}
                             >
                               <span className="sidebar-item__main">
                                 <span className="sidebar-item__name">
@@ -219,6 +230,11 @@ export function EnterpriseSidebar({
                                 </span>
                                 <span className="sidebar-item__role">
                                   {sum?.factory_name ?? fid}
+                                  {tcn !== undefined && tcn >= 0.45 && (
+                                    <span className="sidebar-tcn-tag" title="Early anomaly detector score (CausalTCN)">
+                                      {" "}· Early alert {(tcn * 100).toFixed(0)}%
+                                    </span>
+                                  )}
                                 </span>
                               </span>
                               <span className="sidebar-item__metrics">
@@ -274,6 +290,7 @@ export function EnterpriseSidebar({
             className="sidebar-sim__head"
             aria-expanded={simExpanded}
             onClick={() => setSimExpanded((prev) => !prev)}
+            data-testid="sidebar-sim-toggle"
           >
             <span className="sidebar-sim__title">
               <span>{simExpanded ? "▾" : "▸"}</span>
@@ -307,6 +324,27 @@ export function EnterpriseSidebar({
 
               {demoMode === "live" ? (
                 <>
+                  {onChangeScenarioPreset && (
+                    <div className="sidebar-sim__scenario">
+                      <label htmlFor="sim-scenario-preset" className="label-muted">
+                        Fault scenario
+                      </label>
+                      <select
+                        id="sim-scenario-preset"
+                        className="field field--compact"
+                        value={scenarioPreset}
+                        onChange={(e) => onChangeScenarioPreset(e.target.value as FaultScenarioPreset)}
+                        data-testid="sim-scenario-select"
+                      >
+                        <option value="compound_hw_fw">Hardware + Firmware Fault</option>
+                        <option value="dual_root_cascade">Two-Unit Plant Cascade</option>
+                        <option value="hardware_loto">Mechanical Maintenance Fault</option>
+                        <option value="plc_drift">Control Setpoint Drift</option>
+                        <option value="random">Random Equipment Fault</option>
+                      </select>
+                    </div>
+                  )}
+
                   <div className="sidebar-sim__grid">
                     {onToggleLiveMonitor && (
                       <button
@@ -322,9 +360,10 @@ export function EnterpriseSidebar({
                     {onInjectRandomChaos && (
                       <button
                         type="button"
-                        className="btn btn--sm"
+                        className="btn btn--sm btn--secondary"
                         disabled={busyAction !== null}
                         onClick={onInjectRandomChaos}
+                        data-testid="sim-inject-fault-btn"
                       >
                         {busyAction === "chaos" ? "Simulating..." : "Simulate Fault"}
                       </button>
@@ -337,8 +376,9 @@ export function EnterpriseSidebar({
                       className="btn btn--sm btn--primary sidebar-sim__full"
                       disabled={!hasActiveIncident || busyAction !== null}
                       onClick={onApplyCausalFix}
+                      data-testid="sim-apply-fix-btn"
                     >
-                      {busyAction === "causal" ? "Applying Fix..." : "Apply Safe Fix"}
+                      {busyAction === "causal" ? "Stabilizing..." : "Stabilize Controls"}
                     </button>
                   )}
 
@@ -400,6 +440,7 @@ export function EnterpriseSidebar({
                       className="btn btn--sm sidebar-sim__full"
                       disabled={busyAction !== null}
                       onClick={onResetHealthy}
+                      data-testid="sim-reset-nominal-btn"
                     >
                       {busyAction === "reset" ? "Resetting..." : "Reset to Nominal"}
                     </button>

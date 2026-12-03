@@ -10,7 +10,7 @@ import type {
 import * as apiClient from "../../api/client";
 import { PidCausalSchematic } from "../PidCausalSchematic";
 import { ControlDock } from "../ControlDock";
-import { LiveDemoStageBar } from "../LiveDemoStageBar";
+import { FloatingIncidentDrawer } from "../FloatingIncidentDrawer";
 import type {
   AutonomousIncidentReport,
   LiveEnterpriseTick,
@@ -443,43 +443,73 @@ describe("Option A UI Components", () => {
       />
     );
     expect(screen.getByText(/Set Inlet Mixing PID to 50%\./i)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /What is driving the alert\?/i }));
-    expect(onSendChat).toHaveBeenCalledWith("What is driving the current alert in this unit?");
+    fireEvent.click(screen.getByRole("button", { name: /Full repair plan/i }));
+    expect(onSendChat).toHaveBeenCalledWith(
+      "Diagnose the active fault, required firmware update, and which department engineer must sign LOTO."
+    );
   });
 
-  it("handles stateless CSV preview and P&ID draft import inside ImportFactoryModal", async () => {
-    const previewSpy = vi.spyOn(apiClient, "importFactory").mockResolvedValue({
+  it("handles plug-and-play generalized preview and sample bundle import inside ImportFactoryModal", async () => {
+    vi.spyOn(apiClient, "listImportSamples").mockResolvedValue({
+      samples: [
+        {
+          sample_id: "sample_cleanroom_hvac",
+          title: "Semiconductor Cleanroom HVAC",
+          industry: "Semiconductor",
+          description: "Schematic + SOP starter twin",
+          has_csv: false,
+          has_schematic: true,
+          has_sop: true,
+          schematic_svg: "<svg />",
+        },
+      ],
+    });
+    const previewSpy = vi.spyOn(apiClient, "importGeneralizedFactory").mockResolvedValue({
       session_id: "s1",
-      preview_only: true,
+      committed: false,
       factory_id: "plant_a",
-      manifest: testManifest,
-      total_ticks: 100,
-      sop_chunks_indexed: 0,
+      draft_manifest: testManifest,
+      total_ticks: 200,
+      sop_chunks_indexed: 2,
+      extracted_pipes: testManifest.pipes,
+      column_mapping_confidence: { Inlet_PID_Setpoint: 0.94 },
+      vision_model_used: "muse-ember-1.0",
+      cache_hit: false,
+      fallback_used: false,
+      industry_domain: "Semiconductor / Cleanroom",
+      telemetry_format: "synthetic_from_schematic",
+      synthetic_telemetry_generated: true,
+      sop_limits_extracted: [],
       assumptions: {
-        row_count: 100,
-        raw_column_count: 12,
+        row_count: 200,
+        raw_column_count: 5,
         selected_asset_ids: ["Inlet_PID_Setpoint"],
-        dropped_columns: ["Unused_Aux_1"],
-        target_source: "causal_tcn",
-        target_column_name: "Failure_Risk",
+        dropped_columns: [],
+        target_source: "heuristic_zscore",
+        target_column_name: "failure_risk",
         bounds_inferred_from_percentile: true,
-        warnings: ["1 Hz SKAB dynamics assumed."],
+        warnings: ["Starter telemetry synthesized from schematic."],
+      },
+      token_usage: {
+        provider: "meta_llama_api",
+        model: "muse-ember-1.0",
+        prompt_tokens: 180,
+        completion_tokens: 95,
+        total_tokens: 275,
+        ttft_ms: 42,
+        total_latency_ms: 190,
+        tokens_per_sec: 48,
+        estimated_cost_usd: 0.0001,
+        fallback_used: false,
       },
     });
 
     render(<ImportFactoryModal open={true} onClose={vi.fn()} onImported={vi.fn()} />);
 
-    const fileInput = screen.getByLabelText(/Historian CSV/i);
-    const csvFile = new File(["t,a,b\n1,2,3\n"], "plant.csv", { type: "text/csv" });
-    fireEvent.change(fileInput, { target: { files: [csvFile] } });
-
-    fireEvent.click(screen.getByRole("button", { name: /Preview import/i }));
+    const sampleBtn = await screen.findByTestId("import-sample-sample_cleanroom_hvac");
+    fireEvent.click(sampleBtn);
     await waitFor(() => expect(previewSpy).toHaveBeenCalledTimes(1));
-    expect(await screen.findByText(/Unused_Aux_1/i)).toBeInTheDocument();
-    expect(screen.getByText(/causal_tcn/i)).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("tab", { name: /From P&ID diagram/i }));
-    expect(screen.getByLabelText(/P&ID diagram image/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Starter simulation generated/i)).toBeInTheDocument();
   });
 
   it("loads WorkOrderModal JSON and renders LOTO checklist", async () => {
@@ -596,7 +626,7 @@ describe("Option A UI Components", () => {
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Run SOP & Safety Check/i })).toBeInTheDocument();
     expect(
-      screen.getByText(/How does CausalTwin connect to existing plant historians, SCADA, or PLC systems\?/i)
+      screen.getByText(/How does CausalTwin connect to existing plant historians, SCADA, or P&ID drawings\?/i)
     ).toBeInTheDocument();
 
     const disclosure = screen.getByText(/Verified engineering benchmark ledger/i);
@@ -726,21 +756,28 @@ describe("Option A UI Components", () => {
   });
 });
 
-describe("Human-First Control Room Components (v4.1)", () => {
-  it("keeps LiveDemoStageBar hidden when nominal and shows plain-English alert banner during an active fault", () => {
-    const onApplyCausalFix = vi.fn();
-    const onInspectIncident = vi.fn();
+describe("Human-First Control Room Components (v5.0)", () => {
+  it("keeps FloatingIncidentDrawer hidden when nominal, shows plain-English fault controls during an active fault, and supports Dismiss on confirmation", () => {
+    const onApplyFix = vi.fn();
+    const onJumpToNode = vi.fn();
+    const onOpenWorkOrders = vi.fn();
+    const onOpenAssistant = vi.fn();
+    const onDismissFeedback = vi.fn();
 
     // Nominal state -> completely silent (renders nothing)
     const { container, rerender } = render(
-      <LiveDemoStageBar
-        demoMode="live"
+      <FloatingIncidentDrawer
         liveTick={null}
-        activeIncident={null}
-        busyAction={null}
-        lastFixMessage={null}
-        onApplyCausalFix={onApplyCausalFix}
-        onInspectIncident={onInspectIncident}
+        liveIncident={null}
+        enterprise={null}
+        factoryManifests={{}}
+        liveActionBusy={false}
+        liveActionFeedback={null}
+        onApplyFix={onApplyFix}
+        onJumpToNode={onJumpToNode}
+        onOpenWorkOrders={onOpenWorkOrders}
+        onOpenAssistant={onOpenAssistant}
+        onDismissFeedback={onDismissFeedback}
       />
     );
     expect(container.firstChild).toBeNull();
@@ -788,28 +825,54 @@ describe("Human-First Control Room Components (v4.1)", () => {
     };
 
     rerender(
-      <LiveDemoStageBar
-        demoMode="live"
+      <FloatingIncidentDrawer
         liveTick={liveTick}
-        activeIncident={incident}
-        busyAction={null}
-        lastFixMessage="Applied DT-CBF SLSQP fix on apex_utilities."
-        onApplyCausalFix={onApplyCausalFix}
-        onInspectIncident={onInspectIncident}
+        liveIncident={incident}
+        enterprise={null}
+        factoryManifests={{}}
+        liveActionBusy={false}
+        liveActionFeedback="Stabilizing upstream cooling flow."
+        onApplyFix={onApplyFix}
+        onJumpToNode={onJumpToNode}
+        onOpenWorkOrders={onOpenWorkOrders}
+        onOpenAssistant={onOpenAssistant}
+        onDismissFeedback={onDismissFeedback}
       />
     );
 
-    expect(screen.getByText("Active Alert")).toBeInTheDocument();
-    expect(screen.getByText(/Upstream issue in Power & Steam Utilities: Cooling Water Flow/i)).toBeInTheDocument();
-    expect(screen.getByText("Within safe limits")).toBeInTheDocument();
+    expect(screen.getByText("Active Cascade")).toBeInTheDocument();
+    expect(screen.getByText(/Cooling Water Flow/i)).toBeInTheDocument();
     expect(screen.queryByText("INC-LIVE01")).not.toBeInTheDocument();
     expect(screen.queryByText(/Chaos Ground Truth/i)).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Apply Safe Fix" }));
-    expect(onApplyCausalFix).toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: /Inspect Unit/i }));
+    expect(onJumpToNode).toHaveBeenCalledWith("apex_utilities", "cooling_water_flow");
 
-    fireEvent.click(screen.getByRole("button", { name: "Inspect Cause" }));
-    expect(onInspectIncident).toHaveBeenCalledWith(incident);
+    fireEvent.click(screen.getByRole("button", { name: /Ask Assistant/i }));
+    expect(onOpenAssistant).toHaveBeenCalled();
+
+    // Nominal with confirmation feedback -> Dismiss button clears the toast
+    rerender(
+      <FloatingIncidentDrawer
+        liveTick={{
+          ...liveTick,
+          overall_risk: 0.08,
+          chaos_state: { ...liveTick.chaos_state, active: false },
+        }}
+        liveIncident={null}
+        enterprise={null}
+        factoryManifests={{}}
+        liveActionBusy={false}
+        liveActionFeedback="All plant units returned to normal."
+        onApplyFix={onApplyFix}
+        onJumpToNode={onJumpToNode}
+        onOpenWorkOrders={onOpenWorkOrders}
+        onOpenAssistant={onOpenAssistant}
+        onDismissFeedback={onDismissFeedback}
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Dismiss/i }));
+    expect(onDismissFeedback).toHaveBeenCalled();
   });
 
   it("renders ControlDock Assistant with plain-English safety verification badges and SOP citations (no benchmark tools)", () => {
@@ -969,7 +1032,7 @@ describe("Human-First Control Room Components (v4.1)", () => {
       />
     );
 
-    expect(screen.getByText("Verified against SOP & limits")).toBeInTheDocument();
+    expect(screen.getByText("Checked against plant SOPs")).toBeInTheDocument();
     expect(screen.getByText("Blocked — exceeds safety limits")).toBeInTheDocument();
     expect(screen.getByText("utilities_sop.md p.2")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Run Live RAG & Safety Test/i })).not.toBeInTheDocument();
@@ -1052,17 +1115,42 @@ describe("Human-First Control Room Components (v4.1)", () => {
       },
     };
 
+    const tickWithDeptTicket: LiveEnterpriseTick = {
+      ...tick,
+      department_tickets: [
+        {
+          ticket_id: "LOTO-ROBO-101",
+          incident_id: incident.incident_id,
+          factory_id: "apex_robotics",
+          factory_name: "6-Axis Robotics Cell",
+          asset_id: "Joint3_Servo_Drive",
+          asset_label: "Joint-3 Servo Drive",
+          department: "Robotics Reliability",
+          assignee_name: "A. Chen",
+          status: "ROUTED_TO_DEPT",
+          parts_required: ["Servo brake module"],
+          loto_steps: ["Lock out 480V bus"],
+          safety_warnings: [],
+          citations: [],
+          signed_by: null,
+          updated_at_iso: "2026-12-03T00:00:00Z",
+        },
+      ],
+    };
+
     render(
       <>
-        <LiveDemoStageBar
-          demoMode="live"
-          liveTick={tick}
-          activeIncident={incident}
-          busyAction={null}
-          lastFixMessage={null}
-          onApproveLoto={onApproveLoto}
-          onApplyCausalFix={vi.fn()}
-          onInspectIncident={vi.fn()}
+        <FloatingIncidentDrawer
+          liveTick={tickWithDeptTicket}
+          liveIncident={incident}
+          enterprise={ent}
+          factoryManifests={{}}
+          liveActionBusy={false}
+          liveActionFeedback={null}
+          onApplyFix={onApproveLoto}
+          onJumpToNode={vi.fn()}
+          onOpenWorkOrders={vi.fn()}
+          onOpenAssistant={vi.fn()}
         />
         <EnterpriseSidebar
           enterprise={ent}
@@ -1095,13 +1183,16 @@ describe("Human-First Control Room Components (v4.1)", () => {
       </>
     );
 
-    expect(screen.getByText(/Maintenance Approval Required/i)).toBeInTheDocument();
-    expect(screen.getByText(/Joint3 Servo Drive \(6-Axis Robotics Cell\)/i)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Approve LOTO Maintenance" }));
-    expect(onApproveLoto).toHaveBeenCalled();
+    expect(screen.getByText(/Robotics Reliability/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("drawer-sign-loto-LOTO-ROBO-101"));
+    expect(onApproveLoto).toHaveBeenCalledWith("sign_dept_loto", {
+      factoryId: "apex_robotics",
+      assetId: "Joint3_Servo_Drive",
+      ticketId: "LOTO-ROBO-101",
+    });
 
-    // Simulation Tools live in left sidebar
-    expect(screen.getByText("Simulation Tools")).toBeInTheDocument();
+    // Simulation Tools live in left sidebar (collapsed by default)
+    fireEvent.click(screen.getByTestId("sidebar-sim-toggle"));
     fireEvent.click(screen.getByRole("button", { name: "Supervised" }));
     expect(onChangeAutonomyMode).toHaveBeenCalledWith("supervised");
     fireEvent.click(screen.getByRole("button", { name: "Disturbances: On" }));

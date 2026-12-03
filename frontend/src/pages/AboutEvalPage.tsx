@@ -27,16 +27,16 @@ const VALIDATION_PLANTS = Object.entries(DEFAULT_FACTORY_LABELS).map(([id, name]
 
 const TECHNICAL_FAQS = [
   {
-    q: "How does CausalTwin connect to existing plant historians, SCADA, or PLC systems?",
-    a: "Start immediately with a standard time-series CSV export from OSIsoft PI, Ignition, Wonderware, or Kepware (up to 50,000 rows and 64 tags per unit). CausalTwin automatically identifies controllable setpoints, passive sensors, safe operating limits, and time-lagged connections without requiring custom graph coding.",
+    q: "How does CausalTwin connect to existing plant historians, SCADA, or P&ID drawings?",
+    a: "Drop any combination of CSV, TSV, or JSON historian exports (up to 50,000 rows and 64 tags), a P&ID schematic image, SOP PDFs, or plain engineering notes. CausalTwin normalizes tag names, extracts operating limits from SOPs, and generates a physically correlated starter simulation when telemetry is missing.",
   },
   {
     q: "Can CausalTwin run on-premise inside an air-gapped plant network?",
-    a: "Yes. CausalTwin packages into a single self-contained container with local SOP retrieval and deterministic safety checks. No telemetry or operating manuals need to leave your plant firewall.",
+    a: "Yes. Use Meta Cloud models (Muse Ember & Muse Spark 1.3) for fast cloud onboarding, or switch to the On-Site Private Server (Muse Glimmer 30B) or Offline Safety Engine with local SOP retrieval so zero plant data leaves your firewall.",
   },
   {
-    q: "Does CausalTwin ever write directly to live PLCs without operator sign-off?",
-    a: "Never by default. In Supervised mode, engineers inspect every recommended target and test downstream ripples before taking action. Even when automated PLC dispatch is enabled for testing, physical hardware maintenance always pauses at an explicit Lockout-Tagout (LOTO) sign-off gate.",
+    q: "How does CausalTwin handle compound faults that need both software and hardware fixes?",
+    a: "Real plant upsets rarely resolve with a single slider. CausalTwin coordinates three coupled tracks: gradual PLC control stabilization, IEC 61131-3 controller firmware updates to stop recurrence, and department-routed LOTO work orders with engineer sign-off before clearing residual plant risk.",
   },
   {
     q: "How are equipment danger limits enforced on suggested setpoints?",

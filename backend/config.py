@@ -10,7 +10,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     app_name: str = "CausalTwin SNH-AI-01"
-    app_version: str = "4.0.0"
+    app_version: str = "5.0.0"
     base_dir: Path = Path(__file__).resolve().parent.parent
     datasets_dir: Path = Path(__file__).resolve().parent / "datasets"
     enterprises_dir: Path = Path(__file__).resolve().parent / "datasets" / "enterprises"
@@ -36,9 +36,9 @@ class Settings(BaseSettings):
     llama_api_base_url: str = "https://api.meta.ai/v1"
     causaltwin_copilot_model: str = "muse-ember-1.0"
     causaltwin_vision_model: str = "muse-ember-1.0"
-    causaltwin_judge_model: str = "muse-spark-1.3"
+    causaltwin_judge_model: str = "muse-spark-1.3-contributor"
     causaltwin_local_llm_base_url: str = ""
-    causaltwin_local_llm_model: str = "causaltwin-copilot"
+    causaltwin_local_llm_model: str = "muse-glimmer-30b"
 
     cors_origins: list[str] = [
         "http://localhost:5173",
