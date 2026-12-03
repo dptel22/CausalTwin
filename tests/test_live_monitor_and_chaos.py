@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+
 import pandas as pd
 from fastapi.testclient import TestClient
 
@@ -10,7 +11,11 @@ from backend.ingestion import LiveEnterpriseSimulator, load_bundled_enterprise, 
 from backend.llm.copilot import answer_copilot_query
 from backend.main import app
 from backend.ml.causal_tcn_infer import score_latest_window, score_unlabeled_telemetry
-from backend.models.schemas import ChaosInjectRequest, CopilotChatRequest, TokenUsageRecord
+from backend.models.schemas import (
+    ChaosInjectRequest,
+    CopilotChatRequest,
+    TokenUsageRecord,
+)
 from backend.rag import HybridRagEngine
 
 
@@ -44,6 +49,27 @@ def test_zero_false_alarms_over_40_healthy_live_ticks():
         assert should_trigger is False
         assert tick_obj.agent_state == "MONITORING"
         assert tick_obj.overall_risk < 0.20
+
+
+def test_current_snapshot_does_not_mutate_detector_or_agent_state():
+    ent = load_bundled_enterprise("apex_industrial_corp")
+    loaded = {fid: load_bundled_factory(fid) for fid in ent.factory_ids}
+    sim = LiveEnterpriseSimulator(ent, loaded, seed=7)
+    fid = ent.factory_ids[0]
+    sim._tcn_streak[fid] = 1
+    sim.agent_state = "ANOMALY_DETECTED"
+
+    snapshot = sim.current_snapshot()
+
+    assert snapshot.agent_state == "ANOMALY_DETECTED"
+    assert sim.agent_state == "ANOMALY_DETECTED"
+    assert sim._tcn_streak[fid] == 1
+
+    original_tick = sim.live_tick
+    configured = sim.set_autonomy_mode("autopilot")
+    assert configured.autonomy_mode == "autopilot"
+    assert configured.spontaneous_shocks is False
+    assert sim.live_tick == original_tick
 
 
 def test_random_chaos_live_monitor_sse_and_foil_vs_causal_fix():

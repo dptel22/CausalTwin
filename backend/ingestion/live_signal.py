@@ -73,6 +73,8 @@ class LiveEnterpriseSimulator:
         }
         self._rng = np.random.default_rng(seed)
         self._py_rng = random.Random(seed)
+        self.autonomy_mode = "supervised"
+        self.spontaneous_shocks = False
         self.lock = threading.RLock()
 
         self.live_tick: int = 0
@@ -339,6 +341,8 @@ class LiveEnterpriseSimulator:
             chaos_state=visible_chaos,
             latest_incident=self.latest_incident,
             incident_log=list(self.incident_log),
+            autonomy_mode=self.autonomy_mode,
+            spontaneous_shocks=self.spontaneous_shocks,
         )
         return tick_obj, should_trigger
 
@@ -353,6 +357,20 @@ class LiveEnterpriseSimulator:
         with self.lock:
             tick_obj, _ = self._build_tick_payload(mutate_state=False)
             return tick_obj
+
+    def set_autonomy_mode(self, autonomy_mode: str) -> LiveEnterpriseTick:
+        """Update a session-local, non-actuating monitoring preference."""
+        if autonomy_mode not in {"supervised", "autopilot"}:
+            raise ValueError("autonomy_mode must be 'supervised' or 'autopilot'.")
+        with self.lock:
+            self.autonomy_mode = autonomy_mode
+            return self.current_snapshot()
+
+    def set_spontaneous_shocks(self, spontaneous_shocks: bool) -> LiveEnterpriseTick:
+        """Toggle optional stochastic SHS shocks without advancing simulation time."""
+        with self.lock:
+            self.spontaneous_shocks = bool(spontaneous_shocks)
+            return self.current_snapshot()
 
     def inject_chaos(self, req: ChaosInjectRequest) -> ChaosFaultState:
         with self.lock:

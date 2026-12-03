@@ -65,6 +65,8 @@ Every stateful endpoint isolates factories, replay ticks, fitted SCM caches, tok
 | `GET` | `/api/enterprises/{enterprise_id}/live-monitor` | Continuous live AR(1) + ONNX `CausalTCN` SSE (`event: tick`, `event: incident`, `event: done`) | Query `session_id`, `max_ticks`, `interval_ms` | `400`, `404` |
 | `POST` | `/api/enterprises/{enterprise_id}/chaos/inject` | Inject hidden-ground-truth random/targeted fault into live simulator | JSON `ChaosInjectRequest` | `400`, `404`, `422` |
 | `POST` | `/api/enterprises/{enterprise_id}/chaos/clear` | Clear active chaos/overrides and reset simulator to nominal baseline | Header `X-Session-ID` | `400`, `404` |
+| `POST` | `/api/enterprises/{enterprise_id}/live/autonomy` | Set the session-local monitoring mode (`"supervised"` or non-actuating `"autopilot"`) | JSON `LiveAutonomyRequest` | `400`, `404`, `422` |
+| `POST` | `/api/enterprises/{enterprise_id}/live/stochastic` | Enable or disable session-local optional spontaneous SHS shocks | JSON `LiveStochasticRequest` | `400`, `404`, `422` |
 | `POST` | `/api/enterprises/{enterprise_id}/live/apply-fix` | Apply `"foil"` vs. `"causal"` remediation in live simulator (`LiveApplyFixResponse`) | JSON `LiveApplyFixRequest` | `400`, `404`, `422` |
 | `POST` | `/api/enterprises/{enterprise_id}/ingest` | External sensor override push into live enterprise simulator (`LiveIngestRequest`) | JSON `LiveIngestRequest` | `400`, `404`, `422` |
 

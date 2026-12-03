@@ -68,6 +68,8 @@ from backend.models.schemas import (
     EnterpriseListResponse,
     EnterpriseManifest,
     EnterpriseTick,
+    EnterpriseStressTestRequest,
+    EnterpriseStressTestResponse,
     EnterpriseWhatIfRequest,
     EnterpriseWhatIfResult,
     EvalScorecard,
@@ -77,8 +79,10 @@ from backend.models.schemas import (
     ImportPreviewResponse,
     LiveApplyFixRequest,
     LiveApplyFixResponse,
+    LiveAutonomyRequest,
     LiveEnterpriseTick,
     LiveIngestRequest,
+    LiveStochasticRequest,
     ModelBenchmarksBundle,
     PidImportResponse,
     PidVisionBenchmark,
@@ -1360,6 +1364,32 @@ def clear_enterprise_chaos(
     _, ctx = _get_or_create_session(x_session_id, response)
     sim = _ensure_live_simulator(ctx, enterprise_id)
     return sim.clear_chaos()
+
+
+@app.post("/api/enterprises/{enterprise_id}/live/autonomy", response_model=LiveEnterpriseTick)
+def set_live_enterprise_autonomy(
+    enterprise_id: str,
+    req: LiveAutonomyRequest,
+    response: Response,
+    x_session_id: str | None = Header(default=None, alias="X-Session-ID"),
+) -> LiveEnterpriseTick:
+    """Set the session-local monitoring preference; remediation still requires approval."""
+    _, ctx = _get_or_create_session(x_session_id, response)
+    sim = _ensure_live_simulator(ctx, enterprise_id)
+    return sim.set_autonomy_mode(req.autonomy_mode)
+
+
+@app.post("/api/enterprises/{enterprise_id}/live/stochastic", response_model=LiveEnterpriseTick)
+def set_live_enterprise_stochastic_mode(
+    enterprise_id: str,
+    req: LiveStochasticRequest,
+    response: Response,
+    x_session_id: str | None = Header(default=None, alias="X-Session-ID"),
+) -> LiveEnterpriseTick:
+    """Toggle optional stochastic SHS shocks without mutating another judge session."""
+    _, ctx = _get_or_create_session(x_session_id, response)
+    sim = _ensure_live_simulator(ctx, enterprise_id)
+    return sim.set_spontaneous_shocks(req.spontaneous_shocks)
 
 
 @app.post("/api/enterprises/{enterprise_id}/live/apply-fix", response_model=LiveApplyFixResponse)
