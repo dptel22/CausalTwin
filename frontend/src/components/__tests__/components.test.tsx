@@ -18,6 +18,7 @@ import type {
 import { ImportFactoryModal } from "../ImportFactoryModal";
 import { WorkOrderModal } from "../WorkOrderModal";
 import { StressTestModal } from "../StressTestModal";
+import { TopNav } from "../TopNav";
 import { LandingPage } from "../../pages/LandingPage";
 import { AboutEvalPage } from "../../pages/AboutEvalPage";
 import { ContactPage } from "../../pages/ContactPage";
@@ -537,12 +538,18 @@ describe("Option A UI Components", () => {
     expect(screen.getByText(/Isolate 480V main breaker/i)).toBeInTheDocument();
   });
 
-  it("renders SaaS LandingPage with interactive hero P&ID, plant quick-launch, and footer theme toggle", () => {
+  it("renders TopNav with 4 human-first links and sole Light/Dark theme toggle alongside LandingPage", () => {
     render(
-      <MemoryRouter>
+      <MemoryRouter initialEntries={["/"]}>
+        <TopNav />
         <LandingPage />
       </MemoryRouter>
     );
+
+    expect(screen.getByRole("link", { name: "Landing" })).toHaveAttribute("href", "/");
+    expect(screen.getByRole("link", { name: "Simulator" })).toHaveAttribute("href", "/app");
+    expect(screen.getByRole("link", { name: "Validation & Benchmarks" })).toHaveAttribute("href", "/validation");
+    expect(screen.getByRole("link", { name: "FAQ / Contact" })).toHaveAttribute("href", "/contact");
 
     expect(screen.getAllByRole("link", { name: /Launch live simulator/i })[0]).toHaveAttribute("href", "/app");
     const heroSlider = screen.getByRole("slider", { name: /Try Inlet Mixing PID setpoint/i });
@@ -554,9 +561,10 @@ describe("Option A UI Components", () => {
     fireEvent.click(screen.getByRole("button", { name: /Downstream alarm/i }));
     expect(screen.getAllByText(/0% fault reduction/i).length).toBeGreaterThan(0);
 
-    // Theme toggle lives in SaaS footer
-    const themeBtn = screen.getByRole("button", { name: /Switch to light mode/i });
-    fireEvent.click(themeBtn);
+    // Strictly one site-wide theme toggle lives in TopNav (removed from footers)
+    const themeBtns = screen.getAllByRole("button", { name: /Switch to light mode/i });
+    expect(themeBtns).toHaveLength(1);
+    fireEvent.click(themeBtns[0]);
     expect(document.documentElement.dataset.theme).toBe("light");
     fireEvent.click(screen.getByRole("button", { name: /Switch to dark mode/i }));
     expect(document.documentElement.dataset.theme).toBe("dark");

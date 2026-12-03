@@ -876,14 +876,9 @@ export default function FactoryTwin3D({
     >
       <div ref={containerRef} className="twin3d-canvas" />
 
-      <div className="twin3d-badge-top hud-glass">
-        <span className="chip chip--cool">3D Equipment View</span>
-        <span className="label-muted">{manifest.factory_name}</span>
-      </div>
-
-      <div className="twin3d-dock hud-glass" role="toolbar" aria-label="3D view and camera controls">
-        {onChangeViewMode && (
-          <div className="segmented" role="group" aria-label="View mode">
+      <div className="canvas-bottom-bar twin3d-dock" role="toolbar" aria-label="3D view and camera controls">
+        {onChangeViewMode ? (
+          <div className="segmented hud-glass" role="group" aria-label="View mode">
             <button
               type="button"
               className="segmented__btn"
@@ -909,68 +904,73 @@ export default function FactoryTwin3D({
               Table
             </button>
           </div>
-        )}
-        {dockCollapsed ? (
-          <button
-            type="button"
-            className="btn btn--sm"
-            onClick={() => setDockCollapsed(false)}
-          >
-            Camera
-          </button>
         ) : (
-          <>
-            <div className="segmented" role="group" aria-label="Camera preset">
-              <button
-                type="button"
-                className="segmented__btn"
-                aria-pressed={cameraPreset === "isometric"}
-                onClick={() => triggerPreset("isometric")}
-              >
-                Isometric
-              </button>
-              <button
-                type="button"
-                className="segmented__btn"
-                aria-pressed={cameraPreset === "top"}
-                onClick={() => triggerPreset("top")}
-              >
-                Top
-              </button>
-              <button
-                type="button"
-                className="segmented__btn"
-                aria-pressed={cameraPreset === "focus"}
-                onClick={() => triggerPreset("focus")}
-              >
-                Focus
-              </button>
-            </div>
-            <button
-              type="button"
-              className={`btn btn--sm ${showHalos ? "btn--secondary" : ""}`}
-              aria-pressed={showHalos}
-              onClick={() => setShowHalos((p) => !p)}
-            >
-              Safety Halos
-            </button>
-            <button
-              type="button"
-              className={`btn btn--sm ${showGhost ? "btn--secondary" : ""}`}
-              aria-pressed={showGhost}
-              onClick={() => setShowGhost((p) => !p)}
-            >
-              What-If Ghost
-            </button>
+          <span />
+        )}
+
+        <div className="hud-zoom-controls hud-glass" role="group" aria-label="3D camera controls">
+          {dockCollapsed ? (
             <button
               type="button"
               className="btn btn--sm"
-              onClick={() => setDockCollapsed(true)}
+              onClick={() => setDockCollapsed(false)}
             >
-              Hide
+              Camera
             </button>
-          </>
-        )}
+          ) : (
+            <>
+              <div className="segmented" role="group" aria-label="Camera preset">
+                <button
+                  type="button"
+                  className="segmented__btn"
+                  aria-pressed={cameraPreset === "isometric"}
+                  onClick={() => triggerPreset("isometric")}
+                >
+                  Isometric
+                </button>
+                <button
+                  type="button"
+                  className="segmented__btn"
+                  aria-pressed={cameraPreset === "top"}
+                  onClick={() => triggerPreset("top")}
+                >
+                  Top
+                </button>
+                <button
+                  type="button"
+                  className="segmented__btn"
+                  aria-pressed={cameraPreset === "focus"}
+                  onClick={() => triggerPreset("focus")}
+                >
+                  Focus
+                </button>
+              </div>
+              <button
+                type="button"
+                className={`btn btn--sm ${showHalos ? "btn--secondary" : ""}`}
+                aria-pressed={showHalos}
+                onClick={() => setShowHalos((p) => !p)}
+              >
+                Halos
+              </button>
+              <button
+                type="button"
+                className={`btn btn--sm ${showGhost ? "btn--secondary" : ""}`}
+                aria-pressed={showGhost}
+                onClick={() => setShowGhost((p) => !p)}
+              >
+                Ghost
+              </button>
+              <button
+                type="button"
+                className="btn btn--sm"
+                onClick={() => setDockCollapsed(true)}
+              >
+                Hide
+              </button>
+            </>
+          )}
+        </div>
       </div>
     </section>
   );

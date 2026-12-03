@@ -39,6 +39,11 @@
   margin-inline: auto;
 }
 
+.topbar__inner--full {
+  max-width: none;
+  margin-inline: 0;
+}
+
 .topbar__brand {
   display: inline-flex;
   align-items: center;
@@ -2010,7 +2015,8 @@ dialog.rim-dialog::backdrop {
 
 /* Enterprise 3-Pane Control Room, Sidebar, Topology Cards, Faceplate & Ripple Badges */
 .enterprise-room {
-  min-height: 100dvh;
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   background: var(--color-paper-3);
@@ -2019,9 +2025,6 @@ dialog.rim-dialog::backdrop {
 
 @media (min-width: 60rem) {
   .enterprise-room {
-    position: fixed;
-    inset: 0;
-    height: 100dvh;
     overflow: hidden;
   }
 }
@@ -3066,7 +3069,8 @@ dialog.rim-dialog::backdrop {
 .twin3d-badge-top {
   position: absolute;
   top: var(--space-sm);
-  left: var(--space-md);
+  right: var(--space-md);
+  left: auto;
   z-index: var(--z-raised);
   display: inline-flex;
   flex-wrap: wrap;
@@ -3078,18 +3082,22 @@ dialog.rim-dialog::backdrop {
 }
 
 .twin3d-dock {
-  position: absolute;
-  left: 50%;
-  bottom: var(--space-sm);
-  transform: translateX(-50%);
-  z-index: var(--z-raised);
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-xs);
-  padding: var(--space-2xs) var(--space-sm);
+  justify-content: space-between;
+}
+
+.sidebar-sim .spark-scrubber {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-2xs);
+  width: 100%;
+  padding: var(--space-xs);
+  border: var(--rule-hair) solid var(--color-rule);
   border-radius: var(--radius-card);
-  max-width: calc(100% - var(--space-lg));
+  background: var(--color-paper-3);
+}
+
+.sidebar-sim .spark-scrubber__track {
+  width: 100%;
 }
 
 .twin3d-fallback {
@@ -3852,8 +3860,37 @@ dialog.rim-dialog::backdrop {
 .floating-incident-pill {
   position: absolute;
   left: 12px;
-  bottom: 54px;
+  top: 12px;
+  bottom: auto;
   z-index: 30;
+}
+
+.floating-feedback-toast {
+  position: absolute;
+  left: 12px;
+  top: 12px;
+  bottom: auto;
+  z-index: 30;
+  max-width: min(520px, calc(100% - 24px));
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border: var(--rule-hair) solid var(--color-rule);
+  border-left: 3px solid var(--color-success);
+  border-radius: 4px;
+  background: var(--color-paper);
+  color: var(--color-ink);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.22);
+  font-size: var(--text-xs);
+}
+
+.floating-toast-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-ink-2);
 }
 
 .floating-pill-btn {
@@ -3902,10 +3939,11 @@ dialog.rim-dialog::backdrop {
 .floating-incident-drawer {
   position: absolute;
   left: 12px;
-  bottom: 54px;
+  top: 12px;
+  bottom: auto;
   z-index: 30;
   width: min(404px, calc(100% - 24px));
-  max-height: 50vh;
+  max-height: calc(100% - 76px);
   display: flex;
   flex-direction: column;
   border: var(--rule-hair) solid var(--color-rule);
@@ -3915,6 +3953,13 @@ dialog.rim-dialog::backdrop {
   color: var(--color-ink);
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
   overflow: hidden;
+}
+
+.enterprise-center--has-tielines .floating-incident-drawer,
+.enterprise-center--has-tielines .floating-incident-pill,
+.enterprise-center--has-tielines .floating-feedback-toast {
+  top: 52px;
+  max-height: calc(100% - 116px);
 }
 
 .floating-incident-drawer.severity-critical {

@@ -3,8 +3,7 @@ import { Link } from "react-router-dom";
 import { ApiError, getEvalSummary, sendCopilotChat } from "../api/client";
 import type { EvalSummaryResponse } from "../api/types";
 import { StressTestModal } from "../components/StressTestModal";
-import { TopNav } from "../components/TopNav";
-import { useTheme } from "../hooks/useTheme";
+import { TECHNICAL_FAQS } from "../lib/faqData";
 import { DEFAULT_FACTORY_LABELS, humanizeFactoryName } from "../lib/humanLabels";
 
 interface ValidationProbe {
@@ -25,33 +24,6 @@ const VALIDATION_PLANTS = Object.entries(DEFAULT_FACTORY_LABELS).map(([id, name]
   name,
 }));
 
-const TECHNICAL_FAQS = [
-  {
-    q: "How does CausalTwin connect to existing plant historians, SCADA, or P&ID drawings?",
-    a: "Drop any combination of CSV, TSV, or JSON historian exports (up to 50,000 rows and 64 tags), a P&ID schematic image, SOP PDFs, or plain engineering notes. CausalTwin normalizes tag names, extracts operating limits from SOPs, and generates a physically correlated starter simulation when telemetry is missing.",
-  },
-  {
-    q: "Can CausalTwin run on-premise inside an air-gapped plant network?",
-    a: "Yes. Use Meta Cloud models (Muse Ember & Muse Spark 1.3) for fast cloud onboarding, or switch to the On-Site Private Server (Muse Glimmer 30B) or Offline Safety Engine with local SOP retrieval so zero plant data leaves your firewall.",
-  },
-  {
-    q: "How does CausalTwin handle compound faults that need both software and hardware fixes?",
-    a: "Real plant upsets rarely resolve with a single slider. CausalTwin coordinates three coupled tracks: gradual PLC control stabilization, IEC 61131-3 controller firmware updates to stop recurrence, and department-routed LOTO work orders with engineer sign-off before clearing residual plant risk.",
-  },
-  {
-    q: "How are equipment danger limits enforced on suggested setpoints?",
-    a: "Every candidate setpoint is constrained strictly inside a 2% safety buffer away from each asset's high and low danger thresholds. When plant risk is below 15%, CausalTwin emits zero unnecessary adjustments so teams are never fatigued by nuisance recommendations.",
-  },
-  {
-    q: "What makes CausalTwin different from standard anomaly or threshold alerting?",
-    a: "Standard threshold and correlation alerts fire loudest on downstream gauges (such as exhaust temperature or pressure) that swing dramatically after an upset begins. Adjusting those passive symptoms yields 0% fault reduction. CausalTwin traces process lag upstream to the controllable valve, drive, or PLC register actually driving the cascade.",
-  },
-  {
-    q: "How are plant data and SOP manuals isolated across sessions or facilities?",
-    a: "Each browser session runs inside an isolated workspace with its own scoped SOP document index and custom plant registry. Uploaded CSVs and manuals never bleed across teams or facilities.",
-  },
-];
-
 function fmt(val: number | null | undefined, digits = 3): string {
   if (val === null || val === undefined || !Number.isFinite(val)) {
     return "—";
@@ -60,7 +32,6 @@ function fmt(val: number | null | undefined, digits = 3): string {
 }
 
 export function AboutEvalPage() {
-  const { theme, toggleTheme } = useTheme();
   const [diagOpen, setDiagOpen] = useState(false);
   const [data, setData] = useState<EvalSummaryResponse | null>(null);
   const [loading, setLoading] = useState(false);
@@ -173,8 +144,7 @@ export function AboutEvalPage() {
   };
 
   return (
-    <div className="app-shell">
-      <TopNav />
+    <>
       <main className="container about-page">
         <header className="guide-head">
           <p className="landing-kicker">Engineering Proof, Safety Checks &amp; Technical FAQ</p>
@@ -619,24 +589,14 @@ export function AboutEvalPage() {
         <footer className="site-footer" aria-label="Site footer">
           <div className="site-footer__col">
             <h3>Product</h3>
-            <Link to="/">Overview</Link>
+            <Link to="/">Landing</Link>
             <Link to="/app">5-Plant Live Simulator</Link>
           </div>
           <div className="site-footer__col">
-            <h3>Get Started</h3>
+            <h3>FAQ &amp; Contact</h3>
+            <Link to="/contact#faq">Technical FAQ</Link>
             <Link to="/contact">Request a 2-Week Pilot</Link>
             <Link to="/contact">Contact Engineering</Link>
-          </div>
-          <div className="site-footer__col">
-            <h3>Preferences</h3>
-            <button
-              type="button"
-              className="btn btn--sm"
-              aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
-              onClick={toggleTheme}
-            >
-              {theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
-            </button>
           </div>
         </footer>
       </main>
@@ -646,6 +606,6 @@ export function AboutEvalPage() {
         enterpriseId="apex_industrial_corp"
         onClose={() => setStressTestOpen(false)}
       />
-    </div>
+    </>
   );
 }

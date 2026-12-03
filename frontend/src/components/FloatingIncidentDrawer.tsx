@@ -116,6 +116,37 @@ export function FloatingIncidentDrawer({
   const plcDone =
     plan?.plc_ramp_status === "CONTAINED" || plan?.plc_ramp_status === "COMPLETED";
 
+  if (!hasFault && hasVisibleFeedback) {
+    return (
+      <section
+        className="floating-feedback-toast"
+        role="status"
+        aria-live="polite"
+        aria-label="Simulation status confirmation"
+        data-testid="floating-incident-drawer"
+      >
+        <span className="floating-status-tag ok">Nominal</span>
+        <span className="floating-toast-text" data-testid="drawer-feedback">
+          {liveActionFeedback}
+        </span>
+        <span className="floating-risk-readout" data-testid="drawer-risk-pct">
+          {overallPct}% risk
+        </span>
+        {onDismissFeedback && (
+          <button
+            type="button"
+            className="btn btn--sm"
+            onClick={onDismissFeedback}
+            title="Dismiss confirmation"
+            data-testid="floating-incident-dismiss"
+          >
+            Dismiss
+          </button>
+        )}
+      </section>
+    );
+  }
+
   if (collapsed) {
     return (
       <div className="floating-incident-pill" role="region" aria-label="Collapsed incident alert">
@@ -127,7 +158,7 @@ export function FloatingIncidentDrawer({
         >
           <span className="floating-pill-dot" aria-hidden="true" />
           <span className="floating-pill-title">
-            {hasFault ? `${overallPct}% Risk · ${rootAssetLabel}` : "Remediation Update"}
+            {`${overallPct}% Risk · ${rootAssetLabel}`}
           </span>
           {pendingTickets.length > 0 && (
             <span className="floating-pill-count">{pendingTickets.length} LOTO</span>

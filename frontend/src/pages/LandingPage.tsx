@@ -1,7 +1,5 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { TopNav } from "../components/TopNav";
-import { useTheme } from "../hooks/useTheme";
 
 function computeHeroRisk(pidSetpoint: number): {
   riskPct: number;
@@ -93,7 +91,6 @@ const FAQ_PREVIEW = [
 ];
 
 export function LandingPage() {
-  const { theme, toggleTheme } = useTheme();
   const [heroPid, setHeroPid] = useState(72);
   const [mode, setMode] = useState<"causal" | "foil">("causal");
 
@@ -101,9 +98,7 @@ export function LandingPage() {
   const isDanger = sim.riskPct >= 20;
 
   return (
-    <div className="app-shell">
-      <TopNav />
-      <main className="container landing">
+    <main className="container landing">
         {/* B2B Industrial SaaS Hero */}
         <section className="landing-hero-v2" aria-label="CausalTwin industrial platform overview">
           <div className="landing-hero-v2__copy">
@@ -629,7 +624,7 @@ export function LandingPage() {
                 Straight answers on PLC safety, on-premise deployment, and pilot onboarding.
               </p>
             </div>
-            <Link to="/validation#faq" className="btn btn--sm">
+            <Link to="/contact#faq" className="btn btn--sm">
               Read all FAQs
             </Link>
           </div>
@@ -663,7 +658,7 @@ export function LandingPage() {
         </section>
 
         {/* Structured B2B SaaS Footer */}
-        <footer className="site-footer" aria-label="Site navigation and preferences">
+        <footer className="site-footer" aria-label="Site navigation">
           <div className="site-footer__col">
             <h3>Product</h3>
             <Link to="/app">5-Plant Live Simulator</Link>
@@ -672,28 +667,17 @@ export function LandingPage() {
             <Link to="/app?factory=skab_water_loop">Cooling &amp; Water Loop</Link>
           </div>
           <div className="site-footer__col">
-            <h3>Validation &amp; Docs</h3>
+            <h3>Validation &amp; Benchmarks</h3>
             <Link to="/validation">How CausalTwin works</Link>
             <Link to="/validation#validation-lab">Live Safety &amp; Stress-Test Lab</Link>
-            <Link to="/validation#faq">Technical FAQ</Link>
           </div>
           <div className="site-footer__col">
-            <h3>Company &amp; Support</h3>
+            <h3>FAQ &amp; Contact</h3>
+            <Link to="/contact#faq">Technical FAQ</Link>
             <Link to="/contact">Contact Engineering</Link>
             <Link to="/contact">Request a 2-Week Pilot</Link>
-            <div style={{ marginTop: "var(--space-xs)" }}>
-              <button
-                type="button"
-                className="btn btn--sm"
-                aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
-                onClick={toggleTheme}
-              >
-                {theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
-              </button>
-            </div>
           </div>
         </footer>
       </main>
-    </div>
   );
 }

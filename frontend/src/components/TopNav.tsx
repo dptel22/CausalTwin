@@ -1,12 +1,22 @@
 import { Link, useLocation } from "react-router-dom";
+import { useTheme } from "../hooks/useTheme";
 
-export function TopNav() {
+export interface TopNavProps {
+  fullWidth?: boolean;
+}
+
+export function TopNav({ fullWidth = false }: TopNavProps) {
   const { pathname } = useLocation();
+  const { theme, toggleTheme } = useTheme();
+
+  const isLanding = pathname === "/";
+  const isSimulator = pathname === "/app";
   const isValidation = pathname === "/validation" || pathname === "/about";
+  const isContact = pathname === "/contact" || pathname === "/faq";
 
   return (
     <header className="topbar">
-      <div className="topbar__inner">
+      <div className={fullWidth ? "topbar__inner topbar__inner--full" : "topbar__inner"}>
         <Link to="/" className="topbar__brand">
           CausalTwin
         </Link>
@@ -15,14 +25,14 @@ export function TopNav() {
           <Link
             to="/"
             className="nav-link"
-            aria-current={pathname === "/" ? "page" : undefined}
+            aria-current={isLanding ? "page" : undefined}
           >
-            Overview
+            Landing
           </Link>
           <Link
             to="/app"
             className="nav-link"
-            aria-current={pathname === "/app" ? "page" : undefined}
+            aria-current={isSimulator ? "page" : undefined}
           >
             Simulator
           </Link>
@@ -31,21 +41,32 @@ export function TopNav() {
             className="nav-link"
             aria-current={isValidation ? "page" : undefined}
           >
-            Validation &amp; FAQ
+            Validation &amp; Benchmarks
           </Link>
           <Link
             to="/contact"
             className="nav-link"
-            aria-current={pathname === "/contact" ? "page" : undefined}
+            aria-current={isContact ? "page" : undefined}
           >
-            Contact
+            FAQ / Contact
           </Link>
         </nav>
 
         <div className="topbar__actions">
-          <Link to="/app" className="btn btn--primary btn--sm">
-            Launch Simulator
-          </Link>
+          <button
+            type="button"
+            className="btn btn--sm"
+            aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
+            onClick={toggleTheme}
+            data-testid="topbar-theme-toggle"
+          >
+            {theme === "dark" ? "Light mode" : "Dark mode"}
+          </button>
+          {!isSimulator && (
+            <Link to="/app" className="btn btn--primary btn--sm">
+              Launch Simulator
+            </Link>
+          )}
         </div>
       </div>
     </header>

@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { TopNav } from "../components/TopNav";
-import { useTheme } from "../hooks/useTheme";
+import { TECHNICAL_FAQS } from "../lib/faqData";
 
 type InquiryType = "pilot" | "demo" | "integration";
 
@@ -34,7 +33,6 @@ const INQUIRY_LABELS: Record<InquiryType, string> = {
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 export function ContactPage() {
-  const { theme, toggleTheme } = useTheme();
   const [form, setForm] = useState<ContactFormState>(INITIAL_FORM);
   const [errors, setErrors] = useState<Partial<Record<keyof ContactFormState, string>>>({});
   const [submitted, setSubmitted] = useState<ContactFormState | null>(null);
@@ -71,9 +69,7 @@ export function ContactPage() {
   };
 
   return (
-    <div className="app-shell">
-      <TopNav />
-      <main className="container about-page">
+    <main className="container about-page">
         <header className="guide-head">
           <p className="landing-kicker">Solutions Engineering | Plant Pilots &amp; Integration</p>
           <h1 className="landing-h1">Talk directly with a CausalTwin engineer</h1>
@@ -122,8 +118,8 @@ export function ContactPage() {
               <Link to="/app" className="btn">
                 Try the live simulator first
               </Link>
-              <Link to="/validation#faq" className="btn">
-                Read technical FAQ
+              <Link to="/validation" className="btn">
+                View validation benchmarks
               </Link>
             </div>
           </div>
@@ -318,30 +314,37 @@ export function ContactPage() {
           </div>
         </section>
 
+        <section id="faq" className="landing-section" aria-label="Technical frequently asked questions">
+          <div className="landing-section__head">
+            <div>
+              <h2>Frequently Asked Questions</h2>
+              <p className="label-muted">
+                Clear engineering answers on historian onboarding, safety limits, and on-premise deployment.
+              </p>
+            </div>
+          </div>
+          <div className="faq-accordion">
+            {TECHNICAL_FAQS.map((item) => (
+              <details key={item.q} className="faq-item">
+                <summary>{item.q}</summary>
+                <p>{item.a}</p>
+              </details>
+            ))}
+          </div>
+        </section>
+
         <footer className="site-footer" aria-label="Site footer">
           <div className="site-footer__col">
             <h3>Product</h3>
-            <Link to="/">Overview</Link>
+            <Link to="/">Landing</Link>
             <Link to="/app">5-Plant Live Simulator</Link>
           </div>
           <div className="site-footer__col">
-            <h3>Validation &amp; Docs</h3>
+            <h3>Validation &amp; Benchmarks</h3>
             <Link to="/validation">How CausalTwin works</Link>
-            <Link to="/validation#faq">Technical FAQ</Link>
-          </div>
-          <div className="site-footer__col">
-            <h3>Preferences</h3>
-            <button
-              type="button"
-              className="btn btn--sm"
-              aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
-              onClick={toggleTheme}
-            >
-              {theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
-            </button>
+            <Link to="/validation#validation-lab">Live Safety &amp; Stress-Test Lab</Link>
           </div>
         </footer>
       </main>
-    </div>
   );
 }

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import type {
   EnterpriseFactorySummary,
   EnterpriseManifest,
@@ -41,6 +41,7 @@ export interface EnterpriseSidebarProps {
   onInjectRandomChaos?: () => void;
   onApplyCausalFix?: () => void;
   onResetHealthy?: () => void;
+  replayControls?: ReactNode;
 }
 
 export function EnterpriseSidebar({
@@ -78,6 +79,7 @@ export function EnterpriseSidebar({
   onInjectRandomChaos,
   onApplyCausalFix,
   onResetHealthy,
+  replayControls,
 }: EnterpriseSidebarProps) {
   const [filter, setFilter] = useState("");
   const [enterpriseExpanded, setEnterpriseExpanded] = useState(true);
@@ -448,9 +450,11 @@ export function EnterpriseSidebar({
                 </>
               ) : (
                 <div className="sidebar-sim__replay-note">
-                  <p className="label-muted">
-                    Use the timeline scrubber in the top bar to replay recorded plant telemetry.
-                  </p>
+                  {replayControls ?? (
+                    <p className="label-muted">
+                      Select a recorded sample below to inspect historical plant telemetry.
+                    </p>
+                  )}
                   {onToggleFaultSandbox && (
                     <button
                       type="button"

@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import {
   ApiError,
   analyzeEnterprise,
@@ -48,7 +48,6 @@ import { ImportFactoryModal } from "../components/ImportFactoryModal";
 import { PidCausalSchematic } from "../components/PidCausalSchematic";
 import { RiskSparklineScrubber } from "../components/RiskSparklineScrubber";
 import { WorkOrderModal } from "../components/WorkOrderModal";
-import { useTheme } from "../hooks/useTheme";
 import { humanizeFixSummary } from "../lib/humanLabels";
 import { evaluateEnterpriseSnapshots } from "../lib/scmEvaluator";
 
@@ -70,7 +69,6 @@ function liveToEnterpriseTick(lt: LiveEnterpriseTick): EnterpriseTick {
 
 export function TwinWorkspacePage() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const { theme, toggleTheme } = useTheme();
 
   const initialFactoryParam = searchParams.get("factory");
   const initialTickParam = searchParams.get("tick");
@@ -994,11 +992,8 @@ export function TwinWorkspacePage() {
       )}
 
       {!hudHidden && (
-        <header className="enterprise-topbar">
+        <header className="enterprise-topbar" aria-label="Plant operator bar">
           <div className="enterprise-topbar__left">
-            <Link to="/" className="topbar__brand">
-              CausalTwin
-            </Link>
             {enterprise && (
               <nav className="breadcrumb" aria-label="Workspace location">
                 <button type="button" className="breadcrumb__btn" onClick={handleSelectOverview}>
@@ -1022,29 +1017,7 @@ export function TwinWorkspacePage() {
             </div>
           </div>
 
-          {demoMode === "historical" && enterpriseTick && (
-            <div className="enterprise-topbar__center">
-              <RiskSparklineScrubber
-                tickIndex={enterpriseTick.tick_index}
-                totalTicks={enterpriseTick.total_ticks}
-                riskHistory={riskHistory}
-                streaming={streaming}
-                onToggleStream={handleToggleStream}
-                onSeekTick={(t) => void handleSeekTick(t)}
-                onJumpFault={() => void handleJumpFault()}
-              />
-            </div>
-          )}
-
           <div className="enterprise-topbar__right">
-            <button
-              type="button"
-              className="btn btn--sm"
-              aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
-              onClick={toggleTheme}
-            >
-              {theme === "dark" ? "Light" : "Dark"}
-            </button>
             <button
               type="button"
               className="btn btn--sm"
@@ -1061,9 +1034,6 @@ export function TwinWorkspacePage() {
             >
               Inspector
             </button>
-            <Link to="/validation" className="nav-link">
-              Validation &amp; FAQ
-            </Link>
           </div>
         </header>
       )}
@@ -1120,10 +1090,29 @@ export function TwinWorkspacePage() {
             onInjectRandomChaos={() => void handleInjectRandomChaos()}
             onApplyCausalFix={() => void handleApplyLiveFix("plc_ramp")}
             onResetHealthy={() => void handleResetHealthy()}
+            replayControls={
+              demoMode === "historical" && enterpriseTick ? (
+                <RiskSparklineScrubber
+                  tickIndex={enterpriseTick.tick_index}
+                  totalTicks={enterpriseTick.total_ticks}
+                  riskHistory={riskHistory}
+                  streaming={streaming}
+                  onToggleStream={handleToggleStream}
+                  onSeekTick={(t) => void handleSeekTick(t)}
+                  onJumpFault={() => void handleJumpFault()}
+                />
+              ) : undefined
+            }
           />
         )}
 
-        <main className="enterprise-center">
+        <main
+          className={`enterprise-center ${
+            activeView === "factory" && (incomingLinks.length > 0 || outgoingLinks.length > 0)
+              ? "enterprise-center--has-tielines"
+              : ""
+          }`}
+        >
           {loading && !enterprise ? (
             <div className="container" style={{ paddingBlock: "var(--space-xl)" }}>
               <div className="skeleton" style={{ minHeight: "420px" }} />
