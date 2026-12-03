@@ -1,0 +1,5 @@
+{
+  "name": "CausalTwin: Process Root-Cause Simulator",
+  "description": "Interactive process schematic, root-cause diagnosis, safe setpoint simulation, and SOP work orders for industrial lines.",
+  "requestFramePermissions": []
+}

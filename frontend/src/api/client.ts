@@ -538,30 +538,6 @@ export function applyLiveEnterpriseFix(
   );
 }
 
-export function setEnterpriseAutonomy(
-  enterpriseId: string,
-  autonomy_mode: "supervised" | "autopilot"
-): Promise<LiveEnterpriseTick> {
-  return apiFetch<LiveEnterpriseTick>(`/api/enterprises/${encodeURIComponent(enterpriseId)}/live/autonomy`, {
-    method: "POST", body: JSON.stringify({ autonomy_mode }),
-  });
-}
-
-export function setEnterpriseStochasticMode(
-  enterpriseId: string,
-  spontaneous_shocks: boolean
-): Promise<LiveEnterpriseTick> {
-  return apiFetch<LiveEnterpriseTick>(`/api/enterprises/${encodeURIComponent(enterpriseId)}/live/stochastic`, {
-    method: "POST", body: JSON.stringify({ spontaneous_shocks }),
-  });
-}
-
-export function runEnterpriseStressTest(enterpriseId: string): Promise<Record<string, unknown>> {
-  return apiFetch<Record<string, unknown>>(`/api/enterprises/${encodeURIComponent(enterpriseId)}/stress-test`, {
-    method: "POST", body: JSON.stringify({}),
-  });
-}
-
 export function ingestLiveSensorPush(
   enterpriseId: string,
   req: LiveIngestRequest

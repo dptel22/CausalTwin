@@ -521,49 +521,6 @@
   box-shadow: inset 0 -2px 0 var(--color-accent-2);
 }
 
-.physical-twin-view {
-  display: flex;
-  flex: 1;
-  min-height: 0;
-  flex-direction: column;
-}
-
-.physical-twin-view__switcher {
-  display: inline-flex;
-}
-
-.physical-twin-view__content {
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  width: 100%;
-  height: 100%;
-}
-
-.physical-twin-view__loading,
-.physical-twin-3d__fallback {
-  display: grid;
-  min-height: 320px;
-  place-items: center;
-  padding: var(--space-lg);
-  color: var(--color-ink-2);
-  background: var(--color-paper-3);
-}
-
-.physical-twin-3d {
-  width: 100%;
-  min-height: 420px;
-  height: 100%;
-  overflow: hidden;
-  background: #10191b;
-}
-
-.physical-twin-3d canvas {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
-
 .schematic-svg-wrap {
   flex: 1;
   min-height: 0;
@@ -2057,20 +2014,6 @@ dialog.rim-dialog::backdrop {
   background: var(--color-paper-3);
   color: var(--color-ink);
 }
-
-.factory-v4-nav { display: grid; gap: var(--space-2xs); padding: var(--space-xs) var(--space-sm); background: var(--color-paper-2); border-bottom: var(--rule-hair) solid var(--color-rule); }
-.factory-v4-tabs { display: flex; gap: var(--space-2xs); overflow-x: auto; }
-.factory-v4-tab { display: grid; gap: 2px; min-width: 10rem; padding: var(--space-2xs) var(--space-xs); color: var(--color-ink); background: var(--color-paper); border: var(--rule-hair) solid var(--color-rule); border-radius: var(--radius-sm); text-align: left; font: inherit; cursor: pointer; }
-.factory-v4-tab[aria-current="page"] { border-color: var(--color-accent); box-shadow: inset 0 -2px var(--color-accent); }
-.factory-v4-tab span { color: var(--color-ink-2); font-size: var(--text-xs); }
-.factory-v4-supply { display: flex; flex-wrap: wrap; gap: var(--space-2xs); align-items: center; font-size: var(--text-xs); }
-.factory-v4-supply summary { cursor: pointer; margin-right: var(--space-xs); }
-.v4-live-panels { display: flex; flex-wrap: wrap; gap: var(--space-xs); align-items: start; font-size: var(--text-xs); }
-.v4-live-panels > .label-muted { display: flex; flex-wrap: wrap; gap: var(--space-2xs); }
-.v4-live-panel { padding: var(--space-2xs) var(--space-xs); background: var(--color-paper); border: var(--rule-hair) solid var(--color-rule); border-radius: var(--radius-sm); }
-.v4-live-panel summary { cursor: pointer; font-weight: 600; }
-.v4-live-panel p { margin: var(--space-2xs) 0 0; }
-.v4-live-panel pre { max-width: 60vw; max-height: 16rem; overflow: auto; }
 
 @media (min-width: 60rem) {
   .enterprise-room {

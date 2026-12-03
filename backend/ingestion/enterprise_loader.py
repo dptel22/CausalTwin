@@ -32,9 +32,9 @@ def validate_enterprise_links(
             raise ValueError(
                 f"Link '{link.link_id}' references unknown target asset '{link.target_asset_id}' in '{link.target_factory_id}'."
             )
-        if link.source_asset_id == src_man.target_metric:
+        if link.source_asset_id in (src_man.target_metric, src_man.yield_metric):
             raise ValueError(
-                f"Link '{link.link_id}' cannot source from target metric '{link.source_asset_id}'."
+                f"Link '{link.link_id}' cannot source from metric '{link.source_asset_id}'."
             )
         if link.target_asset_id in (dst_man.target_metric, dst_man.yield_metric):
             raise ValueError(

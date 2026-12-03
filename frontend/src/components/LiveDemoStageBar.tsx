@@ -14,11 +14,6 @@ export interface LiveDemoStageBarProps {
   onApplyCausalFix: () => void;
   onResetHealthy: () => void;
   onInspectIncident: (incident: AutonomousIncidentReport) => void;
-  onChangeAutonomy?: (mode: "supervised" | "autopilot") => void;
-  onToggleStochastic?: (enabled: boolean) => void;
-  onApprove?: () => void;
-  onStressTest?: () => void;
-  stressTestResult?: Record<string, unknown> | null;
 }
 
 const AGENT_STATE_CHIP_CLASS: Record<string, string> = {
@@ -43,11 +38,6 @@ export function LiveDemoStageBar({
   onApplyCausalFix,
   onResetHealthy,
   onInspectIncident,
-  onChangeAutonomy,
-  onToggleStochastic,
-  onApprove,
-  onStressTest,
-  stressTestResult,
 }: LiveDemoStageBarProps) {
   const agentState = liveTick?.agent_state ?? "MONITORING";
   const chaos = liveTick?.chaos_state;
@@ -93,33 +83,6 @@ export function LiveDemoStageBar({
             </div>
 
             <div className="live-stage-bar__actions">
-              {liveTick && onChangeAutonomy && (
-                <div className="segmented" role="group" aria-label="Autonomy mode">
-                  {(["supervised", "autopilot"] as const).map((mode) => (
-                    <button key={mode} type="button" className="segmented__btn"
-                      aria-pressed={(liveTick.autonomy_mode ?? "supervised") === mode}
-                      onClick={() => onChangeAutonomy(mode)}>
-                      {mode === "supervised" ? "Supervised" : "Auto-Pilot"}
-                    </button>
-                  ))}
-                </div>
-              )}
-              {liveTick && onToggleStochastic && (
-                <button type="button" className="btn btn--sm" aria-pressed={liveTick.spontaneous_shocks ?? false}
-                  onClick={() => onToggleStochastic(!(liveTick.spontaneous_shocks ?? false))}>
-                  Stochastic Mode: {(liveTick.spontaneous_shocks ?? false) ? "On" : "Off"}
-                </button>
-              )}
-              {liveTick?.agent_state === "ACTION_READY" && onApprove && (
-                <button type="button" className="btn btn--sm btn--primary" onClick={onApprove} disabled={busyAction !== null}>
-                  Approve &amp; Execute Plan
-                </button>
-              )}
-              {liveTick && onStressTest && (
-                <button type="button" className="btn btn--sm" onClick={onStressTest} disabled={busyAction !== null}>
-                  Monte Carlo Stress-Test
-                </button>
-              )}
               <button
                 type="button"
                 className={`btn btn--sm ${liveMonitorRunning ? "btn--danger" : "btn--primary"}`}
@@ -226,38 +189,6 @@ export function LiveDemoStageBar({
           </div>
         </div>
       )}
-
-      {liveTick && (liveTick.blackboard_trace?.length || liveTick.episode_ledger?.length || liveTick.cbf_margins) ? (
-        <div className="v4-live-panels">
-          {Object.keys(liveTick.cbf_margins ?? {}).length > 0 && (
-            <div className="label-muted" aria-label="CBF margins">
-              {Object.entries(liveTick.cbf_margins ?? {}).map(([asset, margin]) => (
-                <span className="chip chip--cool" key={asset}>CBF {asset}: {(margin * 100).toFixed(1)}%</span>
-              ))}
-            </div>
-          )}
-          {liveTick.blackboard_trace && liveTick.blackboard_trace.length > 0 && (
-            <details className="v4-live-panel"><summary>Blackboard Trace</summary>
-              {liveTick.blackboard_trace.map((entry, index) => <p key={`${entry.msg_type}-${index}`}>
-                <strong>{entry.msg_type}</strong> {entry.factory_id ?? ""} {entry.detail ?? ""}
-              </p>)}
-            </details>
-          )}
-          {liveTick.episode_ledger && liveTick.episode_ledger.length > 0 && (
-            <details className="v4-live-panel"><summary>Episode Ledger</summary>
-              {liveTick.episode_ledger.map((episode) => <p key={episode.incident_id}>
-                {episode.incident_id}: predicted {episode.predicted_risk_after == null ? "—" : `${(episode.predicted_risk_after * 100).toFixed(1)}%`},
-                observed {episode.observed_risk_after == null ? "—" : `${(episode.observed_risk_after * 100).toFixed(1)}%`},
-                error {episode.falsification_error == null ? "—" : episode.falsification_error.toFixed(3)}
-              </p>)}
-            </details>
-          )}
-        </div>
-      ) : null}
-      {stressTestResult && <details className="v4-live-panel" open>
-        <summary>Monte Carlo Stress-Test Results</summary>
-        <pre>{JSON.stringify(stressTestResult, null, 2)}</pre>
-      </details>}
     </section>
   );
 }

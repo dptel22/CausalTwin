@@ -38,6 +38,25 @@ _ACTIONABLE_DOMAINS = frozenset({
 })
 
 # Multi-root & cross-factory scenarios where correlation ML genuinely struggles vs. CausalTwin
+_RANDOM_CHAOS_SCENARIOS: list[tuple[str, str, list[str]]] = [
+    (
+        "Boiler Feedwater & Turbine Governor Cascade",
+        "apex_utilities",
+        ["Feedwater_Valve_Pos", "Turbine_Inlet_Valve"],
+    ),
+    (
+        "Reactor IDV-4 Cooling & Preheater Runaway",
+        "apex_chemical",
+        ["Reactor_Cooling_Valve", "Reactor_Feed_Temp"],
+    ),
+    (
+        "Coating Line Concurrent PLC, Bearing & Oven Fault",
+        "multistage_line",
+        ["Inlet_PID_Setpoint", "Pump_Bearing_Wear", "Curing_Oven_Feed_Rate"],
+    ),
+]
+
+
 class LiveEnterpriseSimulator:
     """Stateful per-session live telemetry engine with CausalTCN scoring and chaos injection."""
 
@@ -54,11 +73,6 @@ class LiveEnterpriseSimulator:
         }
         self._rng = np.random.default_rng(seed)
         self._py_rng = random.Random(seed)
-        self.spontaneous_shocks = False
-        self.wear_state: dict[str, dict[str, float]] = {}
-        self.regime_state: dict[str, dict[str, str]] = {}
-        self._z_state: dict[str, dict[str, float]] = {}
-        self._chaos_mechanisms: dict[str, str] = {}
         self.lock = threading.RLock()
 
         self.live_tick: int = 0
@@ -147,9 +161,6 @@ class LiveEnterpriseSimulator:
             self.fault_targets[fid] = targets
 
             self._ar_noise[fid] = {a.id: 0.0 for a in man.assets}
-            self.wear_state[fid] = {a.id: 0.0 for a in man.assets}
-            self.regime_state[fid] = {a.id: "NOMINAL" for a in man.assets}
-            self._z_state[fid] = {a.id: 0.0 for a in man.assets}
             self._buffers[fid] = deque(maxlen=120)
             self._tcn_streak[fid] = 0
 
@@ -210,32 +221,6 @@ class LiveEnterpriseSimulator:
         from backend.causal.enterprise_scm import evaluate_enterprise_counterfactual
 
         iv_map = self._compute_interventions_for_tick()
-        dt = 1.0
-        for fid, man in self.manifests.items():
-            for asset in man.assets:
-                if asset.id in (man.target_metric, man.yield_metric):
-                    continue
-                aid = asset.id
-                med, scale = self.healthy_baselines[fid][aid]
-                old = self._z_state[fid][aid]
-                z = 0.85 * old + 0.12 * math.sqrt(dt) * float(self._rng.normal())
-                if self.spontaneous_shocks and self._rng.random() < 0.002:
-                    self.regime_state[fid][aid] = "SHOCKED"
-                mode = self.regime_state[fid][aid]
-                if mode == "SHOCKED":
-                    z += float(self._rng.normal(2.0, 0.2))
-                    self.regime_state[fid][aid] = "DEGRADING"
-                if self.spontaneous_shocks and self._rng.random() < 0.01:
-                    self.wear_state[fid][aid] = min(1.0, self.wear_state[fid][aid] + 0.01)
-                wear = self.wear_state[fid][aid]
-                self._z_state[fid][aid] = z
-                if aid not in self._external_overrides.get(fid, {}):
-                    val = iv_map[fid].get(aid, med) + z * scale
-                    if wear:
-                        val += (asset.bounds.max - asset.bounds.min) * wear * 0.15
-                    if aid in self._active_chaos_offsets.get(fid, {}):
-                        val += self._active_chaos_offsets[fid][aid] * z * z * 0.01
-                    iv_map[fid][aid] = float(np.clip(val, asset.bounds.min, asset.bounds.max))
         eval_res = evaluate_enterprise_counterfactual(
             self.enterprise,
             self.nominal_snapshots,
@@ -255,17 +240,6 @@ class LiveEnterpriseSimulator:
                     noisy_state[a.id] = float(
                         np.clip(noisy_state[a.id] + self._ar_noise[fid][a.id] * 0.35, a.bounds.min, a.bounds.max)
                     )
-            # Quadratic boundary amplification keeps simulated hazard nonlinear to the fitted SCM.
-            proximity = 0.0
-            for asset in man.assets:
-                span = max(asset.bounds.max - asset.bounds.min, 1e-9)
-                value = noisy_state.get(asset.id, 0.0)
-                if asset.bounds.danger_above is not None:
-                    proximity += max(0.0, (value - asset.bounds.danger_above) / span) ** 2
-                if asset.bounds.danger_below is not None:
-                    proximity += max(0.0, (asset.bounds.danger_below - value) / span) ** 2
-            if proximity:
-                noisy_state[man.target_metric] = float(np.clip(noisy_state[man.target_metric] + 2.0 * proximity, 0.01, 0.99))
             self._buffers[fid].append(noisy_state)
             self.latest_live_rows[fid] = pd.Series(noisy_state)
         if not record_only:
@@ -318,14 +292,12 @@ class LiveEnterpriseSimulator:
             risks[fid] = risk
             tcn_cal = self._calibrated_tcn_score(fid)
             tcn_scores[fid] = tcn_cal
-            streak = self._tcn_streak[fid]
             if mutate_state:
                 if tcn_cal >= 0.55 and any(abs(z_scores[c]) >= 2.2 for c in self.sensor_cols[fid]):
-                    streak += 1
+                    self._tcn_streak[fid] += 1
                 else:
-                    streak = 0
-                self._tcn_streak[fid] = streak
-            if streak >= 2:
+                    self._tcn_streak[fid] = 0
+            if self._tcn_streak[fid] >= 2:
                 tcn_triggered = True
 
             systems[fid] = TelemetryTick(
@@ -343,11 +315,12 @@ class LiveEnterpriseSimulator:
 
         overall_risk = compute_noisy_or_risk(risks)
         should_trigger = (
-            self.agent_state == "MONITORING"
+            mutate_state
+            and self.agent_state == "MONITORING"
             and not self.diagnosis_in_flight
             and (overall_risk >= 0.35 or (tcn_triggered and max_abs_z >= 2.2))
         )
-        if should_trigger and mutate_state:
+        if should_trigger:
             self.agent_state = "ANOMALY_DETECTED"
 
         # Hide ground-truth injected asset IDs until revealed by agent diagnosis
@@ -385,12 +358,6 @@ class LiveEnterpriseSimulator:
         with self.lock:
             self.chaos_epoch += 1
             self._active_chaos_offsets.clear()
-            self._chaos_mechanisms.clear()
-            for fid in self.wear_state:
-                for aid in self.wear_state[fid]:
-                    self.wear_state[fid][aid] = 0.0
-                    self.regime_state[fid][aid] = "NOMINAL"
-                    self._z_state[fid][aid] = 0.0
             self._applied_fixes.clear()
             self._external_overrides.clear()
             self.diagnosis_in_flight = False
@@ -401,26 +368,15 @@ class LiveEnterpriseSimulator:
             asset_ids: list[str] = []
 
             if req.mode == "random" or not target_fid:
-                selected = self._py_rng.sample(self.enterprise.factory_ids, min(len(self.enterprise.factory_ids), self._py_rng.randint(1, 3)))
-                mechanisms = ("gradual_wear_sde", "abrupt_shock", "bias_drift")
-                for selected_fid in selected:
-                    candidates = list(self.fault_targets.get(selected_fid, {}))
-                    if not candidates:
-                        continue
-                    selected_assets = self._py_rng.sample(candidates, min(len(candidates), self._py_rng.randint(1, 2)))
-                    self._active_chaos_offsets[selected_fid] = {
-                        aid: (self.fault_targets[selected_fid][aid] - self.nominal_rows[selected_fid][aid]) * req.severity
-                        for aid in selected_assets
-                    }
-                    mechanism = self._py_rng.choice(mechanisms)
-                    for aid in selected_assets:
-                        self._chaos_mechanisms[f"{selected_fid}:{aid}"] = mechanism
-                        self.regime_state[selected_fid][aid] = "DEGRADING" if mechanism == "gradual_wear_sde" else "SHOCKED"
-                        if mechanism == "gradual_wear_sde":
-                            self.wear_state[selected_fid][aid] = min(1.0, self.wear_state[selected_fid][aid] + 0.25)
-                    asset_ids.extend(selected_assets)
-                target_fid = selected[0]
-                scenario_name = "Unscripted multi-factory SHS fault"
+                candidates = [
+                    s for s in _RANDOM_CHAOS_SCENARIOS
+                    if s[1] in self.manifests and s[0] != self._last_scenario_name
+                ] or [s for s in _RANDOM_CHAOS_SCENARIOS if s[1] in self.manifests]
+                if candidates:
+                    scenario_name, target_fid, asset_ids = self._py_rng.choice(candidates)
+                else:
+                    target_fid = self.enterprise.factory_ids[0]
+                    asset_ids = list(self.fault_targets.get(target_fid, {}).keys())[:2]
             else:
                 if target_fid not in self.manifests:
                     raise ValueError(f"Unknown factory_id '{target_fid}' for chaos injection.")
@@ -440,8 +396,7 @@ class LiveEnterpriseSimulator:
                 ft = self.fault_targets[target_fid].get(aid)
                 if ft is not None:
                     offsets[aid] = (ft - nom[aid]) * req.severity
-            if req.mode != "random":
-                self._active_chaos_offsets[target_fid] = offsets
+            self._active_chaos_offsets[target_fid] = offsets
             self._chaos_ramp_start = self.live_tick
             self._chaos_state = ChaosFaultState(
                 active=True,
@@ -463,12 +418,9 @@ class LiveEnterpriseSimulator:
             self.agent_state = "MONITORING"
             self._chaos_state = ChaosFaultState()
             for fid in self.enterprise.factory_ids:
-                self.wear_state[fid] = {aid: 0.0 for aid in self.wear_state[fid]}
-                self.regime_state[fid] = {aid: "NOMINAL" for aid in self.regime_state[fid]}
-            for fid in self.enterprise.factory_ids:
                 self._tcn_streak[fid] = 0
             self._advance_physics(record_only=False)
-            tick_obj, _ = self._build_tick_payload()
+            tick_obj, _ = self._build_tick_payload(mutate_state=False)
             return tick_obj
 
     def ingest_external_values(self, factory_id: str, values: dict[str, float]) -> LiveEnterpriseTick:
@@ -594,7 +546,7 @@ class LiveEnterpriseSimulator:
                     physically_actuatable = False
 
                 self._advance_physics(record_only=False)
-                after_tick, _ = self._build_tick_payload()
+                after_tick, _ = self._build_tick_payload(mutate_state=False)
                 risk_after = after_tick.systems[target_fid].failure_risk
                 if self.latest_incident is not None:
                     self.latest_incident.status = "FOIL_TESTED"
@@ -618,10 +570,6 @@ class LiveEnterpriseSimulator:
                     summary=msg,
                 )
 
-            # A causal full reset represents completed corrective maintenance.
-            self.wear_state[target_fid] = {aid: 0.0 for aid in self.wear_state[target_fid]}
-            self.regime_state[target_fid] = {aid: "NOMINAL" for aid in self.regime_state[target_fid]}
-
             # CausalTwin SLSQP joint recourse across faulted factory (and any active root actions)
             for act in rep.dispatch_actions:
                 if act.recommended_value is not None:
@@ -634,7 +582,7 @@ class LiveEnterpriseSimulator:
             self._active_chaos_offsets.pop(target_fid, None)
             self._chaos_state.active = False
             self._advance_physics(record_only=False)
-            after_tick, _ = self._build_tick_payload()
+            after_tick, _ = self._build_tick_payload(mutate_state=False)
             risk_after = after_tick.systems[target_fid].failure_risk
             self.agent_state = "RESOLVED"
             if self.latest_incident is not None:

@@ -263,12 +263,6 @@ export function ControlDock({
                         {act.recommended_value !== null && (
                           <span className="measure">Target {act.recommended_value.toFixed(1)}</span>
                         )}
-                      {act.cbf_certified !== undefined && (
-                        <span className={act.cbf_certified ? "chip chip--cool" : "chip chip--warn"}>
-                          CBF {act.cbf_certified ? "Certified" : "Review"}
-                          {act.min_cbf_margin == null ? "" : ` · ${(act.min_cbf_margin * 100).toFixed(1)}% margin`}
-                        </span>
-                      )}
                       </div>
                       <button
                         type="button"
