@@ -9,7 +9,11 @@ import type {
   LiveEnterpriseTick,
   TelemetryTick,
 } from "../api/types";
-import { stripMarkdownFormatting } from "../lib/humanLabels";
+import {
+  humanizeEngineeringCopy,
+  humanizeIncidentSummary,
+  stripMarkdownFormatting,
+} from "../lib/humanLabels";
 import { evaluateScmSnapshot } from "../lib/scmEvaluator";
 import { AssetInspector, type DownstreamImpactItem } from "./AssetInspector";
 
@@ -57,9 +61,6 @@ export interface ControlDockProps {
   chatMessages: ChatTranscriptItem[];
   chatBusy: boolean;
   onSendChat: (message: string) => void;
-  onRunRagAudit?: () => void;
-  ragAuditBusy?: boolean;
-  ragAuditResult?: RagAuditResult | null;
   historyValues?: number[];
   faultSandboxMode?: boolean;
   onToggleFaultSandbox?: () => void;
@@ -67,6 +68,11 @@ export interface ControlDockProps {
   onNavigateImpact?: (factoryId: string, assetId: string) => void;
   liveTick?: LiveEnterpriseTick | null;
   activeIncident?: AutonomousIncidentReport | null;
+  factoryNames?: Record<string, string>;
+  // Optional legacy props preserved for backwards compatibility
+  onRunRagAudit?: () => void;
+  ragAuditBusy?: boolean;
+  ragAuditResult?: RagAuditResult | null;
 }
 
 function chipMetaForKind(kind: DispatchActionKind): { label: string; cls: string } {
@@ -105,9 +111,6 @@ export function ControlDock({
   chatMessages,
   chatBusy,
   onSendChat,
-  onRunRagAudit,
-  ragAuditBusy = false,
-  ragAuditResult = null,
   historyValues,
   faultSandboxMode = false,
   onToggleFaultSandbox,
@@ -115,6 +118,7 @@ export function ControlDock({
   onNavigateImpact,
   liveTick = null,
   activeIncident = null,
+  factoryNames,
 }: ControlDockProps) {
   const [input, setInput] = useState("");
 
@@ -134,6 +138,8 @@ export function ControlDock({
     null;
 
   const dispatchCount = report?.dispatch_actions.length ?? 0;
+  const incident = activeIncident ?? liveTick?.latest_incident ?? null;
+  const topRoot = report?.root_causes[0] ?? null;
 
   const handleChatSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -171,7 +177,7 @@ export function ControlDock({
           className="dock-tab"
           onClick={() => onTabChange("dispatch")}
         >
-          Actions &amp; Foil ({dispatchCount})
+          Actions ({dispatchCount})
         </button>
         <button
           type="button"
@@ -208,7 +214,7 @@ export function ControlDock({
               />
             ) : (
               <div className="empty-state">
-                <p>Click any asset on the schematic to inspect limits and live causal impact.</p>
+                <p>Select any equipment node on the schematic to inspect operating limits and live impact.</p>
               </div>
             )}
           </>
@@ -218,7 +224,7 @@ export function ControlDock({
           <>
             {!report && !analyzing && (
               <div className="empty-state">
-                <p>Run diagnosis to view recommended actions and correlation comparison.</p>
+                <p>Run diagnosis to view root-cause findings and recommended setpoint actions.</p>
               </div>
             )}
 
@@ -233,30 +239,34 @@ export function ControlDock({
               <>
                 <div className="ruled-row">
                   <div className="ruled-row__top">
-                    <span className="chip chip--cool">CausalTwin vs. Correlation ML</span>
+                    <span className={`chip ${report.factual_failure_risk >= 0.2 ? "chip--accent" : "chip--ok"}`}>
+                      {report.factual_failure_risk >= 0.2 ? "Root Cause Diagnosis" : "Unit Status"}
+                    </span>
                     <span className="label-muted measure">
                       {(report.factual_failure_risk * 100).toFixed(1)}% &rarr;{" "}
                       {(report.joint_predicted_risk * 100).toFixed(1)}%
                     </span>
                   </div>
-                  <div className="foil-compare">
-                    <div>
-                      <span className="label-muted">Standard ML (XGBoost + TreeSHAP)</span>
-                      <p className="measure">
-                        Flags {report.correlation_foil.top_correlated_label} (r=
-                        {report.correlation_foil.pearson_correlation.toFixed(2)}) &rarr;{" "}
-                        {(report.correlation_foil.causal_relief_delta * 100).toFixed(1)}% relief
-                      </p>
-                    </div>
-                    <div>
-                      <span className="label-muted">CausalTwin Joint Recourse</span>
-                      <p className="measure">
-                        Fixes {report.root_causes.length} upstream driver(s) &rarr;{" "}
-                        {((report.factual_failure_risk - report.joint_predicted_risk) * 100).toFixed(1)}%
-                        relief
-                      </p>
-                    </div>
-                  </div>
+                  {incident ? (
+                    (() => {
+                      const summary = humanizeIncidentSummary(incident, factoryNames);
+                      return (
+                        <>
+                          <p>
+                            <strong>{summary.headline}</strong>
+                          </p>
+                          <p className="label-muted">{summary.explanation}</p>
+                          <p className="label-muted">{summary.actionNote}</p>
+                        </>
+                      );
+                    })()
+                  ) : (
+                    <p>
+                      {report.factual_failure_risk >= 0.15 && topRoot
+                        ? `Primary driver: ${topRoot.label} (${(topRoot.attribution_share * 100).toFixed(0)}% contribution). Recommended adjustments lower unit risk from ${(report.factual_failure_risk * 100).toFixed(1)}% to ${(report.joint_predicted_risk * 100).toFixed(1)}%.`
+                        : `Unit is operating within normal limits (${(report.factual_failure_risk * 100).toFixed(1)}% risk). No setpoint changes are required right now.`}
+                    </p>
+                  )}
                 </div>
 
                 {report.dispatch_actions.map((act, idx) => {
@@ -269,16 +279,11 @@ export function ControlDock({
                         <div className="app-topbar__group">
                           {act.cbf_certified !== undefined && act.action_kind !== "SUPPRESSED_SYMPTOM" && (
                             <span className={`chip ${act.cbf_certified ? "chip--ok" : "chip--warn"}`}>
-                              {act.cbf_certified ? "CBF OK" : "CBF Margin"}
+                              {act.cbf_certified ? "Within safe limits" : "Check limits"}
                             </span>
                           )}
                           {act.recommended_value !== null && (
-                            <span className="measure">
-                              Target {act.recommended_value.toFixed(1)}
-                              {act.min_cbf_margin !== undefined && act.min_cbf_margin !== null
-                                ? ` (h=${act.min_cbf_margin.toFixed(2)})`
-                                : ""}
-                            </span>
+                            <span className="measure">Target {act.recommended_value.toFixed(1)}</span>
                           )}
                         </div>
                       </div>
@@ -292,7 +297,7 @@ export function ControlDock({
                       >
                         Inspect {act.label}
                       </button>
-                      <p>{stripMarkdownFormatting(act.summary)}</p>
+                      <p>{humanizeEngineeringCopy(act.summary, factoryNames)}</p>
                       {hasRefs && (
                         <details className="citation-details">
                           <summary>
@@ -302,7 +307,7 @@ export function ControlDock({
                           <div className="form-grid" style={{ marginTop: "var(--space-xs)" }}>
                             {act.safety_warnings.length > 0 && (
                               <p className="label-muted">
-                                {stripMarkdownFormatting(act.safety_warnings.join(" "))}
+                                {humanizeEngineeringCopy(act.safety_warnings.join(" "), factoryNames)}
                               </p>
                             )}
                             {act.citations.map((cit, cIdx) => (
@@ -321,84 +326,6 @@ export function ControlDock({
                     </div>
                   );
                 })}
-
-                {(() => {
-                  const inc = activeIncident ?? liveTick?.latest_incident ?? null;
-                  const trace = inc?.blackboard_trace ?? [];
-                  const ledger = liveTick?.episode_ledger ?? [];
-                  const latestSigmaScale = ledger.length > 0 ? ledger[ledger.length - 1].sigma_est_scale : null;
-                  return (
-                    <>
-                      {trace.length > 0 && (
-                        <div className="ruled-row" aria-label="Multi-agent blackboard trace">
-                          <div className="ruled-row__top">
-                            <span className="chip chip--cool">Blackboard Trace ({trace.length})</span>
-                            {inc?.llm_synthesis && (
-                              <span className="chip">Firewalled LLM Synthesis</span>
-                            )}
-                          </div>
-                          {inc?.llm_synthesis && (
-                            <p className="label-muted">{stripMarkdownFormatting(inc.llm_synthesis)}</p>
-                          )}
-                          <ul className="blackboard-list">
-                            {trace.map((msg, mIdx) => (
-                              <li key={`${msg.wave}-${msg.sender_factory_id}-${mIdx}`} className="blackboard-msg">
-                                <div className="blackboard-msg__meta">
-                                  <span className="chip">
-                                    Wave {msg.wave} | {msg.sender_factory_id}
-                                    {msg.target_factory_id ? ` -> ${msg.target_factory_id}` : ""}
-                                  </span>
-                                  <span className="label-muted measure">
-                                    {msg.message_type}
-                                    {msg.min_cbf_margin !== null
-                                      ? ` (h=${msg.min_cbf_margin.toFixed(2)})`
-                                      : ""}
-                                  </span>
-                                </div>
-                                <span>{stripMarkdownFormatting(msg.detail)}</span>
-                              </li>
-                            ))}
-                          </ul>
-                        </div>
-                      )}
-
-                      {ledger.length > 0 && (
-                        <div className="ruled-row" aria-label="Episode and falsification ledger">
-                          <div className="ruled-row__top">
-                            <span className="chip">Episode Ledger ({ledger.length})</span>
-                            {latestSigmaScale !== null && (
-                              <span className="label-muted measure">
-                                Sigma scale {latestSigmaScale.toFixed(2)}x
-                              </span>
-                            )}
-                          </div>
-                          <ul className="ledger-list">
-                            {ledger.slice(-6).reverse().map((ep) => {
-                              const recalibrated = Math.abs(ep.falsification_error) > 0.12;
-                              return (
-                                <li key={ep.episode_id} className="ledger-row">
-                                  <div className="ledger-row__top">
-                                    <span className="measure">
-                                      {ep.strategy.toUpperCase()} | t{ep.tick_index}
-                                    </span>
-                                    <span className={`chip ${recalibrated ? "chip--warn" : "chip--ok"}`}>
-                                      {recalibrated ? "Recalibrated" : "Verified"}
-                                    </span>
-                                  </div>
-                                  <span className="label-muted measure">
-                                    Pred {(ep.predicted_risk_after * 100).toFixed(1)}% vs Obs{" "}
-                                    {(ep.observed_risk_after * 100).toFixed(1)}% (err{" "}
-                                    {(ep.falsification_error * 100).toFixed(1)}%)
-                                  </span>
-                                </li>
-                              );
-                            })}
-                          </ul>
-                        </div>
-                      )}
-                    </>
-                  );
-                })()}
               </>
             )}
           </>
@@ -411,79 +338,48 @@ export function ControlDock({
                 type="button"
                 className="btn btn--sm"
                 disabled={chatBusy}
-                onClick={() => onSendChat("Why is the downstream gauge not the root cause?")}
+                onClick={() => onSendChat("What is driving the current alert in this unit?")}
               >
-                Why ignore downstream alarm?
+                What is driving the alert?
               </button>
               <button
                 type="button"
                 className="btn btn--sm"
                 disabled={chatBusy}
-                onClick={() => onSendChat("What safety checks apply before changing setpoints?")}
+                onClick={() => onSendChat("Which SOP procedures and limits apply to this equipment?")}
               >
-                Safety checks before change
+                Relevant SOP &amp; limits
               </button>
-              {onRunRagAudit && (
-                <button
-                  type="button"
-                  className="btn btn--sm btn--secondary"
-                  disabled={ragAuditBusy || chatBusy}
-                  aria-busy={ragAuditBusy}
-                  onClick={onRunRagAudit}
-                >
-                  {ragAuditBusy ? "Running audit..." : "Run Live RAG & Safety Test"}
-                </button>
-              )}
+              <button
+                type="button"
+                className="btn btn--sm"
+                disabled={chatBusy}
+                onClick={() => onSendChat("How does this unit affect downstream plants?")}
+              >
+                Downstream impact
+              </button>
             </div>
-
-            {ragAuditResult && (
-              <div className="audit-card" role="status" aria-label="Live RAG and Firewall Audit">
-                <div className="ruled-row__top">
-                  <span
-                    className={`chip ${
-                      ragAuditResult.passedCount === ragAuditResult.totalCount
-                        ? "chip--cool"
-                        : "chip--accent"
-                    }`}
-                  >
-                    Live RAG &amp; Firewall Audit: {ragAuditResult.passedCount}/
-                    {ragAuditResult.totalCount} PASSED
-                  </span>
-                  <span className="label-muted measure">{ragAuditResult.providerLabel}</span>
-                </div>
-                <ul className="audit-list">
-                  {ragAuditResult.probes.map((p) => (
-                    <li key={p.name} className="audit-list__item">
-                      <span className={p.passed ? "audit-pass" : "audit-fail"}>
-                        {p.passed ? "PASS" : "FAIL"}
-                      </span>
-                      <span>
-                        <strong>{p.name}:</strong> {p.detail}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
 
             {chatMessages.length === 0 && (
               <p className="label-muted">
-                Ask about root causes, cross-factory effects, or SOP procedures.
+                Ask questions about equipment limits, root causes, cross-plant dependencies, or plant SOP procedures.
               </p>
             )}
 
             {chatMessages.map((msg) => {
               const resp = msg.response;
-              const fwChip = resp
+              const safetyChip = resp
                 ? resp.safety_override_rejected
-                  ? { label: "Unsafe override blocked", cls: "chip chip--accent" }
+                  ? { label: "Blocked — exceeds safety limits", cls: "chip chip--accent" }
                   : resp.firewall_corrected
-                    ? { label: "Firewall corrected", cls: "chip chip--warn" }
-                    : { label: "Firewall verified", cls: "chip chip--cool" }
+                    ? { label: "Adjusted to safe limits", cls: "chip chip--warn" }
+                    : { label: "Verified against SOP & limits", cls: "chip chip--ok" }
                 : null;
-              const providerStr = resp
-                ? `${resp.token_usage.fallback_used ? "Deterministic fallback" : resp.token_usage.model} | ${resp.token_usage.total_tokens} tok | ${Math.round(resp.token_usage.total_latency_ms)} ms`
-                : null;
+
+              const displayText =
+                msg.role === "copilot"
+                  ? humanizeEngineeringCopy(msg.text, factoryNames)
+                  : stripMarkdownFormatting(msg.text);
 
               return (
                 <div key={msg.id} className="ruled-row">
@@ -503,10 +399,9 @@ export function ControlDock({
                           ? "Assistant unavailable"
                           : "Assistant"}
                     </span>
-                    {fwChip && <span className={fwChip.cls}>{fwChip.label}</span>}
+                    {safetyChip && <span className={safetyChip.cls}>{safetyChip.label}</span>}
                   </div>
-                  <p>{stripMarkdownFormatting(msg.text)}</p>
-                  {providerStr && <p className="label-muted measure">{providerStr}</p>}
+                  <p>{displayText}</p>
                   {resp && resp.citations.length > 0 && (
                     <div className="copilot-proof">
                       {resp.citations.slice(0, 4).map((cit, cIdx) => (
@@ -532,7 +427,7 @@ export function ControlDock({
                 id="dock-copilot-input"
                 className="field"
                 type="text"
-                placeholder="Ask about equipment limits or SOPs"
+                placeholder="Ask about equipment, limits, or SOPs"
                 value={input}
                 disabled={chatBusy}
                 onChange={(e) => setInput(e.target.value)}

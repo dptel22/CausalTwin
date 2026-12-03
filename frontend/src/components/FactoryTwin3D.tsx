@@ -9,6 +9,7 @@ import type {
   TelemetryTick,
 } from "../api/types";
 import { computePidLayout } from "../lib/dagLayout";
+import { disposeThreeScene } from "../lib/threeDispose";
 
 export interface FactoryTwin3DProps {
   manifest: FactoryManifest;
@@ -19,6 +20,8 @@ export interface FactoryTwin3DProps {
   selectedAssetId: string | null;
   onSelectAsset: (assetId: string) => void;
   onFallbackTo2D: () => void;
+  viewMode?: "schematic" | "3d" | "table";
+  onChangeViewMode?: (mode: "schematic" | "3d" | "table") => void;
 }
 
 type CameraPreset = "isometric" | "top" | "focus";
@@ -73,7 +76,10 @@ function canCreateWebGL(): boolean {
     const gl =
       testCanvas.getContext("webgl2", { failIfMajorPerformanceCaveat: false }) ||
       testCanvas.getContext("webgl", { failIfMajorPerformanceCaveat: false });
-    return Boolean(gl);
+    if (!gl) return false;
+    // Immediately release the probe WebGL context so we never leak a browser GPU context slot
+    gl.getExtension("WEBGL_lose_context")?.loseContext();
+    return true;
   } catch {
     return false;
   }
@@ -332,16 +338,17 @@ export default function FactoryTwin3D({
   selectedAssetId,
   onSelectAsset,
   onFallbackTo2D,
+  viewMode = "3d",
+  onChangeViewMode,
 }: FactoryTwin3DProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [webglError, setWebglError] = useState<string | null>(() =>
-    canCreateWebGL() ? null : "WebGL context is unavailable in this browser environment."
+    canCreateWebGL() ? null : "WebGL 3D view is unavailable in this browser environment."
   );
   const [showHalos, setShowHalos] = useState<boolean>(true);
   const [showGhost, setShowGhost] = useState<boolean>(true);
   const [dockCollapsed, setDockCollapsed] = useState<boolean>(false);
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>("isometric");
-  const [rendererMode, setRendererMode] = useState<string>("WebGL PBR");
 
   const cameraPresetRef = useRef<{ preset: CameraPreset; seq: number }>({
     preset: "isometric",
@@ -440,9 +447,8 @@ export default function FactoryTwin3D({
         ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || "")
         : String(gl.getParameter(gl.RENDERER) || "");
       isSoftwareGl = /swiftshader|llvmpipe|software|mesa/i.test(rendererStr);
-      setRendererMode(isSoftwareGl ? "Software WebGL (1x DPR)" : "GPU WebGL PBR");
     } catch {
-      setRendererMode("WebGL PBR");
+      isSoftwareGl = false;
     }
 
     const dpr = isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2);
@@ -840,20 +846,7 @@ export default function FactoryTwin3D({
       renderer.domElement.removeEventListener("pointerdown", onPointerDown);
       renderer.domElement.removeEventListener("pointerup", onPointerUp);
       renderer.domElement.removeEventListener("webglcontextlost", onContextLost);
-      controls.dispose();
-      envTarget?.dispose();
-      scene.traverse((obj) => {
-        if ((obj as THREE.Mesh).isMesh) {
-          const mesh = obj as THREE.Mesh;
-          mesh.geometry?.dispose();
-          if (Array.isArray(mesh.material)) {
-            mesh.material.forEach((m) => m.dispose());
-          } else {
-            mesh.material?.dispose();
-          }
-        }
-      });
-      renderer.dispose();
+      disposeThreeScene({ scene, renderer, envTarget, controls });
       container.replaceChildren();
     };
   }, [layout, webglError]);
@@ -884,20 +877,46 @@ export default function FactoryTwin3D({
       <div ref={containerRef} className="twin3d-canvas" />
 
       <div className="twin3d-badge-top hud-glass">
-        <span className="chip chip--cool">3D Physical Twin</span>
-        <span className="label-muted measure">
-          {manifest.factory_name} | {rendererMode}
-        </span>
+        <span className="chip chip--cool">3D Equipment View</span>
+        <span className="label-muted">{manifest.factory_name}</span>
       </div>
 
-      <div className="twin3d-dock hud-glass" role="toolbar" aria-label="3D Twin camera and layer controls">
+      <div className="twin3d-dock hud-glass" role="toolbar" aria-label="3D view and camera controls">
+        {onChangeViewMode && (
+          <div className="segmented" role="group" aria-label="View mode">
+            <button
+              type="button"
+              className="segmented__btn"
+              aria-pressed={viewMode === "schematic"}
+              onClick={() => onChangeViewMode("schematic")}
+            >
+              2D P&amp;ID
+            </button>
+            <button
+              type="button"
+              className="segmented__btn"
+              aria-pressed={viewMode === "3d"}
+              onClick={() => onChangeViewMode("3d")}
+            >
+              3D Twin
+            </button>
+            <button
+              type="button"
+              className="segmented__btn"
+              aria-pressed={viewMode === "table"}
+              onClick={() => onChangeViewMode("table")}
+            >
+              Table
+            </button>
+          </div>
+        )}
         {dockCollapsed ? (
           <button
             type="button"
             className="btn btn--sm"
             onClick={() => setDockCollapsed(false)}
           >
-            3D Controls
+            Camera
           </button>
         ) : (
           <>
@@ -924,7 +943,7 @@ export default function FactoryTwin3D({
                 aria-pressed={cameraPreset === "focus"}
                 onClick={() => triggerPreset("focus")}
               >
-                Focus Asset
+                Focus
               </button>
             </div>
             <button
@@ -933,7 +952,7 @@ export default function FactoryTwin3D({
               aria-pressed={showHalos}
               onClick={() => setShowHalos((p) => !p)}
             >
-              CBF Halos
+              Safety Halos
             </button>
             <button
               type="button"
@@ -941,14 +960,14 @@ export default function FactoryTwin3D({
               aria-pressed={showGhost}
               onClick={() => setShowGhost((p) => !p)}
             >
-              Ghost Preview
+              What-If Ghost
             </button>
             <button
               type="button"
               className="btn btn--sm"
               onClick={() => setDockCollapsed(true)}
             >
-              Collapse
+              Hide
             </button>
           </>
         )}

@@ -115,44 +115,40 @@ sequenceDiagram
 
 ---
 
-## 4. Implemented Frontend & Live Enterprise Control Room (`frontend/`, `M5` + `v3.2–v3.3`)
+## 4. Implemented Frontend & Live Enterprise Control Room (`frontend/`, `M5` + `v3.2–v4.1`)
 
-> **EGM Consensus & Hallmark Selection:** Following our multi-lens Goldfish audit, the frontend implements a **2D Hallmark `Rim: night` Interactive Industrial P&ID & Multi-Factory Control Room** using **SVG + HTML + client-side `dagre` auto-layout** with zero Three.js or WebGL, plus Obsidian Dark Mode (`tokens.css` / `rim-night.css`).
-
-> **Post-M5 UI Components (`v3.2–v3.3`):** `TwinWorkspacePage.tsx` orchestrates a 3-pane Control Room with `EnterpriseSidebar.tsx`, `EnterpriseTopologyCanvas.tsx` (pinch-to-zoom `0.15x–2.50x` + live `TCN: XX%` factory chips), `LiveDemoStageBar.tsx` (`Live Autonomous` vs. `Historical Replay` toggle, chaos testbed, foil vs. causal live buttons, incident ground-truth scorecard), and `ControlDock.tsx` (Equipment Controls, Actions & Foil, and Copilot with firewall proof chips and `Run Live RAG & Safety Test`).
+> **Human-First B2B Industrial SaaS Architecture (`v4.1`):** The frontend serves reliability and process engineers with a **4-route SaaS platform** built on Hallmark `Rim: night` (`tokens.css` / `rim-night.css`, Dark and Light themes) pairing a **2D SVG + HTML + `dagre` Interactive P&ID Control Room** (default) with an optional **lazily-loaded 3D Equipment View** (`three-vendor` chunk, zero bytes on `/` or 2D `/app`).
 
 ### 4.0 Core UI & Tooling Decisions
 | Topic | Decision |
 | :--- | :--- |
-| **Renderer** | **Pure SVG + HTML Interactive 2D P&ID Schematic** positioned automatically via client-side `dagre` (`report.causal_graph` + `manifest.pipes`). Zero `three`, `@react-three/fiber`, or GLB dependencies. |
-| **Routes (3 Pages)** | **`/`** (Landing overview) $\to$ **`/app`** (Interactive CausalTwin Control Room) $\to$ **`/about`** (Architecture, Math Firewall & Live AI Evaluation Scorecard via `GET /api/eval/summary`). |
-| **API Proxy** | `frontend/vite.config.ts` proxies `/api/*` to `VITE_API_BASE_URL \|\| "http://127.0.0.1:8000"` so same-origin `/api/...` works in Vite dev, `vite preview`, and Docker containers without CORS friction. |
-| **Theme & Surfaces** | Hallmark `Rim: night`. Tokens from `theme.mjs scaffold rim --scope app` at `:root`. `0px` corners; `1px` hairlines; zero shadow/blur glow. |
-| **Color Semantics** | **Orange** (`#ff6b1a`) = active fault/selected node, operator slider pin, danger ceiling hatch, `Apply fix`. **Sky-blue** (`#38bdf8`) = verified causal path, lag badges, `SLSQP` safe optimum pin. **Ruled grey hatch** = suppressed correlation trap (`0%` causal relief). Healthy nodes stay neutral ink on warm black. |
-| **Typography** | **Switzer 400/500** (sentence case) for labels/prose; **Geist Mono** for values, z-scores, tick index, lag badges, latency, and token metrics. |
+| **Default 2D Renderer** | **Pure SVG + HTML Interactive 2D P&ID & Plant Topology** positioned via client-side `dagre` (`EnterpriseTopologyCanvas.tsx`, `PidCausalSchematic.tsx`), featuring CSS directional data-flow dashes (`+0 / +1 / +2` lag pacing) and circular `.pid-port` connection-port status transitions (`prefers-reduced-motion` compliant). |
+| **Optional 3D Renderer** | **Lazy-Loaded Raw Three.js (`FactoryTwin3D.tsx`)** split into an isolated `three-vendor` Vite chunk loaded only when the user selects `3D Twin`. Unmount cleanup runs through `disposeThreeScene()` (`frontend/src/lib/threeDispose.ts`) with deduplicated disposal of every geometry, material, texture, `InstancedMesh`, `LineSegments`/`GridHelper`, PMREM `envTarget`, `OrbitControls`, `renderer.renderLists`, and `renderer`, plus `WEBGL_lose_context` probe cleanup. |
+| **Routes (4 SaaS Pages)** | **`/`** (`LandingPage.tsx` — Overview & Interactive Mini-P&ID) $\to$ **`/app`** (`TwinWorkspacePage.tsx` — Control Room Simulator) $\to$ **`/validation`** (`AboutEvalPage.tsx` — Interactive Validation Lab, 4-Step Rollout, 6-Item Technical FAQ & Benchmark Ledger; `/about` redirects here) $\to$ **`/contact`** (`ContactPage.tsx` — 2-Week Pilot & Engineering Inquiry Form). |
+| **Human-First Copy Layer** | `frontend/src/lib/humanLabels.ts` maps all internal factory/asset IDs and academic jargon (`DT-CBF`, `SLSQP`, `causal_tcn_onnx`, `apex_chemical`) to plain industrial engineering language across alerts, safety margins, actions, and work orders. |
+| **API Runtime & Proxy** | `server.ts` serves the Express API (`/api/*`) alongside Vite middleware in dev (port 3000) and static `frontend/dist` in production, maintaining full contract parity with `backend/main.py` (`--workers 1`). |
+| **Theme & Color Semantics** | Hallmark `Rim: night` with Light/Dark support. **Orange** (`#ff6b1a`) = active fault/root driver, operator slider pin, danger ceiling hatch. **Sky-blue** (`#38bdf8`) = verified upstream causal path, lag badges, safe target pin. **Ruled grey hatch** = passive downstream symptom alarm. |
 
-### 4.1 Workspace Layout (`/app`)
-- **Top Control Bar:** Brand link (`/`), Factory Preset Switcher, SSE Live Tick Scrubber (`Play/Pause` via `?session_id=<uuid>`, closing `EventSource` on `done` or `max_ticks`; `Jump to Fault`), View Switcher (`2D P&ID Schematic` / `Sortable Asset Table`), `Import Factory`, `Export Work Order`, and link to `/about`.
-- **Main Split (~70% Schematic / ~30% Docked Terminal; stacks below `60rem`):**
-  - **70% 2D P&ID Causal Flow Schematic (`PidCausalSchematic.tsx`):**
-    - Renders ISA-style SVG glyphs keyed strictly from real manifest `asset_type` values (`plc_controller`, `feed_drive` $\to$ Controller; `pipe_flow`, `valve` $\to$ Flow Valve; `pump` $\to$ Pump; `manifold`, `reactor` $\to$ Process Vessel; `gauge`, `sensor` $\to$ Gauge; `risk_monitor`, `yield_meter` $\to$ Target KPI).
-    - Draws `causal_graph` edges: **solid sky-blue animated pulse** for `VERIFIED_CAUSAL` with monospace `+N tick lag` badges; **dashed sky-blue** for `AMBIGUOUS_MEC`; muted static lines for inactive background pipes (`prefers-reduced-motion` pauses pulses).
-    - Displays one hero measurement in Geist Mono (`factual_failure_risk` struck above `joint_predicted_risk`, plus tick and timestamp).
-    - Anchors an **on-node docked inspector** with z-score, attribution %, LOTO warnings, Correlation Foil badge + `Jump to root cause`, and `<0.2 ms` target **Counterfactual Lever Slider** (`ScmSnapshot` + orange danger zones + orange/sky-blue pins + debounced `POST /api/what-if`).
-  - **30% Docked Recovery & Copilot Terminal (`RecoveryTerminal.tsx`):**
-    - Ruled dispatch cards (`SOFTWARE_PATCH`, `PROCESS_ADJUSTMENT`, `HARDWARE_WORK_ORDER`, `SUPPRESSED_SYMPTOM`) with inline expandable SOP citations.
-    - Quick commands (`/analyze`, `/test-foil` highlighting foil trap delta, `/apply-joint-fix`, `/sop-manual` opening SOP drawer, `/export-wo`, `/reset`).
-    - Natural-language Copilot input (`POST /api/copilot/chat`) + compact `TokenUsageRecord` readout.
+### 4.1 Single-Purpose Control Room Layout (`/app` — `TwinWorkspacePage.tsx`)
+- **Top Navigation Bar (1 Single Row):** Brand link (`/`), `Apex Industrial Corp / <Active Unit>` breadcrumb, quiet status indicator (`Nominal | X% plant risk` or `Alert active`), replay scrubber (only in Replay mode), and right-side `Dark/Light`, `Inspector`, and `Validation & FAQ` controls. Zero duplicate factory tabs or simulation clutter.
+- **Left Sidebar (`EnterpriseSidebar.tsx`):**
+  - `+ Import` trigger, unit search filter, and collapsible **`Plant Overview`** hierarchy nesting all 5 connected units (`Power & Steam Utilities`, `Cooling & Water Loop`, `Chemical Processing`, `Assembly & Packaging`, `6-Axis Robotics Cell`) with a vertical tree guide line and compact `ROOT` fault badge.
+  - Collapsible **`Simulation Tools`** drawer docked at the bottom (`Live Feed | Replay`, `Pause/Start Feed`, `Simulate Fault`, `Apply Safe Fix`, `Supervised | Auto-Pilot`, `Disturbances`, `Fault Sandbox`, `Reset to Nominal`).
+- **Center Canvas:**
+  - **Nominal-Silent Alert & LOTO Strip (`LiveDemoStageBar.tsx`):** Renders nothing during nominal operation; surfaces only when an active fault, fix summary, or LOTO hardware maintenance approval requires operator attention.
+  - **Collapsible Tie-Line Ribbon:** Collapsed by default (`Connected lines: N upstream, M downstream [Show lines]`) so top schematic nodes never clip.
+  - **Unified Single-Row Bottom Toolbar (`.canvas-bottom-bar`):** Houses the compact data-flow legend (`+0 / +1 / +2 / Fault`), the **`2D P&ID | 3D Twin | Table`** view switcher (also mirrored in the 3D Twin dock), and zoom controls (`- / % / + / Fit All / 100%`).
+- **Right Operator Inspector (`ControlDock.tsx`, `AssetInspector.tsx`):**
+  - Three focused tabs: **`Controls`** (live/nominal/trend metrics, plain-English `Safe operating margin` headroom & max safe step, `<0.2 ms` `ScmSnapshot` setpoint slider), **`Actions`** (plain-English `Root Cause Diagnosis` + actionable PLC/process cards with inline `Safety & SOP Reference` disclosures), and **`Assistant`** (natural-language equipment/SOP Q&A with verified page citations and plain-English safety status badges). Zero benchmark runners, foil comparisons, or token telemetry clutter.
 
-### 4.2 Landing Page (`/`) & Live Eval Page (`/about`)
-- **`/` (`LandingPage.tsx`):** Plain-English summary of why correlation fails on cascades, interactive SVG comparison strip (`Correlation Trap` vs. `CausalTwin SLSQP` `96.5% -> 5.0%`), single primary CTA to `/app`.
-- **`/about` (`AboutEvalPage.tsx`):** Fetches `GET /api/eval/summary` on mount and renders: (a) scorecard cards (`schema_pass_rate`, `mean_root_cause_recall`, `mean_latency_ms`, `scm_snapshot_max_abs_err`), (b) typed 3-way `CausalTCN` & `QLoRA` tables showing `[Pending M5B run]` when null, (c) neural vs. offline RAG latency table, and (d) live session Meta Llama API token spend.
+### 4.2 Public SaaS Pages (`/`, `/validation`, `/contact`)
+- **`/` (`LandingPage.tsx`):** B2B industrial hero with live interactive animated mini-P&ID, 3-column engineering guarantees, role outcomes for Process/Reliability/Operations leads, 5-plant quick-launch cards, interactive `Upstream cause` vs. `Downstream alarm` schematic, FAQ preview, pilot CTA, and 3-column footer with Light/Dark theme toggle.
+- **`/validation` (`AboutEvalPage.tsx`):** Dedicated home for the **Interactive Validation Lab** (`Run SOP & Safety Check` across any plant unit + `Open Stress-Test Runner` launching `StressTestModal`), 4-step plant rollout, 6-item technical buyer FAQ accordion, and collapsible `Verified engineering benchmark ledger` hydrated via `GET /api/eval/summary`.
+- **`/contact` (`ContactPage.tsx`):** 2-week read-only pilot checklist, cloud/air-gapped deployment specs, and client-validated engineering inquiry form with inline confirmation summary.
 
-### 4.3 Truthful Import Modal & CMMS Export Modal
-- **Import Modal (`ImportFactoryModal.tsx`):**
-  1. **Raw CSV + SOP Upload:** Calls `POST /api/factories/import?preview=true` (stateless) and shows the `"What we assumed"` table (`dropped_columns`, `target_source`, safety bounds warning). Closing discards with zero orphan state; Confirm commits by re-posting with `preview=false` (+ optional edited `manifest_json`).
-  2. **P&ID Diagram + CSV AI Import:** Posts `pid_image` + `telemetry_csv` (+ optional `sop_file`) to `POST /api/factories/import-pid` (`commit=false`), renders extracted pipes, `Llama-4-Maverick` mapping confidence, `TokenUsageRecord`, and lets the user edit `draft_manifest` before committing via `POST /api/factories/import?preview=false`.
-- **Work-Order Export Modal (`WorkOrderModal.tsx`):** Calls `POST /api/export/work-order` (`format: "json"` or `"markdown"`) with 1-click Copy Markdown and Download JSON.
+### 4.3 Import & Work-Order Modals
+- **Import Modal (`ImportFactoryModal.tsx`):** Stateless `POST /api/factories/import?preview=true` CSV assumption preview (`50,000` rows / `64` cols) and `POST /api/factories/import-pid` diagram draft import before explicit commit.
+- **Work-Order Export Modal (`WorkOrderModal.tsx`):** Calls `POST /api/export/work-order` (`format: "json"` or `"markdown"`) for SAP PM / IBM Maximo JSON download and Markdown LOTO checklist copy.
 
-### 4.4 Quality Floor & Performance Budget
-`overflow-x: clip` on `html` and `body`; Hallmark CSS stamp on line 1; eight interactive control states + `:focus-visible`; zero `transition: all`; zero invented figures; full loading, empty, error (`400`/`403`/`404`/`413`/`422`), and populated states on every region. Verification targets after M5 build: `LCP < 2.5 s`, `INP < 200 ms`, `CLS < 0.1`, `<0.2 ms` client slider execution, `0` console errors.
+### 4.4 Quality Floor & Automated Verification
+`overflow-x: clip` on `html` and `body`; `77` verified CSS custom properties; zero XSS/eval constructs; zero middot glitches; `7/7` automated gates passing via `npm run verify:live` (`50` Python files compiled cleanly, `6/6` Node causal/DT-CBF tests, `28/28` Vitest component & unit tests, isolated lazy `three-vendor` bundle, live HTTP/API & session isolation smoke) plus headless Chromium verification across all 4 routes in Dark & Light modes with `0` console errors.

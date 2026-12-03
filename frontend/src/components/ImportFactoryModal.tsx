@@ -201,7 +201,7 @@ export function ImportFactoryModal({ open, onClose, onImported }: ImportFactoryM
       }}
     >
       <div className="dialog-head">
-        <h2 id="import-dialog-title">Import custom factory</h2>
+        <h2 id="import-dialog-title">Connect plant unit</h2>
         <div className="workspace-bar__group">
           <button type="button" className="btn btn--sm" onClick={handleDownloadTemplate}>
             Download template CSV
@@ -249,7 +249,7 @@ export function ImportFactoryModal({ open, onClose, onImported }: ImportFactoryM
         {tab === "csv" && (
           <form className="form-grid" onSubmit={handlePreviewCsv}>
             <div className="form-row">
-              <label htmlFor="imp-factory-name">Factory name</label>
+              <label htmlFor="imp-factory-name">Plant unit name</label>
               <input
                 id="imp-factory-name"
                 className="field"
@@ -260,7 +260,7 @@ export function ImportFactoryModal({ open, onClose, onImported }: ImportFactoryM
             </div>
 
             <div className="form-row">
-              <label htmlFor="imp-csv">Telemetry CSV (max 15 MB, 50k rows, 64 cols)</label>
+              <label htmlFor="imp-csv">Historian CSV (max 15 MB, 50k rows, 64 columns)</label>
               <input
                 id="imp-csv"
                 className="field"
@@ -271,7 +271,7 @@ export function ImportFactoryModal({ open, onClose, onImported }: ImportFactoryM
             </div>
 
             <div className="form-row">
-              <label htmlFor="imp-manifest">Optional factory.json manifest</label>
+              <label htmlFor="imp-manifest">Optional equipment configuration (JSON)</label>
               <input
                 id="imp-manifest"
                 className="field"
@@ -361,7 +361,7 @@ export function ImportFactoryModal({ open, onClose, onImported }: ImportFactoryM
         {tab === "pid" && (
           <form className="form-grid" onSubmit={handleRunPidImport}>
             <div className="form-row">
-              <label htmlFor="pid-factory-name">Factory name</label>
+              <label htmlFor="pid-factory-name">Plant unit name</label>
               <input
                 id="pid-factory-name"
                 className="field"

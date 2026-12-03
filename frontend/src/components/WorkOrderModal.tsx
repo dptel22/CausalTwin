@@ -101,7 +101,7 @@ export function WorkOrderModal({
       }}
     >
       <div className="dialog-head">
-        <h2 id="wo-dialog-title">CMMS work order export</h2>
+        <h2 id="wo-dialog-title">Maintenance work order &amp; LOTO export</h2>
         <button type="button" className="btn btn--sm" onClick={onClose}>
           Close
         </button>
@@ -145,7 +145,7 @@ export function WorkOrderModal({
                 <table className="data-table">
                   <thead>
                     <tr>
-                      <th>Asset</th>
+                      <th>Equipment</th>
                       <th>Current</th>
                       <th>Recommended</th>
                       <th>Safety verified</th>
@@ -171,7 +171,7 @@ export function WorkOrderModal({
 
             {data.loto_checklist.length > 0 && (
               <div className="form-grid">
-                <h3>LOTO safety checklist</h3>
+                <h3>Lockout-tagout safety checklist</h3>
                 <ul>
                   {data.loto_checklist.map((item, idx) => (
                     <li key={idx}>{item}</li>
@@ -181,7 +181,7 @@ export function WorkOrderModal({
             )}
 
             <div className="form-row">
-              <label htmlFor="wo-markdown">Markdown work order ticket</label>
+              <label htmlFor="wo-markdown">Work order summary (Markdown)</label>
               <textarea
                 id="wo-markdown"
                 className="code-area"

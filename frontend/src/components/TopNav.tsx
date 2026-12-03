@@ -1,9 +1,8 @@
 import { Link, useLocation } from "react-router-dom";
-import { useTheme } from "../hooks/useTheme";
 
 export function TopNav() {
   const { pathname } = useLocation();
-  const { theme, toggleTheme } = useTheme();
+  const isValidation = pathname === "/validation" || pathname === "/about";
 
   return (
     <header className="topbar">
@@ -25,28 +24,27 @@ export function TopNav() {
             className="nav-link"
             aria-current={pathname === "/app" ? "page" : undefined}
           >
-            Control Room
+            Simulator
           </Link>
           <Link
-            to="/about"
+            to="/validation"
             className="nav-link"
-            aria-current={pathname === "/about" ? "page" : undefined}
+            aria-current={isValidation ? "page" : undefined}
           >
-            Evaluations &amp; Guide
+            Validation &amp; FAQ
+          </Link>
+          <Link
+            to="/contact"
+            className="nav-link"
+            aria-current={pathname === "/contact" ? "page" : undefined}
+          >
+            Contact
           </Link>
         </nav>
 
         <div className="topbar__actions">
-          <button
-            type="button"
-            className="btn btn--sm"
-            aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
-            onClick={toggleTheme}
-          >
-            {theme === "dark" ? "Light mode" : "Dark mode"}
-          </button>
           <Link to="/app" className="btn btn--primary btn--sm">
-            Open Control Room
+            Launch Simulator
           </Link>
         </div>
       </div>

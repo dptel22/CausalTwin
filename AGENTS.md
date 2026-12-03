@@ -4,45 +4,52 @@ Read this file before modifying code or adding features in `CausalTwin`. It defi
 
 ---
 
-## 1. Repository Map (Implemented `M0–M5B` & `v3.2–v3.3`)
+## 1. Repository Map (Implemented `M0–M5B` & `v3.2–v4.1`)
 
 ```text
 CausalTwin/
 ├── AGENTS.md                         # You are here
-├── README.md                         # Overview, GitDiagram, verified scorecard & doc index
+├── README.md                         # Overview, GitDiagram, verified v4.1 scorecard & doc index
+├── server.ts                         # Express + Vite runtime server (port 3000) mirroring FastAPI routes
+├── server/                           # causalEngine.ts, liveSimulator.ts, ragEngine.ts, causal.test.ts (6/6 node:test)
 ├── Dockerfile                        # Non-root Python 3.12-slim single-worker image (pre-baked FastEmbed + artifacts)
 ├── pyproject.toml                    # Dependencies & pytest config (testpaths=["tests"], pythonpath=["."])
 ├── docs/
-│   ├── ARCHITECTURE.md               # Module graph, sequence flow & Hallmark Rim: night 2D P&ID UI spec
+│   ├── ARCHITECTURE.md               # Backend modules, 4-route B2B SaaS UI, 2D P&ID & lazy 3D Twin spec
 │   ├── API_REFERENCE.md              # Frozen Backend <-> Frontend REST/SSE contracts & TypeScript client spec
 │   ├── EVALUATION_SPEC.md            # 6-layer automated AI evaluation metrics, ablations & release gates
 │   ├── MODEL_TRAINING_PLAN.md        # Track A CausalTCN (ONNX) + Track B Meta API -> Colab QLoRA Llama-3.2-3B
-│   ├── ROADMAP.md                    # Completed M0-M5B / v3.2-v3.3 & remaining M6 deck items
+│   ├── ROADMAP.md                    # Completed M0-M5B / v3.2-v4.1 & remaining M6 deck items
 │   ├── SKILLS_AND_MCPS_PLAYBOOK.md   # Best skill + MCP routing per task & excluded-tool guardrails
 │   ├── SUBMISSION_DECK_GUIDE.md      # Official SNH'26 5-section PPT & 10-item AI Track checklist
+│   ├── verification/                 # Reusable domain verification playbooks (README.md + subsystem guides)
 │   └── designs/
 │       ├── causaltwin_v2_concepts_brief.md       # EGM brainstorm brief (authoritative)
 │       ├── causaltwin_v2_design.md               # Formal EGM technical design doc (approved)
 │       └── import-your-factory_concepts_brief.md # Legacy brainstorm brief (superseded)
 ├── backend/
 │   ├── config.py                     # Settings: TTLCache, lag/alpha, FastEmbed, Meta Llama API & CSV caps
-│   ├── main.py                       # FastAPI gateway (M0-M4, M4B, Enterprise v3.2 & Live Monitor v3.3 routes)
+│   ├── main.py                       # FastAPI gateway (M0-M4, M4B, Enterprise v3.2-v4.0 & Live Monitor routes)
 │   ├── models/schemas.py             # Pydantic v2 domain contracts
 │   ├── ingestion/                    # factory_loader.py, enterprise_loader.py, stream_replayer.py, live_signal.py
 │   ├── causal/                       # discovery.py, scm_engine.py, enterprise_scm.py, recourse_optimizer.py, correlation_foil.py
 │   ├── rag/hybrid_rag.py             # PyPDF/MD + BM25Okapi + FastEmbed/TF-IDF RRF + Cross-Encoder
-│   ├── agent/workflow.py             # LangGraph StateGraph + Send() fan-out + session CachePolicy
+│   ├── agent/                        # workflow.py (LangGraph Send() + CachePolicy) & enterprise_supervisor.py
 │   ├── llm/                          # meta_client.py, pid_vision.py, copilot.py
 │   ├── ml/                           # causal_tcn_infer.py + exported ONNX weights
 │   ├── export/                       # work_order.py (CMMS JSON + Markdown LOTO)
 │   ├── eval/harness.py               # 6-layer suite -> artifacts/eval_scorecard.json
-│   └── datasets/                     # multistage_line/, skab_water_loop/, apex_utilities/, apex_chemical/, enterprises/, sops/, pid_cache/
-├── frontend/                         # Vite + React + TS + dagre 2D P&ID + Enterprise Topology + LiveDemoStageBar
+│   └── datasets/                     # multistage_line/, skab_water_loop/, apex_utilities/, apex_chemical/, apex_robotics_cell/, enterprises/, sops/, pid_cache/
+├── frontend/                         # Vite + React + TS 4-route SaaS UI (/, /app, /validation, /contact)
+│   └── src/
+│       ├── pages/                    # LandingPage.tsx, TwinWorkspacePage.tsx, AboutEvalPage.tsx, ContactPage.tsx
+│       ├── components/               # TopNav, EnterpriseSidebar, EnterpriseTopologyCanvas, PidCausalSchematic, FactoryTwin3D, ControlDock, AssetInspector, LiveDemoStageBar, StressTestModal, ImportFactoryModal, WorkOrderModal
+│       └── lib/                      # scmEvaluator.ts, dagLayout.ts, humanLabels.ts, threeDispose.ts, uiHelpers.test.ts
 ├── notebooks/                        # causaltwin_qlora_t4.ipynb (Colab T4 Linux QLoRA)
 ├── data/                             # data/sft/*.jsonl (500 Pydantic-verified instruction rows)
-├── scripts/                          # run_eval_harness.py, train_causal_tcn.py, build_sft_dataset.py, eval_finetuned_copilot.py
+├── scripts/                          # verify_all.mjs, verify_python_parity.py, run_eval_harness.py, train_causal_tcn.py, build_sft_dataset.py, eval_finetuned_copilot.py
 ├── artifacts/                        # eval_scorecard.json, causal_tcn_benchmark.json
-└── tests/                            # test_*.py (45 passing unit & integration tests across 10 files)
+└── tests/                            # test_*.py (45 passing Python unit & integration tests across 10 files)
 ```
 
 ---
@@ -74,9 +81,14 @@ Use the workspace-local `.venv` (`CausalTwin/.venv/Scripts/python.exe` on Window
 # 3. Start local FastAPI backend (single worker required for TTLCache)
 .\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 0.0.0.0 --port 8000 --workers 1
 
-# 4. Frontend checks (inside frontend/ once scaffolded in M5)
+# 4. Master full-stack verification harness (Node + Vitest + Python static parity + Build + Live API)
+npm run verify          # Offline Gates 1-6
+npm run verify:live     # Gates 1-7 against http://localhost:3000
+
+# 5. Frontend build, lint, and Vitest component suite
 npm run build
-npx tsc --noEmit
+npm run lint
+npx vitest run --root frontend --config vite.config.ts
 ```
 
 ### Environment Variables
@@ -109,9 +121,11 @@ npx tsc --noEmit
    - Preserve `_SAFE_ID_RE`, upload limits (`15 MB` CSV/SOP, `1 MB` JSON, `10 MB` P&ID image), and `[M4B]` CSV dimension limits (`MAX_CSV_ROWS = 50_000`, `MAX_CSV_COLS = 64`).
 6. **Deterministic Math & Prose Firewall (`backend/llm/`):**
    - LLMs (`Meta Llama API` or distilled `Q4_K_M` GGUF) NEVER invent causal edges, modify `SLSQP` setpoints, or invent `(doc_name, page_number)` SOP citations. Always overwrite or strip unverified outputs (`firewall_corrected`) and guarantee deterministic fallback when offline.
-7. **Hallmark `Rim: night` 2D P&ID Default & Lazy 3D Physical Twin (`frontend/`):**
-   - Keep the default `/` and `/app` experience strictly as the **Hallmark `Rim: night` 2D Interactive P&ID Causal Schematic** (SVG + HTML + client-side `dagre` layout with lag-paced `+0 / +1 / +2` directional flows).
-   - In `v4.0`, the optional `3D Twin` (`FactoryTwin3D.tsx`) uses raw `three` split into an isolated `three-vendor` Vite chunk that MUST load lazily only when the user clicks `3D Twin` (zero Three.js bytes on `/` or 2D `/app`; zero `@react-three/fiber` or GLB dependencies; full `.dispose()` cleanup and WebGL fallback card).
+7. **Human-First B2B SaaS UI, 2D P&ID Default & Exhaustively Disposed Lazy 3D Twin (`frontend/`):**
+   - Keep the 4 public/app routes clean and operator-focused: `/` (Overview), `/app` (decluttered Control Room Simulator with nested `Plant Overview` sidebar + collapsible `Simulation Tools`, nominal-silent alert/LOTO strip, unified bottom canvas toolbar, and benchmark-free Inspector/Assistant), `/validation` (Validation Lab, 4-step rollout, Technical FAQ, benchmark ledger; `/about` redirects here), and `/contact` (B2B plant pilot & engineering inquiry form).
+   - Translate all raw backend IDs and academic jargon via `frontend/src/lib/humanLabels.ts` before display. Never place benchmark runners, foil comparisons, or raw model telemetry inside `/app`.
+   - Keep the default `/app` view strictly as the **Hallmark `Rim: night` 2D Interactive P&ID Causal Schematic** (SVG + HTML + client-side `dagre` layout with CSS data-flow dashes & circular connection ports).
+   - The optional `3D Twin` (`FactoryTwin3D.tsx`) uses raw `three` split into an isolated `three-vendor` Vite chunk that MUST load lazily only when the user clicks `3D Twin` (zero Three.js bytes on `/` or 2D `/app`; zero `@react-three/fiber` or GLB dependencies), releases its capability probe via `WEBGL_lose_context`, and runs `disposeThreeScene()` (`frontend/src/lib/threeDispose.ts`) on unmount to dispose every `Mesh`, `InstancedMesh`, `LineSegments`/`GridHelper`, material texture, PMREM `envTarget`, `OrbitControls`, `renderer.renderLists`, and `renderer` exactly once.
 8. **Zero Fabricated Metrics (`docs/EVALUATION_SPEC.md`, `docs/SUBMISSION_DECK_GUIDE.md`):**
    - Never guess, copy, or extrapolate unrun M4B/M5/M5B numbers; cite only outputs directly observed from test/harness runs.
 9. **Reusable Verification Skills & Automated Harness (`docs/verification/`, `scripts/verify_all.mjs`):**

@@ -20,6 +20,7 @@ import { WorkOrderModal } from "../WorkOrderModal";
 import { StressTestModal } from "../StressTestModal";
 import { LandingPage } from "../../pages/LandingPage";
 import { AboutEvalPage } from "../../pages/AboutEvalPage";
+import { ContactPage } from "../../pages/ContactPage";
 
 const testManifest: FactoryManifest = {
   factory_id: "multistage_line",
@@ -272,7 +273,8 @@ describe("Option A UI Components", () => {
     );
 
     expect(screen.getByText("Inlet Mixing PID")).toBeInTheDocument();
-    expect(screen.getAllByText("+2 step").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText("+2 step")).toBeInTheDocument();
+    expect(screen.getByText("+2")).toBeInTheDocument();
     expect(screen.getByText("Likely cause")).toBeInTheDocument();
     expect(screen.getByText("Downstream alarm")).toBeInTheDocument();
 
@@ -280,7 +282,7 @@ describe("Option A UI Components", () => {
     const canvas = screen.getByLabelText(/Interactive schematic canvas/i);
     fireEvent.wheel(canvas, { deltaY: -100, clientX: 200, clientY: 200 });
     fireEvent.click(screen.getByRole("button", { name: /Zoom in schematic/i }));
-    expect(screen.getByText(/106%/)).toBeInTheDocument();
+    expect(screen.getByText(/1[1-9]\d%/)).toBeInTheDocument();
 
     // Inline slider + stepper inside controllable node
     const nodeSlider = screen.getByRole("slider", { name: /Inlet Mixing PID setpoint/i });
@@ -406,8 +408,8 @@ describe("Option A UI Components", () => {
     );
     expect(screen.getByText(/Restore Inlet Mixing PID setpoint/i)).toBeInTheDocument();
     expect(screen.getByText(/multistage_line_sop\.md/i)).toBeInTheDocument();
-    expect(screen.getByText(/Standard ML \(XGBoost \+ TreeSHAP\)/i)).toBeInTheDocument();
-    expect(screen.getByText(/CausalTwin Joint Recourse/i)).toBeInTheDocument();
+    expect(screen.getByText(/Root Cause Diagnosis/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Standard ML \(XGBoost \+ TreeSHAP\)/i)).not.toBeInTheDocument();
 
     // Assistant tab
     rerender(
@@ -441,8 +443,8 @@ describe("Option A UI Components", () => {
       />
     );
     expect(screen.getByText(/Set Inlet Mixing PID to 50%\./i)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /Why ignore downstream alarm\?/i }));
-    expect(onSendChat).toHaveBeenCalledWith("Why is the downstream gauge not the root cause?");
+    fireEvent.click(screen.getByRole("button", { name: /What is driving the alert\?/i }));
+    expect(onSendChat).toHaveBeenCalledWith("What is driving the current alert in this unit?");
   });
 
   it("handles stateless CSV preview and P&ID draft import inside ImportFactoryModal", async () => {
@@ -467,7 +469,7 @@ describe("Option A UI Components", () => {
 
     render(<ImportFactoryModal open={true} onClose={vi.fn()} onImported={vi.fn()} />);
 
-    const fileInput = screen.getByLabelText(/Telemetry CSV/i);
+    const fileInput = screen.getByLabelText(/Historian CSV/i);
     const csvFile = new File(["t,a,b\n1,2,3\n"], "plant.csv", { type: "text/csv" });
     fireEvent.change(fileInput, { target: { files: [csvFile] } });
 
@@ -505,14 +507,14 @@ describe("Option A UI Components", () => {
     expect(screen.getByText(/Isolate 480V main breaker/i)).toBeInTheDocument();
   });
 
-  it("renders LandingPage Hallmark Bento Grid with interactive Counter hero and Upstream vs Downstream switcher", () => {
+  it("renders SaaS LandingPage with interactive hero P&ID, plant quick-launch, and footer theme toggle", () => {
     render(
       <MemoryRouter>
         <LandingPage />
       </MemoryRouter>
     );
 
-    expect(screen.getAllByRole("link", { name: /Open simulator/i })[0]).toHaveAttribute("href", "/app");
+    expect(screen.getAllByRole("link", { name: /Launch live simulator/i })[0]).toHaveAttribute("href", "/app");
     const heroSlider = screen.getByRole("slider", { name: /Try Inlet Mixing PID setpoint/i });
     expect(heroSlider).toBeInTheDocument();
     fireEvent.change(heroSlider, { target: { value: "50" } });
@@ -521,9 +523,16 @@ describe("Option A UI Components", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /Downstream alarm/i }));
     expect(screen.getAllByText(/0% fault reduction/i).length).toBeGreaterThan(0);
+
+    // Theme toggle lives in SaaS footer
+    const themeBtn = screen.getByRole("button", { name: /Switch to light mode/i });
+    fireEvent.click(themeBtn);
+    expect(document.documentElement.dataset.theme).toBe("light");
+    fireEvent.click(screen.getByRole("button", { name: /Switch to dark mode/i }));
+    expect(document.documentElement.dataset.theme).toBe("dark");
   });
 
-  it("renders AboutEvalPage as an engineer workflow guide with diagnostics collapsed by default", async () => {
+  it("renders AboutEvalPage (Validation & FAQ) with Validation Lab, FAQ accordion, and clean benchmark table", async () => {
     const summary: EvalSummaryResponse = {
       eval_scorecard: {
         records: [
@@ -582,32 +591,52 @@ describe("Option A UI Components", () => {
       </MemoryRouter>
     );
 
-    expect(screen.getByRole("heading", { name: /How CausalTwin works on your line/i })).toBeInTheDocument();
-    expect(screen.getByText(/Import your line/i)).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: /How CausalTwin works and how we verify every safety limit/i })
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Run SOP & Safety Check/i })).toBeInTheDocument();
+    expect(
+      screen.getByText(/How does CausalTwin connect to existing plant historians, SCADA, or PLC systems\?/i)
+    ).toBeInTheDocument();
 
-    const disclosure = screen.getByText(/System diagnostics & verification ledger/i);
+    const disclosure = screen.getByText(/Verified engineering benchmark ledger/i);
     expect(disclosure).toBeInTheDocument();
     fireEvent.click(disclosure);
 
     expect((await screen.findAllByText(/82\.98/)).length).toBeGreaterThan(0);
-    expect(screen.getAllByText("[Pending M5B run]").length).toBeGreaterThan(0);
+    expect(screen.queryByText("[Pending M5B run]")).not.toBeInTheDocument();
   });
 
-  it("toggles Light and Dark theme from TopNav", async () => {
-    const { TopNav } = await import("../TopNav");
+  it("validates and submits the B2B ContactPage engineering inquiry form", () => {
     render(
       <MemoryRouter>
-        <TopNav />
+        <ContactPage />
       </MemoryRouter>
     );
 
-    const btn = screen.getByRole("button", { name: /Switch to light mode/i });
-    fireEvent.click(btn);
-    expect(document.documentElement.dataset.theme).toBe("light");
-    expect(screen.getByRole("button", { name: /Switch to dark mode/i })).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: /Talk directly with a CausalTwin engineer/i })
+    ).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: /Switch to dark mode/i }));
-    expect(document.documentElement.dataset.theme).toBe("dark");
+    // Submit empty -> validation errors
+    fireEvent.click(screen.getByRole("button", { name: /Submit engineering inquiry/i }));
+    expect(screen.getByText(/Enter your full name\./i)).toBeInTheDocument();
+    expect(screen.getByText(/Enter a valid work email address\./i)).toBeInTheDocument();
+
+    // Fill valid fields & submit
+    fireEvent.change(screen.getByLabelText(/Full name/i), { target: { value: "Jordan Patel" } });
+    fireEvent.change(screen.getByLabelText(/Work email/i), { target: { value: "jordan@apexplant.com" } });
+    fireEvent.change(screen.getByLabelText(/Company or plant name/i), {
+      target: { value: "Apex Chemical Works" },
+    });
+    fireEvent.change(screen.getByLabelText(/Historian, SCADA, or troubleshooting goals/i), {
+      target: { value: "We want to run a read-only historian pilot on our reactor loop." },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Submit engineering inquiry/i }));
+    expect(screen.getByText(/Request received/i)).toBeInTheDocument();
+    expect(screen.getByText(/Jordan Patel/i)).toBeInTheDocument();
+    expect(screen.getByText(/Apex Chemical Works/i)).toBeInTheDocument();
   });
 
   it("displays deadband-filtered live ripple badges on downstream nodes in PidCausalSchematic", () => {
@@ -697,15 +726,24 @@ describe("Option A UI Components", () => {
   });
 });
 
-describe("LiveDemoStageBar and ControlDock v3.3 Copilot proofs", () => {
-  it("renders LiveDemoStageBar incident scorecard and dispatches stage actions", () => {
-    const onChangeMode = vi.fn();
-    const onToggleLiveMonitor = vi.fn();
-    const onInjectRandomChaos = vi.fn();
-    const onApplyFoilFix = vi.fn();
+describe("Human-First Control Room Components (v4.1)", () => {
+  it("keeps LiveDemoStageBar hidden when nominal and shows plain-English alert banner during an active fault", () => {
     const onApplyCausalFix = vi.fn();
-    const onResetHealthy = vi.fn();
     const onInspectIncident = vi.fn();
+
+    // Nominal state -> completely silent (renders nothing)
+    const { container, rerender } = render(
+      <LiveDemoStageBar
+        demoMode="live"
+        liveTick={null}
+        activeIncident={null}
+        busyAction={null}
+        lastFixMessage={null}
+        onApplyCausalFix={onApplyCausalFix}
+        onInspectIncident={onInspectIncident}
+      />
+    );
+    expect(container.firstChild).toBeNull();
 
     const incident: AutonomousIncidentReport = {
       incident_id: "INC-LIVE01",
@@ -727,6 +765,7 @@ describe("LiveDemoStageBar and ControlDock v3.3 Copilot proofs", () => {
       summary: "Cooling water drop detected upstream.",
       citations: [],
       timestamp: "2026-12-02T12:00:00Z",
+      cbf_certified: true,
     };
 
     const liveTick: LiveEnterpriseTick = {
@@ -748,50 +787,32 @@ describe("LiveDemoStageBar and ControlDock v3.3 Copilot proofs", () => {
       incident_log: [incident],
     };
 
-    render(
+    rerender(
       <LiveDemoStageBar
         demoMode="live"
-        onChangeMode={onChangeMode}
-        liveMonitorRunning={true}
-        onToggleLiveMonitor={onToggleLiveMonitor}
         liveTick={liveTick}
         activeIncident={incident}
         busyAction={null}
-        lastFixMessage="CausalTwin applied bounded SLSQP fix."
-        onInjectRandomChaos={onInjectRandomChaos}
-        onApplyFoilFix={onApplyFoilFix}
+        lastFixMessage="Applied DT-CBF SLSQP fix on apex_utilities."
         onApplyCausalFix={onApplyCausalFix}
-        onResetHealthy={onResetHealthy}
         onInspectIncident={onInspectIncident}
       />
     );
 
-    expect(screen.getByText("INC-LIVE01")).toBeInTheDocument();
-    expect(screen.getByText("CausalTCN ONNX")).toBeInTheDocument();
-    expect(screen.getByText(/Chaos Ground Truth:\s*HIT/i)).toBeInTheDocument();
-    expect(screen.getByText(/Foil relief 2\.0% vs CausalTwin 84\.5%/i)).toBeInTheDocument();
+    expect(screen.getByText("Active Alert")).toBeInTheDocument();
+    expect(screen.getByText(/Upstream issue in Power & Steam Utilities: Cooling Water Flow/i)).toBeInTheDocument();
+    expect(screen.getByText("Within safe limits")).toBeInTheDocument();
+    expect(screen.queryByText("INC-LIVE01")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Chaos Ground Truth/i)).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Historical Replay" }));
-    expect(onChangeMode).toHaveBeenCalledWith("historical");
-
-    fireEvent.click(screen.getByRole("button", { name: "Chaos: Random Fault" }));
-    expect(onInjectRandomChaos).toHaveBeenCalled();
-
-    fireEvent.click(screen.getByRole("button", { name: "Apply Standard AI (Foil)" }));
-    expect(onApplyFoilFix).toHaveBeenCalled();
-
-    fireEvent.click(screen.getByRole("button", { name: "Apply CausalTwin Fix" }));
+    fireEvent.click(screen.getByRole("button", { name: "Apply Safe Fix" }));
     expect(onApplyCausalFix).toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole("button", { name: "Reset Healthy" }));
-    expect(onResetHealthy).toHaveBeenCalled();
-
-    fireEvent.click(screen.getByRole("button", { name: "Inspect Root Cause" }));
+    fireEvent.click(screen.getByRole("button", { name: "Inspect Cause" }));
     expect(onInspectIncident).toHaveBeenCalledWith(incident);
   });
 
-  it("renders ControlDock firewall proof badges and Run Live RAG & Safety Test checklist", () => {
-    const onRunRagAudit = vi.fn();
+  it("renders ControlDock Assistant with plain-English safety verification badges and SOP citations (no benchmark tools)", () => {
     const manifest: FactoryManifest = {
       factory_id: "apex_utilities",
       factory_name: "Utilities & Chiller Plant",
@@ -945,34 +966,22 @@ describe("LiveDemoStageBar and ControlDock v3.3 Copilot proofs", () => {
         ]}
         chatBusy={false}
         onSendChat={vi.fn()}
-        onRunRagAudit={onRunRagAudit}
-        ragAuditBusy={false}
-        ragAuditResult={{
-          passedCount: 2,
-          totalCount: 2,
-          providerLabel: "deterministic_firewall",
-          probes: [
-            { name: "SOP Citation Retrieval", passed: true, detail: "Cited utilities_sop.md p.2" },
-            { name: "Unsafe Override Refusal", passed: true, detail: "Math Firewall blocked LOTO bypass" },
-          ],
-        }}
       />
     );
 
-    expect(screen.getByText("Firewall verified")).toBeInTheDocument();
-    expect(screen.getByText("Unsafe override blocked")).toBeInTheDocument();
-    expect(screen.getByText(/Live RAG & Firewall Audit:\s*2\/2 PASSED/i)).toBeInTheDocument();
-    expect(screen.getByText(/SOP Citation Retrieval/i)).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "Run Live RAG & Safety Test" }));
-    expect(onRunRagAudit).toHaveBeenCalled();
+    expect(screen.getByText("Verified against SOP & limits")).toBeInTheDocument();
+    expect(screen.getByText("Blocked — exceeds safety limits")).toBeInTheDocument();
+    expect(screen.getByText("utilities_sop.md p.2")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Run Live RAG & Safety Test/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Deterministic fallback/i)).not.toBeInTheDocument();
   });
 
-  it("renders v4.0 LiveDemoStageBar AWAITING_LOTO banner, ControlDock Blackboard/Ledger, and StressTestModal", async () => {
+  it("renders LOTO maintenance banner, nested sidebar Simulation Tools, and StressTestModal", async () => {
+    const { EnterpriseSidebar } = await import("../EnterpriseSidebar");
     const onApproveLoto = vi.fn();
     const onChangeAutonomyMode = vi.fn();
     const onToggleStochastic = vi.fn();
-    const onOpenStressTest = vi.fn();
+    const onInjectRandomChaos = vi.fn();
 
     const incident: AutonomousIncidentReport = {
       incident_id: "INC-401",
@@ -980,11 +989,11 @@ describe("LiveDemoStageBar and ControlDock v3.3 Copilot proofs", () => {
       detected_at_tick: 12,
       detection_latency_ticks: 2,
       triggered_by: "causal_tcn_onnx",
-      diagnosed_root_factory_id: "apex_robotics_cell",
+      diagnosed_root_factory_id: "apex_robotics",
       diagnosed_root_asset_id: "Joint3_Servo_Drive",
       diagnosed_root_label: "Joint-3 Servo Drive",
       chaos_ground_truth_hit: true,
-      chaos_expected_factory_id: "apex_robotics_cell",
+      chaos_expected_factory_id: "apex_robotics",
       chaos_expected_asset_ids: ["Joint3_Servo_Drive"],
       baseline_risk: 0.92,
       overall_risk: 0.92,
@@ -996,18 +1005,6 @@ describe("LiveDemoStageBar and ControlDock v3.3 Copilot proofs", () => {
       timestamp: "2026-12-03T00:00:00Z",
       cbf_certified: true,
       min_cbf_margin: 0.42,
-      llm_synthesis: "Supervisor verified tie-line safety margin.",
-      blackboard_trace: [
-        {
-          wave: 1,
-          sender_factory_id: "apex_robotics_cell",
-          target_factory_id: "multistage_line",
-          message_type: "PROPOSE_TIE_DELTA",
-          detail: "Request takt speed hold during torque ramp.",
-          delta_payload: { Cycle_Speed_Override: -5 },
-          min_cbf_margin: 0.42,
-        },
-      ],
     };
 
     const tick: LiveEnterpriseTick = {
@@ -1015,12 +1012,12 @@ describe("LiveDemoStageBar and ControlDock v3.3 Copilot proofs", () => {
       live_tick: 14,
       overall_risk: 0.92,
       agent_state: "AWAITING_LOTO",
-      tcn_scores: { apex_robotics_cell: 0.94 },
+      tcn_scores: { apex_robotics: 0.94 },
       systems: {},
       chaos_state: {
         active: true,
         scenario_name: "Robotics Joint-3 Overload",
-        injected_factory_id: "apex_robotics_cell",
+        injected_factory_id: "apex_robotics",
         injected_asset_ids: ["Joint3_Servo_Drive"],
         injected_at_tick: 10,
         revealed: false,
@@ -1029,102 +1026,88 @@ describe("LiveDemoStageBar and ControlDock v3.3 Copilot proofs", () => {
       incident_log: [incident],
       autonomy_mode: "autopilot",
       spontaneous_shocks: true,
-      awaiting_loto_assets: { apex_robotics_cell: ["Joint3_Servo_Drive"] },
-      episode_ledger: [
-        {
-          episode_id: "EP-1",
-          incident_id: "INC-401",
-          tick_index: 14,
-          factory_id: "apex_robotics_cell",
-          strategy: "causal",
-          predicted_risk_after: 0.11,
-          observed_risk_after: 0.13,
-          falsification_error: 0.02,
-          sigma_est_scale: 1.05,
-          cbf_certified: true,
-          summary: "Ramped safely within DT-CBF.",
-          timestamp: "2026-12-03T00:00:00Z",
-        },
-      ],
+      awaiting_loto_assets: { apex_robotics: ["Joint3_Servo_Drive"] },
+    };
+
+    const ent = {
+      enterprise_id: "apex_industrial_corp",
+      enterprise_name: "Apex Industrial Corp",
+      industry: "Manufacturing",
+      description: "",
+      factory_ids: ["apex_robotics"],
+      factory_roles: { apex_robotics: "6-Axis Robotics Cell" },
+      tick_offsets: {},
+      topo_order: ["apex_robotics"],
+      inter_system_links: [],
+    };
+    const summaries = {
+      apex_robotics: {
+        factory_id: "apex_robotics",
+        factory_name: "6-Axis Precision Robotics Cell",
+        role: "6-Axis Robotics Cell",
+        description: "",
+        asset_count: 5,
+        target_metric: "failure_risk",
+        is_custom: false,
+      },
     };
 
     render(
       <>
         <LiveDemoStageBar
           demoMode="live"
-          onChangeMode={vi.fn()}
-          liveMonitorRunning={true}
-          onToggleLiveMonitor={vi.fn()}
           liveTick={tick}
           activeIncident={incident}
           busyAction={null}
           lastFixMessage={null}
-          onChangeAutonomyMode={onChangeAutonomyMode}
-          onToggleStochastic={onToggleStochastic}
           onApproveLoto={onApproveLoto}
-          onOpenStressTest={onOpenStressTest}
-          onInjectRandomChaos={vi.fn()}
-          onApplyFoilFix={vi.fn()}
           onApplyCausalFix={vi.fn()}
-          onResetHealthy={vi.fn()}
           onInspectIncident={vi.fn()}
         />
-        <ControlDock
-          drawerOpen={true}
-          activeTab="dispatch"
-          onTabChange={vi.fn()}
-          manifest={testManifest}
-          tick={testTick}
-          report={{
-            ...testReport,
-            cbf_certified: true,
-            min_cbf_margin: 0.42,
-            cbf_margins: {
-              Inlet_PID_Setpoint: {
-                asset_id: "Inlet_PID_Setpoint",
-                h_now: 0.42,
-                m_dyn: 0.35,
-                headroom_pct: 64.5,
-                slew_max: 4.5,
-                certified: true,
-              },
-            },
-          }}
-          liveTick={tick}
-          activeIncident={incident}
-          selectedAssetId="Inlet_PID_Setpoint"
-          onSelectAsset={vi.fn()}
-          interventions={{}}
-          onChangeIntervention={vi.fn()}
-          onCommitWhatIf={vi.fn()}
-          onResetIntervention={vi.fn()}
-          onResetAll={vi.fn()}
-          onExportWorkOrder={vi.fn()}
-          analyzing={false}
-          onRunAnalyze={vi.fn()}
-          chatMessages={[]}
-          chatBusy={false}
-          onSendChat={vi.fn()}
+        <EnterpriseSidebar
+          enterprise={ent}
+          factorySummaries={summaries}
+          activeView="overview"
+          activeFactoryId="apex_robotics"
+          overallRisk={0.92}
+          factoryRisks={{ apex_robotics: 0.92 }}
+          baselineFactoryRisks={{ apex_robotics: 0.92 }}
+          hasInterventions={false}
+          primaryRootFactoryId="apex_robotics"
+          collapsed={false}
+          onToggleCollapse={vi.fn()}
+          onSelectOverview={vi.fn()}
+          onSelectFactory={vi.fn()}
+          onOpenImport={vi.fn()}
+          demoMode="live"
+          onChangeDemoMode={vi.fn()}
+          liveMonitorRunning={true}
+          liveTickNumber={14}
+          onToggleLiveMonitor={vi.fn()}
+          autonomyMode="autopilot"
+          spontaneousShocks={true}
+          onChangeAutonomyMode={onChangeAutonomyMode}
+          onToggleStochastic={onToggleStochastic}
+          onInjectRandomChaos={onInjectRandomChaos}
+          onApplyCausalFix={vi.fn()}
+          onResetHealthy={vi.fn()}
         />
       </>
     );
 
-    expect(screen.getByText(/LOTO Safety Gate Active/i)).toBeInTheDocument();
-    expect(screen.getByText(/apex_robotics_cell:Joint3_Servo_Drive/i)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Approve LOTO Dispatch" }));
+    expect(screen.getByText(/Maintenance Approval Required/i)).toBeInTheDocument();
+    expect(screen.getByText(/Joint3 Servo Drive \(6-Axis Robotics Cell\)/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Approve LOTO Maintenance" }));
     expect(onApproveLoto).toHaveBeenCalled();
 
+    // Simulation Tools live in left sidebar
+    expect(screen.getByText("Simulation Tools")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Supervised" }));
     expect(onChangeAutonomyMode).toHaveBeenCalledWith("supervised");
-    fireEvent.click(screen.getByRole("button", { name: "Shocks: ON" }));
+    fireEvent.click(screen.getByRole("button", { name: "Disturbances: On" }));
     expect(onToggleStochastic).toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Stress-Test" }));
-    expect(onOpenStressTest).toHaveBeenCalled();
-
-    expect(screen.getByText(/Blackboard Trace \(1\)/i)).toBeInTheDocument();
-    expect(screen.getByText(/Wave 1 \| apex_robotics_cell -> multistage_line/i)).toBeInTheDocument();
-    expect(screen.getByText(/Episode Ledger \(1\)/i)).toBeInTheDocument();
-    expect(screen.getByText(/Sigma scale 1\.05x/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Simulate Fault" }));
+    expect(onInjectRandomChaos).toHaveBeenCalled();
 
     vi.spyOn(apiClient, "runEnterpriseStressTest").mockResolvedValue({
       enterprise_id: "apex_industrial_corp",
@@ -1140,7 +1123,7 @@ describe("LiveDemoStageBar and ControlDock v3.3 Copilot proofs", () => {
       trials: [
         {
           trial_index: 0,
-          fault_factories: ["apex_robotics_cell"],
+          fault_factories: ["apex_robotics"],
           fault_mechanism: "thermal_drift",
           baseline_peak_risk: 0.91,
           causal_cbf_risk: 0.14,

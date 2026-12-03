@@ -1,13 +1,13 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { TopNav } from "../components/TopNav";
+import { useTheme } from "../hooks/useTheme";
 
 function computeHeroRisk(pidSetpoint: number): {
   riskPct: number;
   ovenTemp: number;
   exhaustTemp: number;
 } {
-  // Deterministic preview curve matching multistage_line fault at 72% -> 96.5% risk and 50% -> 5.0% risk
   const delta = pidSetpoint - 50;
   const ovenTemp = 185 + delta * 1.68;
   const exhaustTemp = 140 + delta * 2.95;
@@ -24,32 +24,32 @@ const CONNECTED_PLANTS = [
   {
     id: "apex_utilities",
     name: "Power & Steam Utilities",
-    equipment: "Boiler feedwater valve, drum level, HP steam header",
-    feeds: "Supplies steam & 480V bus to Chemical, Assembly, and Robotics",
+    equipment: "Boiler feedwater valve, drum level, high-pressure steam header",
+    feeds: "Supplies steam and 480V power to Chemical, Assembly, and Robotics",
   },
   {
     id: "skab_water_loop",
     name: "Cooling & Water Loop",
-    equipment: "Circulation valve, pump motor drive, chilled return loop",
-    feeds: "Supplies chilled coolant to Chemical Processing & Assembly",
+    equipment: "Circulation flow valve, pump motor drive, chilled return loop",
+    feeds: "Supplies chilled coolant to Chemical Processing and Assembly",
   },
   {
     id: "apex_chemical",
     name: "Chemical Processing",
-    equipment: "Reactor cooling valve, coolant flow, feed & core temp",
+    equipment: "Reactor cooling valve, coolant flow, feed and core temperature",
     feeds: "Supplies conditioned feedstock downstream to Assembly",
   },
   {
     id: "multistage_line",
     name: "Assembly & Packaging",
-    equipment: "Inlet mixing PID, curing oven core, exhaust temp gauge",
-    feeds: "Synchronizes line takt speed with 6-Axis Robotics Cell",
+    equipment: "Inlet mixing PID, curing oven core, exhaust temperature gauge",
+    feeds: "Synchronizes line takt speed with the 6-Axis Robotics Cell",
   },
   {
     id: "apex_robotics_cell",
     name: "6-Axis Robotics Cell",
-    equipment: "400V servo bus, gripper regulator, Joint-3 torque & temp",
-    feeds: "End-of-line precision pick-and-place cell with 3D Twin",
+    equipment: "400V servo bus, gripper regulator, Joint-3 torque and temperature",
+    feeds: "End-of-line precision pick-and-place cell with 3D physical twin",
   },
 ];
 
@@ -57,27 +57,43 @@ const ENGINEER_ROLES = [
   {
     num: "01",
     role: "Process & Controls Engineers",
-    headline: "Find which valve or PLC register actually drives the alarm",
+    headline: "Isolate which upstream controller is actually driving the trip",
     detail:
-      "During an upset, ten downstream gauges trip at once. CausalTwin traces process lag step-by-step across your P&ID so you adjust the upstream controller instead of masking a downstream gauge.",
+      "During a line upset, ten downstream gauges alarm simultaneously. CausalTwin traces process lag step by step across connected equipment so teams tune the root controller instead of chasing downstream symptoms.",
   },
   {
     num: "02",
     role: "Reliability & Maintenance Leads",
-    headline: "Test every setpoint change before touching live equipment",
+    headline: "Preview every setpoint change before touching live equipment",
     detail:
-      "Drag a valve, speed override, or pump voltage inside the 2D schematic or 3D twin to preview how the change ripples across connected units while staying strictly inside equipment safety limits.",
+      "Adjust a valve, drive voltage, or speed override on the 2D schematic or 3D twin to inspect downstream impact across connected plants while enforcing a strict 2% safety buffer inside equipment limits.",
   },
   {
     num: "03",
-    role: "Shift Operators & Technicians",
-    headline: "Turn root-cause findings into SOP-verified work orders",
+    role: "Plant Operations & Shift Teams",
+    headline: "Turn root-cause findings into SOP-verified maintenance orders",
     detail:
-      "Ask plain-language questions about your plant manuals and export lockout-tagout checklists with exact SOP page references ready for SAP PM or IBM Maximo.",
+      "Ask plain-language questions about plant operating manuals and export CMMS work orders and lockout-tagout checklists with exact SOP page references for SAP PM or IBM Maximo.",
+  },
+];
+
+const FAQ_PREVIEW = [
+  {
+    q: "Does CausalTwin ever write directly to live PLCs without operator sign-off?",
+    a: "No. CausalTwin operates read-only by default and enforces human-in-the-loop approval plus lockout-tagout (LOTO) gates for physical hardware maintenance.",
+  },
+  {
+    q: "Can we deploy CausalTwin on-premise inside an air-gapped plant network?",
+    a: "Yes. CausalTwin runs in a self-contained container with local SOP indexing and deterministic safety verification, requiring zero outbound internet access.",
+  },
+  {
+    q: "What data is required to start a plant pilot?",
+    a: "One standard historian CSV export (up to 50,000 rows and 64 tags) is enough to map operating bands and process links. Adding SOP PDFs or a P&ID image is optional.",
   },
 ];
 
 export function LandingPage() {
+  const { theme, toggleTheme } = useTheme();
   const [heroPid, setHeroPid] = useState(72);
   const [mode, setMode] = useState<"causal" | "foil">("causal");
 
@@ -88,47 +104,49 @@ export function LandingPage() {
     <div className="app-shell">
       <TopNav />
       <main className="container landing">
-        {/* Human-First Industrial Hero */}
-        <section className="landing-hero-v2" aria-label="CausalTwin industrial simulator overview">
+        {/* B2B Industrial SaaS Hero */}
+        <section className="landing-hero-v2" aria-label="CausalTwin industrial platform overview">
           <div className="landing-hero-v2__copy">
             <p className="landing-kicker">
-              Process Root-Cause Twin | Built for Plant, Controls &amp; Reliability Engineers
+              Industrial Process Reliability Software | Cloud or Air-Gapped On-Premise
             </p>
-            <h1 className="landing-h1">Fix the cause, not the loudest alarm.</h1>
+            <h1 className="landing-h1">
+              Find the upstream fault before ten downstream alarms derail the shift.
+            </h1>
             <p className="counter-hero__lede">
-              When a production line trips, downstream sensors scream loudest even though the real
-              fault started two stages upstream. CausalTwin maps live process connections across
-              your plant so engineers can isolate root causes, test setpoint fixes safely, and
-              verify every step against your SOP manuals before touching live hardware.
+              CausalTwin connects your plant historian exports and operating manuals to trace
+              cascading faults across linked production units. Reliability and process engineers
+              isolate root causes in seconds, verify setpoint changes inside equipment limits, and
+              export lockout-tagout work orders ready for the floor.
             </p>
 
             <div className="counter-hero__actions">
               <Link to="/app" className="btn btn--primary btn--lg">
-                Open simulator
+                Launch live simulator
               </Link>
-              <Link to="/about" className="btn btn--lg">
-                How it works &amp; benchmarks
+              <Link to="/contact" className="btn btn--lg">
+                Request a plant pilot
               </Link>
             </div>
 
-            <div className="landing-proof-strip" aria-label="Key plant engineering safeguards">
+            <div className="landing-proof-strip" aria-label="Core engineering guarantees">
               <div className="landing-proof-item">
-                <span className="landing-proof-item__val measure">5 Plants | 7 Tie-Lines</span>
-                <span className="label-muted">Cross-unit cascade tracing in 2D P&amp;ID and 3D</span>
+                <span className="landing-proof-item__val measure">Read-Only Safe</span>
+                <span className="label-muted">Zero live PLC writes without operator approval</span>
               </div>
               <div className="landing-proof-item">
-                <span className="landing-proof-item__val measure">2% Safety Margin</span>
-                <span className="label-muted">Setpoints kept strictly inside danger limits</span>
+                <span className="landing-proof-item__val measure">2% Limit Buffer</span>
+                <span className="label-muted">Every target held strictly inside danger bounds</span>
               </div>
               <div className="landing-proof-item">
-                <span className="landing-proof-item__val measure">SOP Page Citations</span>
-                <span className="label-muted">Grounded equipment Q&amp;A and LOTO exports</span>
+                <span className="landing-proof-item__val measure">Verified SOP Pages</span>
+                <span className="label-muted">Grounded equipment Q&amp;A and LOTO checklists</span>
               </div>
             </div>
           </div>
 
-          {/* Interactive Live Counterfactual Schematic Preview */}
-          <div className="counter-plate ticks" aria-label="Live counterfactual hero counter">
+          {/* Interactive Live Process Schematic Preview */}
+          <div className="counter-plate ticks" aria-label="Interactive process upset simulator">
             <div className="counter-plate__top">
               <div>
                 <span className="counter-plate__title">Interactive Line Preview</span>
@@ -147,12 +165,11 @@ export function LandingPage() {
               </span>
             </div>
 
-            {/* Live animated mini P&ID schematic reacting to the slider */}
             <svg
               viewBox="0 0 460 112"
               className="hero-mini-pid"
               role="img"
-              aria-label="Live signal propagation from Inlet PID to Oven Core and Exhaust Gauge"
+              aria-label="Live signal flow from Inlet Mixing PID to Oven Core and Exhaust Gauge"
             >
               <defs>
                 <marker
@@ -171,7 +188,6 @@ export function LandingPage() {
                 </marker>
               </defs>
 
-              {/* Animated connection pipes */}
               <path
                 d="M 128 54 L 174 54"
                 className={`pid-edge-base ${isDanger ? "pid-edge-base--fault" : "pid-edge-base--causal"}`}
@@ -191,33 +207,31 @@ export function LandingPage() {
                 className={`pid-edge-flow pid-edge-flow--lag-1 ${isDanger ? "pid-edge-flow--fault" : "pid-edge-flow--causal"}`}
               />
 
-              {/* Connection ports */}
               <circle
                 cx="128"
                 cy="54"
-                r="3.5"
+                r="4"
                 className={`pid-port ${isDanger ? "pid-port--fault" : "pid-port--causal"}`}
               />
               <circle
                 cx="174"
                 cy="54"
-                r="3.5"
+                r="4"
                 className={`pid-port ${isDanger ? "pid-port--fault" : "pid-port--causal"}`}
               />
               <circle
                 cx="296"
                 cy="54"
-                r="3.5"
+                r="4"
                 className={`pid-port ${isDanger ? "pid-port--fault" : "pid-port--causal"}`}
               />
               <circle
                 cx="342"
                 cy="54"
-                r="3.5"
+                r="4"
                 className={`pid-port ${isDanger ? "pid-port--fault" : "pid-port--causal"}`}
               />
 
-              {/* Node 1: Upstream Lever */}
               <rect
                 x="8"
                 y="20"
@@ -238,7 +252,6 @@ export function LandingPage() {
                 {heroPid.toFixed(0)}%
               </text>
 
-              {/* Node 2: Oven Core */}
               <rect
                 x="174"
                 y="20"
@@ -259,7 +272,6 @@ export function LandingPage() {
                 {sim.ovenTemp.toFixed(0)} °C
               </text>
 
-              {/* Node 3: Downstream Gauge */}
               <rect
                 x="342"
                 y="20"
@@ -319,14 +331,14 @@ export function LandingPage() {
                 onChange={(e) => setHeroPid(Number(e.target.value))}
               />
               <div className="counter-plate__slider-foot">
-                <span className="label-muted">Safe operating range: 40% to 70% (limit 72%)</span>
+                <span className="label-muted">Safe operating range: 40% to 70% (high limit 72%)</span>
                 {heroPid !== 50 && (
                   <button
                     type="button"
                     className="btn btn--sm btn--secondary"
                     onClick={() => setHeroPid(50)}
                   >
-                    Apply 50% safe setpoint
+                    Restore 50% safe setpoint
                   </button>
                 )}
               </div>
@@ -334,14 +346,19 @@ export function LandingPage() {
           </div>
         </section>
 
-        {/* Built for Industrial Engineers: Role-based value section */}
-        <section className="landing-section" aria-label="How industrial teams use CausalTwin">
+        {/* Built for Industrial Teams */}
+        <section className="landing-section" aria-label="How engineering teams use CausalTwin">
           <div className="landing-section__head">
-            <h2>Built for how plant engineers actually troubleshoot</h2>
-            <p className="label-muted">
-              No black-box jargon or alert storms — clear schematics, physical limits, and verified
-              operating procedures.
-            </p>
+            <div>
+              <h2>Built for how plant engineers actually troubleshoot</h2>
+              <p className="label-muted">
+                Practical schematics, clear equipment safety bounds, and SOP-verified procedures
+                with zero alert noise.
+              </p>
+            </div>
+            <Link to="/validation" className="btn btn--sm">
+              View validation benchmarks
+            </Link>
           </div>
           <div className="role-cards-grid">
             {ENGINEER_ROLES.map((item) => (
@@ -357,13 +374,13 @@ export function LandingPage() {
           </div>
         </section>
 
-        {/* 5 Interconnected Plants Quick-Launch */}
-        <section className="landing-section" aria-label="Connected enterprise plant units">
+        {/* 5 Connected Plant Units */}
+        <section className="landing-section" aria-label="Connected plant systems in live sandbox">
           <div className="landing-section__head">
             <div>
               <h2>Explore all 5 interconnected plant units</h2>
               <p className="label-muted">
-                Jump straight into the plant-wide overview or open any individual unit schematic.
+                Open the plant-wide tie-line overview or jump directly into any unit P&amp;ID.
               </p>
             </div>
             <Link to="/app" className="btn btn--sm">
@@ -390,15 +407,14 @@ export function LandingPage() {
           </div>
         </section>
 
-        {/* Asymmetric Capability Bento Grid */}
-        <section className="bento-grid" aria-label="CausalTwin capabilities">
-          {/* 2x2 Before & After: Root Cause vs Symptom Trap */}
+        {/* Asymmetric Capability & Proof Bento Grid */}
+        <section className="bento-grid" aria-label="Platform capabilities">
           <article className="bento-tile bento-tile--2x2 ticks">
             <div className="bento-tile__head">
               <div>
-                <h2>Before and after: root cause vs. symptom trap</h2>
+                <h2>Why alarm thresholds point teams to the wrong equipment</h2>
                 <p className="label-muted">
-                  Measured on Assembly &amp; Packaging at fault tick 350 (96.53% baseline failure risk)
+                  Assembly &amp; Packaging curing overheat case (96.53% baseline failure risk)
                 </p>
               </div>
               <div className="segmented" role="group" aria-label="Comparison method">
@@ -426,7 +442,7 @@ export function LandingPage() {
             <svg
               viewBox="0 0 460 156"
               role="img"
-              aria-label="Causal path vs correlation trap diagram"
+              aria-label="Upstream root cause fix versus downstream alarm trap diagram"
               className="bento-schematic"
             >
               <defs>
@@ -544,49 +560,46 @@ export function LandingPage() {
 
             <p className="bento-tile__note">
               {mode === "causal"
-                ? "Tracing the process upstream corrects the true controllers together, lowering failure risk from 96.53% to 5.01% while leaving passive gauges untouched."
-                : "Chasing the loudest downstream gauge (Exhaust Temp) leaves the upstream thermal drift active with 0% fault reduction."}
+                ? "Tracing the process upstream adjusts the true controllers together, lowering line failure risk from 96.53% to 5.01% while leaving passive gauges untouched."
+                : "Focusing on the loudest downstream gauge (Exhaust Temp) leaves the upstream thermal drift active with 0% fault reduction."}
             </p>
           </article>
 
-          {/* 1x1 Direct Tinkering */}
           <article className="bento-tile">
-            <h2>Control levers inside the schematic</h2>
+            <h2>2D P&amp;ID and 3D twin in one workspace</h2>
             <p>
-              Zoom and pan across your 2D P&amp;ID diagram or switch to the 3D physical twin to test
-              PLC setpoints, valves, and drive voltages directly on each asset.
+              Pan and zoom live 2D schematics with animated process flow or switch directly to the
+              3D equipment view to test valves, drives, and PLC setpoints.
             </p>
             <Link to="/app?factory=apex_chemical" className="bento-link">
               Inspect Chemical Processing &rarr;
             </Link>
           </article>
 
-          {/* 1x1 Safety Bounds */}
           <article className="bento-tile">
-            <h2>Protected inside physical limits</h2>
+            <h2>Strict physical safety limits</h2>
             <p>
-              Every suggested setpoint keeps a 2% safety buffer inside equipment danger thresholds
-              and stays quiet whenever the line is running normally.
+              Every recommended setpoint stays at least 2% inside equipment danger thresholds and
+              remains quiet whenever the plant is running normally.
             </p>
-            <Link to="/about" className="bento-link">
-              Review safety rules &amp; evaluations &rarr;
+            <Link to="/validation#validation-lab" className="bento-link">
+              Run live safety verification &rarr;
             </Link>
           </article>
 
-          {/* 2x1 What It Needs (Easy Import) */}
           <article className="bento-tile bento-tile--2x1">
             <div>
-              <h2>Start with one historian CSV</h2>
+              <h2>Connect your first line from one historian CSV</h2>
               <p>
-                Upload a plant CSV export (up to 50,000 rows and 64 columns), plus optional SOP
-                PDFs/Markdown or a P&amp;ID drawing. CausalTwin detects equipment roles, operating
-                bands, and causal connections automatically.
+                Import a standard CSV export (up to 50,000 rows and 64 tags), plus optional SOP
+                manuals or a P&amp;ID diagram. CausalTwin detects equipment roles, safe bands, and
+                process links automatically.
               </p>
             </div>
             <div className="bento-tile__facts">
               <div className="counter-stat">
                 <span className="label-muted">Required input</span>
-                <span className="measure">CSV telemetry</span>
+                <span className="measure">Historian CSV</span>
               </div>
               <div className="counter-stat">
                 <span className="label-muted">Optional context</span>
@@ -595,12 +608,11 @@ export function LandingPage() {
             </div>
           </article>
 
-          {/* 1x1 LOTO Work Orders */}
           <article className="bento-tile">
-            <h2>LOTO-ready work orders</h2>
+            <h2>CMMS &amp; lockout-tagout exports</h2>
             <p>
-              Export CMMS JSON for SAP PM or IBM Maximo alongside Markdown lockout-tagout checklists
-              backed by exact SOP page citations.
+              Generate SAP PM and IBM Maximo JSON payloads alongside Markdown LOTO checklists backed
+              by exact SOP page numbers.
             </p>
             <Link to="/app?factory=skab_water_loop" className="bento-link">
               Inspect Cooling &amp; Water Loop &rarr;
@@ -608,43 +620,77 @@ export function LandingPage() {
           </article>
         </section>
 
-        {/* Close on clear engineering call to action */}
-        <section className="landing-close" aria-label="Open CausalTwin simulator">
+        {/* Technical Buyer FAQ Preview */}
+        <section className="landing-section" aria-label="Common engineering and deployment questions">
+          <div className="landing-section__head">
+            <div>
+              <h2>Common engineering questions</h2>
+              <p className="label-muted">
+                Straight answers on PLC safety, on-premise deployment, and pilot onboarding.
+              </p>
+            </div>
+            <Link to="/validation#faq" className="btn btn--sm">
+              Read all FAQs
+            </Link>
+          </div>
+          <div className="faq-preview-grid">
+            {FAQ_PREVIEW.map((item) => (
+              <article key={item.q} className="role-card">
+                <h3>{item.q}</h3>
+                <p className="role-card__body">{item.a}</p>
+              </article>
+            ))}
+          </div>
+        </section>
+
+        {/* Conversion Close */}
+        <section className="landing-close" aria-label="Get started with CausalTwin">
           <div className="landing-close__copy">
-            <h2>Ready to inspect the live 5-plant control room?</h2>
+            <h2>Ready to test CausalTwin on a live 5-plant facility?</h2>
             <p>
-              Trace cascades across Utilities, Cooling, Chemical Processing, Assembly, and Robotics,
-              or import your own facility CSV inside the simulator.
+              Launch the interactive simulator immediately, or schedule a two-week read-only pilot
+              with your own historian CSV and operating manuals.
             </p>
           </div>
           <div className="landing-close__actions">
             <Link to="/app" className="btn btn--primary btn--lg">
-              Open simulator
+              Launch live simulator
             </Link>
-            <Link to="/about" className="btn btn--lg">
-              Evaluations &amp; guide
+            <Link to="/contact" className="btn btn--lg">
+              Talk to an engineer
             </Link>
           </div>
         </section>
 
-        {/* Quiet 3-column footer */}
-        <footer className="site-footer" aria-label="Site index">
+        {/* Structured B2B SaaS Footer */}
+        <footer className="site-footer" aria-label="Site navigation and preferences">
           <div className="site-footer__col">
-            <h3>Control Room</h3>
-            <Link to="/app">5-Plant Enterprise Overview</Link>
+            <h3>Product</h3>
+            <Link to="/app">5-Plant Live Simulator</Link>
             <Link to="/app?factory=apex_chemical">Chemical Processing P&amp;ID</Link>
             <Link to="/app?factory=apex_robotics_cell">6-Axis Robotics Cell</Link>
             <Link to="/app?factory=skab_water_loop">Cooling &amp; Water Loop</Link>
           </div>
           <div className="site-footer__col">
-            <h3>Engineering Workflow</h3>
-            <Link to="/about">How CausalTwin works</Link>
-            <Link to="/app">Import historian CSV</Link>
+            <h3>Validation &amp; Docs</h3>
+            <Link to="/validation">How CausalTwin works</Link>
+            <Link to="/validation#validation-lab">Live Safety &amp; Stress-Test Lab</Link>
+            <Link to="/validation#faq">Technical FAQ</Link>
           </div>
           <div className="site-footer__col">
-            <h3>Verification</h3>
-            <Link to="/about#eval-lab">Live RAG &amp; Safety Lab</Link>
-            <Link to="/about#eval-lab">Monte Carlo Stress Test</Link>
+            <h3>Company &amp; Support</h3>
+            <Link to="/contact">Contact Engineering</Link>
+            <Link to="/contact">Request a 2-Week Pilot</Link>
+            <div style={{ marginTop: "var(--space-xs)" }}>
+              <button
+                type="button"
+                className="btn btn--sm"
+                aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
+                onClick={toggleTheme}
+              >
+                {theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+              </button>
+            </div>
           </div>
         </footer>
       </main>

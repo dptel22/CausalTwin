@@ -10,6 +10,7 @@ import {
   ACTIONABLE_DOMAINS,
   formatDeviationStatus,
   formatDomainLabel,
+  humanizeEngineeringCopy,
   stripMarkdownFormatting,
 } from "../lib/humanLabels";
 import { evaluateSafetyViolations } from "../lib/scmEvaluator";
@@ -247,22 +248,22 @@ export function AssetInspector({
           const minMargin = serverWhatIfResult?.min_cbf_margin ?? report?.min_cbf_margin ?? null;
           if (!assetMargin && minMargin === null) return null;
           return (
-            <div className="cbf-strip" aria-label="DT-CBF safety barrier margin">
+            <div className="cbf-strip" aria-label="Safety operating margin">
               <div className="ruled-row__top">
                 <span className={`chip ${cbfOk ? "chip--ok" : "chip--warn"}`}>
-                  {cbfOk ? "DT-CBF Certified" : "DT-CBF Warning"}
+                  {cbfOk ? "Safe operating margin" : "Near safety limit"}
                 </span>
                 <span className="label-muted measure">
                   {assetMargin
-                    ? `Headroom ${assetMargin.headroom_pct.toFixed(1)}% (h=${assetMargin.h_now.toFixed(2)})`
+                    ? `${assetMargin.headroom_pct.toFixed(1)}% headroom`
                     : minMargin !== null
-                      ? `Min barrier ${minMargin.toFixed(2)}`
+                      ? `Safety margin ${minMargin.toFixed(2)}`
                       : ""}
                 </span>
               </div>
               {assetMargin && assetMargin.slew_max > 0 && (
                 <span className="label-muted measure">
-                  Max safe slew: {assetMargin.slew_max.toFixed(2)} {asset.unit}/tick
+                  Max safe step: {assetMargin.slew_max.toFixed(2)} {asset.unit} per cycle
                 </span>
               )}
             </div>
@@ -450,7 +451,7 @@ export function AssetInspector({
           <div className="form-grid" style={{ marginTop: "var(--space-xs)" }}>
             {dispatchAction.safety_warnings.map((warn, wIdx) => (
               <div key={`warn-${wIdx}`} className="status-banner status-banner--warn">
-                <span>{stripMarkdownFormatting(warn)}</span>
+                <span>{humanizeEngineeringCopy(warn)}</span>
               </div>
             ))}
             {dispatchAction.citations.map((cit, idx) => (

@@ -16,6 +16,7 @@ export const DEFAULT_FACTORY_LABELS: Record<string, string> = {
   apex_chemical: "Chemical Processing",
   multistage_line: "Assembly & Packaging",
   apex_robotics_cell: "6-Axis Robotics Cell",
+  apex_robotics: "6-Axis Robotics Cell",
 };
 
 export function formatDomainLabel(domain: AssetSpec["domain_type"] | string): string {
@@ -74,10 +75,39 @@ export function humanizeAssetName(assetId: string | null | undefined): string {
   if (!assetId) return "Process Equipment";
   return assetId
     .replace(/_/g, " ")
-    .replace(/\bPid\b/g, "PID")
-    .replace(/\bHp\b/g, "HP")
-    .replace(/\bDc\b/g, "DC")
-    .replace(/\bRpm\b/g, "RPM")
+    .replace(/\bPid\b/gi, "PID")
+    .replace(/\bHp\b/gi, "HP")
+    .replace(/\bDc\b/gi, "DC")
+    .replace(/\bRpm\b/gi, "RPM")
+    .replace(/\bLoto\b/gi, "LOTO")
+    .trim();
+}
+
+export function humanizeEngineeringCopy(
+  raw: string,
+  factoryNames?: Record<string, string>
+): string {
+  if (!raw) return "";
+  return stripMarkdownFormatting(raw)
+    .replace(
+      /\b(apex_utilities|skab_water_loop|apex_chemical|multistage_line|apex_robotics_cell|apex_robotics)\b/g,
+      (id) =>
+        humanizeFactoryName(
+          id === "apex_robotics" ? "apex_robotics_cell" : id,
+          factoryNames
+        )
+    )
+    .replace(/Blackboard wave coordinated \d+ plants[^.]*\.?\s*/gi, "")
+    .replace(/\bDT-CBF certified\b/gi, "Safety-verified")
+    .replace(/\bDT-CBF\b/gi, "safety-margin")
+    .replace(/\bbounded SLSQP\b/gi, "safe setpoint")
+    .replace(/\bSLSQP\b/gi, "safe-setpoint")
+    .replace(/\bCausalTCN ONNX\b/gi, "anomaly monitor")
+    .replace(/\bcausal_tcn_onnx\b/gi, "anomaly monitor")
+    .replace(/\bcausal_tcn\b/gi, "automated risk monitor")
+    .replace(/Math Firewall/gi, "Safety verification")
+    .replace(/Correlation Foil/gi, "Downstream alarm trap")
+    .replace(/\s{2,}/g, " ")
     .trim();
 }
 
@@ -100,13 +130,13 @@ export function humanizeIncidentSummary(
   const headline = `Upstream issue in ${plant}: ${asset}`;
   const symptomClause =
     foilAsset && foilAsset.toLowerCase() !== asset.toLowerCase()
-      ? ` Downstream alerts such as ${foilAsset} are secondary effects of this drift.`
+      ? ` Downstream alerts on ${foilAsset} are secondary effects of this drift.`
       : "";
-  const explanation = `${asset} in ${plant} has moved outside its safe operating band (plant risk at ${riskPct}%).${symptomClause}`;
+  const explanation = `${asset} in ${plant} moved outside its safe operating band (plant risk ${riskPct}%).${symptomClause}`;
   const actionNote =
     reliefPct > 0
-      ? `Adjusting ${asset} back toward its safe setpoint is projected to cut risk by ${reliefPct}%.`
-      : `Inspect ${asset} in ${plant} to confirm safe operating limits before making manual changes.`;
+      ? `Restoring ${asset} toward its safe setpoint is projected to cut risk by ${reliefPct}%.`
+      : `Inspect ${asset} in ${plant} to confirm safe operating limits before making manual adjustments.`;
 
   return { headline, explanation, actionNote };
 }
@@ -123,12 +153,7 @@ export function humanizeBlackboardNote(
     ? humanizeFactoryName(msg.target_factory_id, factoryNames)
     : null;
   const route = to ? `${from} -> ${to}` : from;
-  const clean = stripMarkdownFormatting(msg.detail)
-    .replace(/\b(apex_utilities|skab_water_loop|apex_chemical|multistage_line|apex_robotics_cell)\b/g, (id) =>
-      humanizeFactoryName(id, factoryNames)
-    )
-    .replace(/DT-CBF/g, "safety-margin")
-    .replace(/SLSQP/g, "safe-target");
+  const clean = humanizeEngineeringCopy(msg.detail, factoryNames);
   return { route, detail: clean };
 }
 
@@ -136,13 +161,20 @@ export function humanizeFixSummary(
   raw: string,
   factoryNames?: Record<string, string>
 ): string {
-  return stripMarkdownFormatting(raw)
-    .replace(/\b(apex_utilities|skab_water_loop|apex_chemical|multistage_line|apex_robotics_cell)\b/g, (id) =>
-      humanizeFactoryName(id, factoryNames)
-    )
-    .replace(/Blackboard wave coordinated \d+ plants[^.]*\.?\s*/gi, "")
-    .replace(/DT-CBF certified[^.]*\.?\s*/gi, "Verified within safe equipment limits. ")
-    .replace(/bounded SLSQP/gi, "safe setpoint")
-    .replace(/\s{2,}/g, " ")
-    .trim();
+  return humanizeEngineeringCopy(raw, factoryNames);
+}
+
+export function humanizeLotoAssetList(
+  awaitingLoto: Record<string, string[]> | undefined,
+  factoryNames?: Record<string, string>
+): string[] {
+  if (!awaitingLoto) return [];
+  const items: string[] = [];
+  for (const [fid, assets] of Object.entries(awaitingLoto)) {
+    const plant = humanizeFactoryName(fid, factoryNames);
+    for (const assetId of assets) {
+      items.push(`${humanizeAssetName(assetId)} (${plant})`);
+    }
+  }
+  return items;
 }

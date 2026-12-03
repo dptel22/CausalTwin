@@ -10,11 +10,12 @@ CausalTwin isolates upstream drivers from downstream symptoms using time-lagged 
 
 ```mermaid
 flowchart TB
-    subgraph FE["Client Layer (frontend/ — Hallmark Rim: night 2D Control Room)"]
-        LAND["/ Landing Page<br/>Correlation vs. Causation Visual Hook"]
-        PID["/app Enterprise Map & 2D P&ID Control Room<br/>SVG + dagre + Live Demo Stage Bar + TCN Chips"]
-        TERM["Inspector & Copilot Dock<br/>Levers + Live RAG/Safety Audit + Export WO"]
-        EVAL_UI["/about Live AI Evaluation Page<br/>Hydrated via GET /api/eval/summary"]
+    subgraph FE["Client Layer (frontend/ — B2B Industrial SaaS, Hallmark Rim: night)"]
+        LAND["/ Overview Landing Page<br/>Interactive Animated Mini-P&amp;ID + 5-Plant Quick-Launch"]
+        PID["/app Control Room Simulator<br/>Nested Plant Sidebar + 2D P&amp;ID / Lazy 3D Twin / Table"]
+        TERM["Operator Inspector &amp; Assistant<br/>Controls, Root-Cause Actions, SOP Q&amp;A, CMMS Export"]
+        VAL_UI["/validation Validation &amp; FAQ<br/>Live SOP/Safety Check, Stress-Test Runner, FAQ &amp; Benchmarks"]
+        CONT_UI["/contact Plant Pilot &amp; Integration<br/>B2B Engineering Inquiry Form &amp; Pilot Scope"]
     end
 
     subgraph API["FastAPI Gateway (backend/main.py — --workers 1)"]
@@ -71,21 +72,30 @@ flowchart TB
 | **M3 — Hybrid RAG & LangGraph** | Page-aware `pypdf`/Markdown ingestion, `BM25` + `FastEmbed`/TF-IDF RRF + Cross-Encoder reranking, `LangGraph Send()` dispatch | **Complete** | [backend/rag/hybrid_rag.py](backend/rag/hybrid_rag.py), [backend/agent/workflow.py](backend/agent/workflow.py) |
 | **M4 — FastAPI, Eval & Docker** | Session-isolated API (`X-Session-ID` `TTLCache`), SSE tick stream, `/api/what-if`, deterministic eval harness, non-root `Dockerfile` | **Complete** | [backend/main.py](backend/main.py), [backend/eval/harness.py](backend/eval/harness.py), [Dockerfile](Dockerfile) |
 | **M4B — Meta Llama API & Hardening** | SSE `?session_id=`, CSV `?preview=true` + `50k/64` caps, `DELETE`, pre-baked `FastEmbed`, `Llama-4-Maverick` P&ID vision, firewalled Copilot, CMMS export, `/api/eval/summary` | **Complete** | [backend/llm/](backend/llm/), [backend/export/work_order.py](backend/export/work_order.py), [backend/main.py](backend/main.py) |
-| **M5 — 2D Hallmark P&ID UI** | React + TypeScript 3-route app (`/`, `/app`, `/about`), SVG + `dagre` P&ID schematic, `<0.2 ms` target sliders, Inspector & Copilot Dock, Import & WO modals | **Complete** | [frontend/](frontend/) ([ARCHITECTURE.md](docs/ARCHITECTURE.md) §4) |
+| **M5 — 2D Hallmark P&ID UI** | React + TypeScript app, SVG + `dagre` P&ID schematic, `<0.2 ms` target sliders, Inspector & Assistant Dock, Import & WO modals | **Complete** | [frontend/](frontend/) ([ARCHITECTURE.md](docs/ARCHITECTURE.md) §4) |
 | **M5B — `CausalTCN` & 6-Layer Eval** | Channel-independent ONNX `CausalTCN` (35 `SKAB` files, RTX 4050) + SFT dataset & Colab notebook + 6-layer evaluation scorecard (`scripts/run_eval_harness.py`) | **Complete** *(Colab T4 QLoRA weights optional)* | [scripts/train_causal_tcn.py](scripts/train_causal_tcn.py), [backend/ml/causal_tcn_infer.py](backend/ml/causal_tcn_infer.py), [artifacts/eval_scorecard.json](artifacts/eval_scorecard.json) |
-| **v3.2 — Enterprise Multi-Factory Twin** | 4-factory connected enterprise DAG (`apex_industrial_corp`: Utilities -> Coating Line -> Curing/SKAB -> Chemical Reactor), tie-line cascades, 3-pane Obsidian Dark Mode Control Room | **Complete** | [backend/causal/enterprise_scm.py](backend/causal/enterprise_scm.py), [backend/ingestion/enterprise_loader.py](backend/ingestion/enterprise_loader.py), [frontend/src/components/EnterpriseTopologyCanvas.tsx](frontend/src/components/EnterpriseTopologyCanvas.tsx) |
-| **v3.3 — Live Monitor, Chaos & RAG Proofs** | Continuous live `CausalTCN` ONNX + AR(1) enterprise stream, hidden-ground-truth random chaos testbed, foil vs. causal live remediation, external `/ingest`, live RAG/Firewall audit UI | **Complete** | [backend/ingestion/live_signal.py](backend/ingestion/live_signal.py), [frontend/src/components/LiveDemoStageBar.tsx](frontend/src/components/LiveDemoStageBar.tsx), [tests/test_live_monitor_and_chaos.py](tests/test_live_monitor_and_chaos.py) |
-| **M6 — Packaging & Demo** | Single-container FastAPI SPA serving (`frontend/dist`), live E2E probe, 5-section SNH'26 deck | **In Progress** *(SPA serving & probe verified; pitch deck pending)* | See [docs/ROADMAP.md](docs/ROADMAP.md) & [docs/SUBMISSION_DECK_GUIDE.md](docs/SUBMISSION_DECK_GUIDE.md) |
+| **v3.2–v3.3 — Enterprise & Live Monitor** | Multi-factory connected enterprise DAG (`apex_industrial_corp`), continuous `CausalTCN` + AR(1) live stream, chaos testbed, foil vs. causal fixes, external `/ingest` | **Complete** | [backend/causal/enterprise_scm.py](backend/causal/enterprise_scm.py), [backend/ingestion/live_signal.py](backend/ingestion/live_signal.py), [frontend/src/components/EnterpriseTopologyCanvas.tsx](frontend/src/components/EnterpriseTopologyCanvas.tsx) |
+| **v4.0 — 5-Plant Robotics, DT-CBF, Lazy 3D & Harness** | Added 5th unit (`apex_robotics_cell`, 7 tie-lines), DT-CBF safety barrier margins across Python & Node, lazy-loaded `three-vendor` 3D Twin (`FactoryTwin3D.tsx`), permanent verification playbooks (`docs/verification/`) & 7-gate `scripts/verify_all.mjs` | **Complete** | [server/causalEngine.ts](server/causalEngine.ts), [frontend/src/components/FactoryTwin3D.tsx](frontend/src/components/FactoryTwin3D.tsx), [scripts/verify_all.mjs](scripts/verify_all.mjs) |
+| **v4.1 — Human-First SaaS UX, 2D Flow Transitions & WebGL Disposal** | 4-route B2B SaaS navigation (`/`, `/app`, `/validation`, `/contact`, `/about` redirect), decluttered single-purpose `/app` control room (nested `Plant Overview` sidebar + collapsible `Simulation Tools`, nominal-silent alert/LOTO strip, unified bottom canvas toolbar), upgraded 2D SVG flow/port CSS transitions (`EnterpriseTopologyCanvas`, `PidCausalSchematic`), plain-English `humanLabels.ts` translator, and exhaustive deduplicated WebGL `.dispose()` cleanup (`threeDispose.ts`) | **Complete** | [frontend/src/lib/threeDispose.ts](frontend/src/lib/threeDispose.ts), [frontend/src/lib/humanLabels.ts](frontend/src/lib/humanLabels.ts), [frontend/src/pages/ContactPage.tsx](frontend/src/pages/ContactPage.tsx), [frontend/src/pages/AboutEvalPage.tsx](frontend/src/pages/AboutEvalPage.tsx) |
+| **M6 — Packaging & Demo** | Single-container SPA serving (`frontend/dist`), live E2E probe, 5-section SNH'26 deck | **In Progress** *(SPA serving, 7-gate harness & Chromium E2E verified; pitch deck pending)* | See [docs/ROADMAP.md](docs/ROADMAP.md) & [docs/SUBMISSION_DECK_GUIDE.md](docs/SUBMISSION_DECK_GUIDE.md) |
 
 ---
 
-## Measured Verification Scorecard (`v3.3`)
+## Measured Verification Scorecard (`v4.1`)
 
-Every value below comes directly from running `pytest -v`, `vitest`, and `python -m scripts.run_eval_harness` under deterministic offline verification:
+Every value below comes directly from observed runs of `npm run verify:live`, `pytest -v`, `vitest`, and `python -m scripts.run_eval_harness`:
 
-- **Backend Unit & Integration Tests (`.\.venv\Scripts\python.exe -m pytest -v`):** **`45 / 45` passed** in `11.09s` across 10 test modules (including `test_enterprise_engine.py`, `test_enterprise_api.py`, `test_live_monitor_and_chaos.py`, `test_causal_tcn.py`, `test_llm_firewall.py`, `test_m4b_api.py`, `test_m5b_eval.py`).
-- **Frontend Verification (`npx tsc --noEmit`, `npm test -- --run`, `npm run build`):** `0` TypeScript errors, **`25 / 25` Vitest tests passed** across 4 test files, and clean Vite production bundle built to `frontend/dist/`.
-- **Evaluation Harness (`.\.venv\Scripts\python.exe -m scripts.run_eval_harness`):**
+- **Master Automated Harness (`npm run verify:live`):** **`7 / 7` gates passed** (`0` failures):
+  1. Python Static & Contract Parity (`scripts/verify_python_parity.py`): `50` files compiled, `0` warnings, `0` errors.
+  2. CSS Token, Security & Copy Hygiene: `0` issues (`77` CSS custom properties verified, XSS/secret hygiene clean).
+  3. Dual TypeScript Lint (`npm run lint`): `tsconfig.json` + `frontend/tsconfig.json` clean (`0` errors).
+  4. Node Server Math, DT-CBF & API Tests (`server/causal.test.ts`): **`6 / 6` passed**.
+  5. Frontend Vitest Suite (`frontend/vite.config.ts`): **`28 / 28` passed** across 5 test files (`scmEvaluator.test.ts`, `client.test.ts`, `dagLayout.test.ts`, `uiHelpers.test.ts`, `components.test.tsx`).
+  6. Production Build & Three.js Lazy-Split Audit: Clean Vite build with `three-vendor` isolated & lazy-loaded (`0` Three.js bytes on `/` or 2D `/app`).
+  7. Live HTTP/API Contract & Isolation Smoke (`http://localhost:3000`): All v4.0+ REST, DT-CBF, chaos/LOTO, stress-test validation, path-traversal, and session isolation checks passed.
+- **Headless Chromium Visual & Lifecycle Verification (`playwright-cli` at `1440×900`):** Verified `/` (Dark), `/app` Plant Overview (Dark & Light), `/app?factory=apex_chemical` 2D P&ID + Actions tab + 3D Twin lazy mount/unmount disposal, `/validation`, and `/contact` with **`0` console errors and `0` warnings**.
+- **Python Backend Pytest Suite (`.venv` on Python 3.12):** **`45 / 45` passed** in `11.09s` across 10 test modules (`test_enterprise_engine.py`, `test_enterprise_api.py`, `test_live_monitor_and_chaos.py`, `test_causal_tcn.py`, `test_llm_firewall.py`, `test_m4b_api.py`, `test_m5b_eval.py`).
+- **Evaluation Harness (`python -m scripts.run_eval_harness`):**
   - `schema_pass_rate`: **`1.00`** (`100%` Pydantic v2 serialization validity)
   - `mean_root_cause_recall`: **`1.00`** (`100%` across fault & healthy negative controls)
   - `mean_latency_ms`: **`86.49 ms`** (`process_rss_mb: 386.47 MB`)

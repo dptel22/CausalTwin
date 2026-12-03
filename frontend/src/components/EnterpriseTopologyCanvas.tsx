@@ -22,8 +22,8 @@ export interface EnterpriseTopologyCanvasProps {
   onDrillDownFactory: (factoryId: string) => void;
 }
 
-const CARD_W = 304;
-const CARD_H = 152;
+const CARD_W = 290;
+const CARD_H = 204;
 
 function clampZoom(z: number): number {
   return Math.min(2.5, Math.max(0.15, z));
@@ -36,6 +36,25 @@ function buildPath(points: Array<{ x: number; y: number }>): string {
     .join(" ");
 }
 
+function getLongestSegmentMidpoint(points: Array<{ x: number; y: number }>): { x: number; y: number } {
+  if (points.length === 0) return { x: 0, y: 0 };
+  if (points.length === 1) return points[0];
+  let bestIdx = 0;
+  let bestLen = -1;
+  for (let i = 0; i < points.length - 1; i++) {
+    const dx = points[i + 1].x - points[i].x;
+    const dy = points[i + 1].y - points[i].y;
+    const len = Math.hypot(dx, dy);
+    if (len > bestLen) {
+      bestLen = len;
+      bestIdx = i;
+    }
+  }
+  const a = points[bestIdx];
+  const b = points[bestIdx + 1];
+  return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+}
+
 export function EnterpriseTopologyCanvas({
   enterprise,
   manifests,
@@ -46,7 +65,6 @@ export function EnterpriseTopologyCanvas({
   predictedRisks,
   linkDeltas,
   hasInterventions,
-  tcnScores,
   onDrillDownFactory,
 }: EnterpriseTopologyCanvasProps) {
   const wrapRef = useRef<HTMLDivElement | null>(null);
@@ -67,7 +85,7 @@ export function EnterpriseTopologyCanvas({
 
   const layout = useMemo(() => {
     const g = new dagre.graphlib.Graph();
-    g.setGraph({ rankdir: "LR", nodesep: 48, ranksep: 120, marginx: 36, marginy: 36 });
+    g.setGraph({ rankdir: "LR", nodesep: 42, ranksep: 132, marginx: 24, marginy: 24 });
     g.setDefaultEdgeLabel(() => ({}));
 
     for (const fid of enterprise.factory_ids) {
@@ -106,8 +124,8 @@ export function EnterpriseTopologyCanvas({
 
     const graphDim = g.graph() as { width?: number; height?: number } | undefined;
     return {
-      width: Math.max(720, Math.round(graphDim?.width ?? 900)),
-      height: Math.max(420, Math.round(graphDim?.height ?? 520)),
+      width: Math.max(820, Math.round(graphDim?.width ?? 1040)),
+      height: Math.max(480, Math.round(graphDim?.height ?? 620)),
       nodes,
       edges,
     };
@@ -154,22 +172,26 @@ export function EnterpriseTopologyCanvas({
   const fitToViewport = useCallback(() => {
     const rect = wrapRef.current?.getBoundingClientRect();
     const w = rect && rect.width > 0 ? rect.width : 960;
-    const h = rect && rect.height > 0 ? rect.height : 540;
-    const pad = 48;
+    const h = rect && rect.height > 0 ? rect.height : 580;
+    const padX = 24;
+    const padTop = 20;
+    const padBottom = 64;
+    const availW = Math.max(200, w - padX * 2);
+    const availH = Math.max(200, h - padTop - padBottom);
     const fitZoom = clampZoom(
-      Math.min(1, (w - pad * 2) / Math.max(1, layout.width), (h - pad * 2) / Math.max(1, layout.height))
+      Math.min(1, availW / Math.max(1, layout.width), availH / Math.max(1, layout.height))
     );
     setZoom(fitZoom);
     setPan({
       x: Math.round((w - layout.width * fitZoom) / 2),
-      y: Math.round((h - layout.height * fitZoom) / 2),
+      y: Math.round(padTop + (availH - layout.height * fitZoom) / 2),
     });
   }, [layout.height, layout.width]);
 
   const reset100 = useCallback(() => {
     const rect = wrapRef.current?.getBoundingClientRect();
     const w = rect && rect.width > 0 ? rect.width : 960;
-    const h = rect && rect.height > 0 ? rect.height : 540;
+    const h = rect && rect.height > 0 ? rect.height : 580;
     setZoom(1);
     setPan({
       x: Math.round((w - layout.width) / 2),
@@ -208,7 +230,7 @@ export function EnterpriseTopologyCanvas({
   }, [zoomAtPoint]);
 
   return (
-    <section className="schematic-stage-shell" aria-label="Enterprise topology overview">
+    <section className="schematic-stage-shell" aria-label="Plant topology overview">
       <div
         ref={wrapRef}
         className="schematic-stage-wrap"
@@ -293,7 +315,9 @@ export function EnterpriseTopologyCanvas({
 
             {layout.edges.map(({ link, points }, idx) => {
               const d = buildPath(points);
-              const mid = points[Math.floor(points.length / 2)] ?? { x: 0, y: 0 };
+              const mid = getLongestSegmentMidpoint(points);
+              const startPt = points[0];
+              const endPt = points[points.length - 1];
               const delta = linkDeltas[link.link_id] ?? 0;
               const isRippling = hasInterventions && Math.abs(delta) >= 0.05;
               const srcRisk = predictedRisks[link.source_factory_id] ?? 0;
@@ -325,37 +349,55 @@ export function EnterpriseTopologyCanvas({
                 .filter(Boolean)
                 .join(" ");
 
+              const portCls = [
+                "pid-port",
+                isRippling
+                  ? "pid-port--ripple"
+                  : isCascade
+                    ? "pid-port--fault"
+                    : "pid-port--causal",
+                isDimmed ? "pid-edge--dimmed" : "",
+              ]
+                .filter(Boolean)
+                .join(" ");
+
               const marker = isRippling
                 ? "url(#ent-arrow-causal)"
                 : isCascade
                   ? "url(#ent-arrow-fault)"
                   : "url(#ent-arrow-causal)";
 
-              const yShift = (idx % 2 === 0 ? -1 : 1) * 12;
+              const labelText = `${link.label} (+${lagRaw})${
+                isRippling ? ` ${delta >= 0 ? "+" : ""}${delta.toFixed(1)}` : ""
+              }`;
+              const pillW = Math.max(132, Math.round(labelText.length * 6.8 + 20));
+              const yShift = (idx % 2 === 0 ? -1 : 1) * 14;
 
               return (
                 <g key={link.link_id} data-lag={lagBucket}>
                   <path d={d} className={baseCls} markerEnd={marker} />
                   <path d={d} className={flowCls} />
+                  {startPt && <circle cx={startPt.x} cy={startPt.y} r="4.5" className={portCls} />}
+                  {endPt && <circle cx={endPt.x} cy={endPt.y} r="4.5" className={portCls} />}
                   <g
                     transform={`translate(${mid.x}, ${mid.y + yShift})`}
                     className={isDimmed ? "pid-edge--dimmed" : undefined}
                   >
                     <rect
-                      x="-84"
+                      x={-pillW / 2}
                       y="-10"
-                      width="168"
-                      height="18"
+                      width={pillW}
+                      height="20"
+                      rx="4"
                       className={`pid-lag-bg ${isCascade && !isRippling ? "pid-lag-bg--fault" : ""}`}
                     />
                     <text
                       x="0"
-                      y="3"
+                      y="3.5"
                       textAnchor="middle"
                       className={`pid-lag-text ${isCascade && !isRippling ? "pid-lag-text--fault" : ""}`}
                     >
-                      {link.label} (+{lagRaw})
-                      {isRippling ? ` ${delta >= 0 ? "+" : ""}${delta.toFixed(1)}` : ""}
+                      {labelText}
                     </text>
                   </g>
                 </g>
@@ -378,7 +420,6 @@ export function EnterpriseTopologyCanvas({
               const riskDelta = liveRisk - baseRisk;
               const isRootFactory = enterpriseReport?.primary_root_factory_id === fid;
               const isFaulted = liveRisk >= 0.2;
-              const tcnScore = tcnScores?.[fid];
 
               const topAssets = (man?.assets ?? [])
                 .filter((a) => a.id !== man?.target_metric)
@@ -393,23 +434,20 @@ export function EnterpriseTopologyCanvas({
                     left: `${node.x}px`,
                     top: `${node.y}px`,
                     width: `${node.width}px`,
-                    height: `${node.height}px`,
+                    minHeight: `${node.height}px`,
                   }}
                   onMouseEnter={() => setHoveredFactoryId(fid)}
                   onMouseLeave={() => setHoveredFactoryId((cur) => (cur === fid ? null : cur))}
                   onDoubleClick={() => onDrillDownFactory(fid)}
                 >
                   <div className="topology-card__head">
-                    <div>
+                    <div className="topology-card__titles">
                       <div className="topology-card__role">{sum?.role || fid}</div>
-                      <div className="topology-card__name">{man?.factory_name ?? fid}</div>
+                      <div className="topology-card__name" title={man?.factory_name ?? fid}>
+                        {man?.factory_name ?? fid}
+                      </div>
                     </div>
                     <div className="topology-card__chips">
-                      {tcnScore !== undefined && (
-                        <span className={`chip ${tcnScore >= 0.55 ? "chip--warn" : "chip--cool"} measure`}>
-                          TCN: {(tcnScore * 100).toFixed(0)}%
-                        </span>
-                      )}
                       <span className={`chip ${isFaulted ? "chip--accent" : "chip--cool"} measure`}>
                         {(liveRisk * 100).toFixed(0)}% risk
                       </span>
@@ -445,7 +483,7 @@ export function EnterpriseTopologyCanvas({
                       {isRootFactory
                         ? "Primary root driver"
                         : rep?.root_causes.length
-                          ? `${rep.root_causes.length} upstream driver(s)`
+                          ? `${rep.root_causes.length} active driver(s)`
                           : "Nominal"}
                     </span>
                     <button
@@ -463,57 +501,59 @@ export function EnterpriseTopologyCanvas({
         </div>
       </div>
 
-      <div className="flow-legend hud-glass" aria-label="Tie-line lag flow legend">
-        <span className="flow-legend__item measure">
-          <svg className="flow-legend__line" viewBox="0 0 24 6" aria-hidden="true">
-            <line x1="0" y1="3" x2="24" y2="3" className="pid-edge-flow pid-edge-flow--causal pid-edge-flow--lag-0" />
-          </svg>
-          +0 step
-        </span>
-        <span className="flow-legend__item measure">
-          <svg className="flow-legend__line" viewBox="0 0 24 6" aria-hidden="true">
-            <line x1="0" y1="3" x2="24" y2="3" className="pid-edge-flow pid-edge-flow--causal pid-edge-flow--lag-1" />
-          </svg>
-          +1 step
-        </span>
-        <span className="flow-legend__item measure">
-          <svg className="flow-legend__line" viewBox="0 0 24 6" aria-hidden="true">
-            <line x1="0" y1="3" x2="24" y2="3" className="pid-edge-flow pid-edge-flow--causal pid-edge-flow--lag-2" />
-          </svg>
-          +2 step
-        </span>
-        <span className="flow-legend__item">
-          <span className="legend-swatch legend-swatch--fault" />
-          Active cascade
-        </span>
-      </div>
+      <div className="canvas-bottom-bar" role="toolbar" aria-label="Plant topology controls">
+        <div className="flow-legend hud-glass" aria-label="Tie-line flow legend">
+          <span className="flow-legend__item measure">
+            <svg className="flow-legend__line" viewBox="0 0 24 6" aria-hidden="true">
+              <line x1="0" y1="3" x2="24" y2="3" className="pid-edge-flow pid-edge-flow--causal pid-edge-flow--lag-0" />
+            </svg>
+            +0 step
+          </span>
+          <span className="flow-legend__item measure">
+            <svg className="flow-legend__line" viewBox="0 0 24 6" aria-hidden="true">
+              <line x1="0" y1="3" x2="24" y2="3" className="pid-edge-flow pid-edge-flow--causal pid-edge-flow--lag-1" />
+            </svg>
+            +1 step
+          </span>
+          <span className="flow-legend__item measure">
+            <svg className="flow-legend__line" viewBox="0 0 24 6" aria-hidden="true">
+              <line x1="0" y1="3" x2="24" y2="3" className="pid-edge-flow pid-edge-flow--causal pid-edge-flow--lag-2" />
+            </svg>
+            +2 step
+          </span>
+          <span className="flow-legend__item">
+            <span className="legend-swatch legend-swatch--fault" />
+            Active fault path
+          </span>
+        </div>
 
-      <div className="hud-zoom-controls hud-glass" role="group" aria-label="Zoom controls">
-        <button
-          type="button"
-          className="btn btn--sm"
-          aria-label="Zoom out topology"
-          onClick={() => setZoom((z) => clampZoom(z - 0.15))}
-        >
-          -
-        </button>
-        <span className="label-muted measure" style={{ paddingInline: "6px" }}>
-          {Math.round(zoom * 100)}%
-        </span>
-        <button
-          type="button"
-          className="btn btn--sm"
-          aria-label="Zoom in topology"
-          onClick={() => setZoom((z) => clampZoom(z + 0.15))}
-        >
-          +
-        </button>
-        <button type="button" className="btn btn--sm" onClick={fitToViewport}>
-          Fit All
-        </button>
-        <button type="button" className="btn btn--sm" onClick={reset100}>
-          100%
-        </button>
+        <div className="hud-zoom-controls hud-glass" role="group" aria-label="Zoom controls">
+          <button
+            type="button"
+            className="btn btn--sm"
+            aria-label="Zoom out topology"
+            onClick={() => setZoom((z) => clampZoom(z - 0.15))}
+          >
+            -
+          </button>
+          <span className="label-muted measure" style={{ paddingInline: "6px" }}>
+            {Math.round(zoom * 100)}%
+          </span>
+          <button
+            type="button"
+            className="btn btn--sm"
+            aria-label="Zoom in topology"
+            onClick={() => setZoom((z) => clampZoom(z + 0.15))}
+          >
+            +
+          </button>
+          <button type="button" className="btn btn--sm" onClick={fitToViewport}>
+            Fit All
+          </button>
+          <button type="button" className="btn btn--sm" onClick={reset100}>
+            100%
+          </button>
+        </div>
       </div>
     </section>
   );

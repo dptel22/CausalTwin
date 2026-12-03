@@ -14,7 +14,7 @@ import {
 import { evaluateScmSnapshot } from "../lib/scmEvaluator";
 import { IsaGlyph } from "./IsaGlyph";
 
-export type SchematicViewMode = "schematic" | "table";
+export type SchematicViewMode = "schematic" | "3d" | "table";
 
 export interface PidCausalSchematicProps {
   manifest: FactoryManifest;
@@ -28,6 +28,7 @@ export interface PidCausalSchematicProps {
   onResetIntervention: (assetId: string) => void;
   focusNodeRequest?: { assetId: string; seq: number } | null;
   viewMode?: SchematicViewMode;
+  onChangeViewMode?: (mode: SchematicViewMode) => void;
   analyzing?: boolean;
   outgoingLinks?: InterSystemLink[];
   linkDeltas?: Record<string, number>;
@@ -69,6 +70,7 @@ export function PidCausalSchematic({
   onResetIntervention,
   focusNodeRequest = null,
   viewMode = "schematic",
+  onChangeViewMode,
   analyzing = false,
   outgoingLinks = [],
   linkDeltas = {},
@@ -143,9 +145,9 @@ export function PidCausalSchematic({
 
   const fitToViewport = useCallback(() => {
     const box = getViewportBox(stageWrapRef.current);
-    const padX = 48;
-    const padTop = 40;
-    const padBottom = 80;
+    const padX = 20;
+    const padTop = 44;
+    const padBottom = 60;
     const availW = Math.max(200, box.width - padX * 2);
     const availH = Math.max(180, box.height - padTop - padBottom);
     const fitZoom = clampZoom(
@@ -299,7 +301,14 @@ export function PidCausalSchematic({
       }
     }
     return active;
-  }, [interventions, predictedStateOverride, manifest.assets, tick?.values, report?.scm_snapshot.factual_values, predictedState]);
+  }, [
+    interventions,
+    predictedStateOverride,
+    manifest.assets,
+    tick?.values,
+    report?.scm_snapshot.factual_values,
+    predictedState,
+  ]);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
@@ -367,6 +376,36 @@ export function PidCausalSchematic({
     onChangeIntervention(node.id, nextVal);
     onCommitWhatIf(nextInterventions);
   };
+
+  const renderViewSwitcher = () =>
+    onChangeViewMode ? (
+      <div className="segmented hud-glass" role="group" aria-label="View mode">
+        <button
+          type="button"
+          className="segmented__btn"
+          aria-pressed={viewMode === "schematic"}
+          onClick={() => onChangeViewMode("schematic")}
+        >
+          2D P&amp;ID
+        </button>
+        <button
+          type="button"
+          className="segmented__btn"
+          aria-pressed={viewMode === "3d"}
+          onClick={() => onChangeViewMode("3d")}
+        >
+          3D Twin
+        </button>
+        <button
+          type="button"
+          className="segmented__btn"
+          aria-pressed={viewMode === "table"}
+          onClick={() => onChangeViewMode("table")}
+        >
+          Table
+        </button>
+      </div>
+    ) : null;
 
   return (
     <section className="schematic-stage-shell" aria-label="Interactive process schematic">
@@ -439,6 +478,8 @@ export function PidCausalSchematic({
                   const d = buildPath(edge.points);
                   const mid =
                     edge.points[Math.floor(edge.points.length / 2)] ?? { x: 0, y: 0 };
+                  const startPt = edge.points[0];
+                  const endPt = edge.points[edge.points.length - 1];
                   const isCausal = edge.causalEdge?.status === "VERIFIED_CAUSAL";
                   const isAmbiguous = edge.causalEdge?.status === "AMBIGUOUS_MEC";
                   const isFaultWave =
@@ -478,6 +519,20 @@ export function PidCausalSchematic({
                     .filter(Boolean)
                     .join(" ");
 
+                  const portClass = [
+                    "pid-port",
+                    isRippling
+                      ? "pid-port--ripple"
+                      : isFaultWave
+                        ? "pid-port--fault"
+                        : isCausal || isAmbiguous
+                          ? "pid-port--causal"
+                          : "",
+                    isDimmed ? "pid-edge--dimmed" : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" ");
+
                   const markerId = isRippling
                     ? "url(#pid-arrow-causal)"
                     : isFaultWave
@@ -490,6 +545,8 @@ export function PidCausalSchematic({
                     <g key={edge.key} data-lag={lagBucket}>
                       <path d={d} className={baseClass} markerEnd={markerId} />
                       <path d={d} className={flowClass} />
+                      {startPt && <circle cx={startPt.x} cy={startPt.y} r="4" className={portClass} />}
+                      {endPt && <circle cx={endPt.x} cy={endPt.y} r="4" className={portClass} />}
                       {edge.causalEdge && (
                         <g
                           transform={`translate(${mid.x}, ${mid.y})`}
@@ -500,6 +557,7 @@ export function PidCausalSchematic({
                             y="-10"
                             width="52"
                             height="18"
+                            rx="3"
                             className={`pid-lag-bg ${isFaultWave && !isRippling ? "pid-lag-bg--fault" : ""}`}
                           />
                           <text
@@ -619,7 +677,7 @@ export function PidCausalSchematic({
                       {showRippleBadge && (
                         <span
                           className={`ripple-badge measure ${isTweaked ? "ripple-badge--source" : ""}`}
-                          title={isTweaked ? "Intervened setpoint" : "Predicted downstream change"}
+                          title={isTweaked ? "Adjusted setpoint" : "Predicted downstream change"}
                         >
                           {deltaVal >= 0 ? "+" : ""}
                           {deltaVal.toFixed(asset.bounds.max <= 2 ? 2 : 1)} {asset.unit}
@@ -762,119 +820,130 @@ export function PidCausalSchematic({
             </div>
           </div>
 
-          <div className="flow-legend hud-glass" aria-label="Causal flow lag legend">
-            <span className="flow-legend__item measure">
-              <svg className="flow-legend__line" viewBox="0 0 24 6" aria-hidden="true">
-                <line x1="0" y1="3" x2="24" y2="3" className="pid-edge-flow pid-edge-flow--causal pid-edge-flow--lag-0" />
-              </svg>
-              +0 step
-            </span>
-            <span className="flow-legend__item measure">
-              <svg className="flow-legend__line" viewBox="0 0 24 6" aria-hidden="true">
-                <line x1="0" y1="3" x2="24" y2="3" className="pid-edge-flow pid-edge-flow--causal pid-edge-flow--lag-1" />
-              </svg>
-              +1 step
-            </span>
-            <span className="flow-legend__item measure">
-              <svg className="flow-legend__line" viewBox="0 0 24 6" aria-hidden="true">
-                <line x1="0" y1="3" x2="24" y2="3" className="pid-edge-flow pid-edge-flow--causal pid-edge-flow--lag-2" />
-              </svg>
-              +2 step
-            </span>
-            <span className="flow-legend__item">
-              <span className="legend-swatch legend-swatch--fault" />
-              Fault wave
-            </span>
-          </div>
+          <div className="canvas-bottom-bar" role="toolbar" aria-label="Schematic view and zoom controls">
+            <div className="flow-legend hud-glass" aria-label="Data flow legend">
+              <span className="flow-legend__item measure">
+                <svg className="flow-legend__line" viewBox="0 0 20 6" aria-hidden="true">
+                  <line x1="0" y1="3" x2="20" y2="3" className="pid-edge-flow pid-edge-flow--causal pid-edge-flow--lag-0" />
+                </svg>
+                +0
+              </span>
+              <span className="flow-legend__item measure">
+                <svg className="flow-legend__line" viewBox="0 0 20 6" aria-hidden="true">
+                  <line x1="0" y1="3" x2="20" y2="3" className="pid-edge-flow pid-edge-flow--causal pid-edge-flow--lag-1" />
+                </svg>
+                +1
+              </span>
+              <span className="flow-legend__item measure">
+                <svg className="flow-legend__line" viewBox="0 0 20 6" aria-hidden="true">
+                  <line x1="0" y1="3" x2="20" y2="3" className="pid-edge-flow pid-edge-flow--causal pid-edge-flow--lag-2" />
+                </svg>
+                +2
+              </span>
+              <span className="flow-legend__item">
+                <span className="legend-swatch legend-swatch--fault" />
+                Fault
+              </span>
+            </div>
 
-          <div className="hud-zoom-controls hud-glass" role="group" aria-label="Zoom controls">
-            {analyzing && <span className="chip chip--cool">Updating</span>}
-            <button
-              type="button"
-              className="btn btn--sm"
-              aria-label="Zoom out schematic"
-              onClick={() => setZoom((z) => clampZoom(z - 0.15))}
-            >
-              -
-            </button>
-            <span className="label-muted measure" style={{ paddingInline: "6px" }}>
-              {Math.round(zoom * 100)}%
-            </span>
-            <button
-              type="button"
-              className="btn btn--sm"
-              aria-label="Zoom in schematic"
-              onClick={() => setZoom((z) => clampZoom(z + 0.15))}
-            >
-              +
-            </button>
-            <button type="button" className="btn btn--sm" onClick={fitToViewport}>
-              Fit All
-            </button>
-            <button type="button" className="btn btn--sm" onClick={resetZoom100}>
-              100%
-            </button>
+            {renderViewSwitcher()}
+
+            <div className="hud-zoom-controls hud-glass" role="group" aria-label="Zoom controls">
+              {analyzing && <span className="chip chip--cool">Updating</span>}
+              <button
+                type="button"
+                className="btn btn--sm"
+                aria-label="Zoom out schematic"
+                onClick={() => setZoom((z) => clampZoom(z - 0.15))}
+              >
+                -
+              </button>
+              <span className="label-muted measure" style={{ paddingInline: "6px" }}>
+                {Math.round(zoom * 100)}%
+              </span>
+              <button
+                type="button"
+                className="btn btn--sm"
+                aria-label="Zoom in schematic"
+                onClick={() => setZoom((z) => clampZoom(z + 0.15))}
+              >
+                +
+              </button>
+              <button type="button" className="btn btn--sm" onClick={fitToViewport}>
+                Fit All
+              </button>
+              <button type="button" className="btn btn--sm" onClick={resetZoom100}>
+                100%
+              </button>
+            </div>
           </div>
         </>
       ) : (
-        <div className="table-wrap" style={{ padding: "var(--space-md)", overflow: "auto", height: "100%" }}>
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>
-                  <button type="button" className="btn btn--sm" onClick={() => toggleSort("label")}>
-                    Equipment
-                  </button>
-                </th>
-                <th>
-                  <button
-                    type="button"
-                    className="btn btn--sm"
-                    onClick={() => toggleSort("domain_type")}
-                  >
-                    Role
-                  </button>
-                </th>
-                <th>
-                  <button type="button" className="btn btn--sm" onClick={() => toggleSort("stage")}>
-                    Stage
-                  </button>
-                </th>
-                <th>
-                  <button type="button" className="btn btn--sm" onClick={() => toggleSort("value")}>
-                    Live value
-                  </button>
-                </th>
-                <th>
-                  <button type="button" className="btn btn--sm" onClick={() => toggleSort("z_score")}>
-                    Status
-                  </button>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {sortedAssets.map((a) => {
-                const val = predictedState[a.id] ?? tick?.values[a.id] ?? a.nominal_value;
-                const z = tick?.z_scores[a.id] ?? 0;
-                const dev = formatDeviationStatus(z, false);
-                return (
-                  <tr
-                    key={a.id}
-                    aria-selected={selectedAssetId === a.id}
-                    onClick={() => onSelectAsset(a.id)}
-                  >
-                    <td>{a.label}</td>
-                    <td>{formatDomainLabel(a.domain_type)}</td>
-                    <td>{a.stage}</td>
-                    <td className="measure">
-                      {val.toFixed(2)} {a.unit}
-                    </td>
-                    <td>{dev.label}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+        <div className="table-stage-wrap">
+          <div className="table-wrap" style={{ padding: "var(--space-md)", overflow: "auto", flex: 1 }}>
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>
+                    <button type="button" className="btn btn--sm" onClick={() => toggleSort("label")}>
+                      Equipment
+                    </button>
+                  </th>
+                  <th>
+                    <button
+                      type="button"
+                      className="btn btn--sm"
+                      onClick={() => toggleSort("domain_type")}
+                    >
+                      Role
+                    </button>
+                  </th>
+                  <th>
+                    <button type="button" className="btn btn--sm" onClick={() => toggleSort("stage")}>
+                      Stage
+                    </button>
+                  </th>
+                  <th>
+                    <button type="button" className="btn btn--sm" onClick={() => toggleSort("value")}>
+                      Live value
+                    </button>
+                  </th>
+                  <th>
+                    <button type="button" className="btn btn--sm" onClick={() => toggleSort("z_score")}>
+                      Status
+                    </button>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {sortedAssets.map((a) => {
+                  const val = predictedState[a.id] ?? tick?.values[a.id] ?? a.nominal_value;
+                  const z = tick?.z_scores[a.id] ?? 0;
+                  const dev = formatDeviationStatus(z, false);
+                  return (
+                    <tr
+                      key={a.id}
+                      aria-selected={selectedAssetId === a.id}
+                      onClick={() => onSelectAsset(a.id)}
+                    >
+                      <td>{a.label}</td>
+                      <td>{formatDomainLabel(a.domain_type)}</td>
+                      <td>{a.stage}</td>
+                      <td className="measure">
+                        {val.toFixed(2)} {a.unit}
+                      </td>
+                      <td>{dev.label}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          {onChangeViewMode && (
+            <div className="canvas-bottom-bar canvas-bottom-bar--table" role="toolbar" aria-label="View mode controls">
+              {renderViewSwitcher()}
+            </div>
+          )}
         </div>
       )}
     </section>
