@@ -171,3 +171,63 @@ def score_unlabeled_telemetry(
     except Exception as exc:  # pragma: no cover - defensive runtime fallback
         LOGGER.warning("CausalTCN inference fallback triggered: %s", exc)
         return None
+
+
+def predict_causal_tcn_risk(
+    hist_df: pd.DataFrame,
+    manifest: object,
+    model_path: Path | None = None,
+) -> float:
+    """Score the latest live telemetry window for a factory manifest using CausalTCN ONNX.
+
+    Falls back smoothly to the latest target_metric value when fewer than WINDOW_LEN ticks
+    have accumulated or when ONNX weights are unavailable.
+    """
+    target_metric = getattr(manifest, "target_metric", "failure_risk")
+    yield_metric = getattr(manifest, "yield_metric", None)
+    assets = list(getattr(manifest, "assets", []) or [])
+
+    fallback_risk = 0.05
+    if isinstance(hist_df, pd.DataFrame) and len(hist_df) > 0 and target_metric in hist_df.columns:
+        try:
+            raw_val = float(pd.to_numeric(hist_df[target_metric].iloc[-1], errors="coerce"))
+            if np.isfinite(raw_val):
+                fallback_risk = float(np.clip(raw_val, 0.0, 1.0))
+        except Exception:
+            pass
+
+    if not isinstance(hist_df, pd.DataFrame) or len(hist_df) < WINDOW_LEN:
+        return fallback_risk
+
+    sensor_cols: list[str] = []
+    baselines: dict[str, tuple[float, float]] = {}
+    for asset in assets:
+        aid = getattr(asset, "id", None)
+        if not aid or aid in (target_metric, yield_metric) or aid not in hist_df.columns:
+            continue
+        sensor_cols.append(aid)
+        med, scale = compute_robust_baseline(hist_df[aid])
+        if not np.isfinite(scale) or scale <= 1e-4:
+            nom = float(getattr(asset, "nominal_value", med) or med)
+            bounds = getattr(asset, "bounds", None)
+            span = (
+                max(1.0, float(getattr(bounds, "max", nom + 1.0)) - float(getattr(bounds, "min", nom - 1.0)))
+                if bounds is not None
+                else 1.0
+            )
+            med, scale = nom, max(span * 0.15, 1e-3)
+        baselines[aid] = (float(med), float(scale))
+
+    if len(sensor_cols) < MIN_CHANNELS_FOR_TCN:
+        return fallback_risk
+
+    scored = score_latest_window(
+        recent_df=hist_df,
+        sensor_cols=sensor_cols,
+        baselines=baselines,
+        model_path=model_path,
+    )
+    if scored is None or not np.isfinite(scored):
+        return fallback_risk
+    return float(np.clip(scored, 0.0, 1.0))
+

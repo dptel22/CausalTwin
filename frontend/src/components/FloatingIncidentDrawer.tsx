@@ -294,13 +294,16 @@ export function FloatingIncidentDrawer({
               </div>
               {plan && (plan.plc_ramp_status === "RAMPING" || plcDone) && (
                 <div className="ramp-progress-track" aria-label="Control stabilization progress">
-                  <div className="ramp-progress-fill" style={{ width: `${rampProgressPct}%` }} />
+                  <div
+                    className="ramp-progress-fill"
+                    style={{ transform: `scaleX(${Math.max(0.02, rampProgressPct / 100)})` }}
+                  />
                 </div>
               )}
               <div className="floating-track-actions">
                 <button
                   type="button"
-                  className="btn btn--primary btn--sm"
+                  className={`btn btn--sm ${plcDone ? "" : "btn--primary"}`}
                   disabled={liveActionBusy || plcDone}
                   onClick={() => onApplyFix("plc_ramp", { factoryId: rootFid })}
                   data-testid="drawer-plc-ramp-btn"
@@ -308,7 +311,7 @@ export function FloatingIncidentDrawer({
                   {plcDone
                     ? "Controls Stabilized"
                     : plan?.plc_ramp_status === "RAMPING"
-                      ? "Stabilizing..."
+                      ? "Stabilizing…"
                       : "Stabilize Controls"}
                 </button>
                 <button
@@ -355,7 +358,7 @@ export function FloatingIncidentDrawer({
                           </button>
                           <button
                             type="button"
-                            className={`btn btn--sm ${isDone ? "" : "btn--primary"}`}
+                            className={`btn btn--sm ${isDone ? "" : plcDone ? "btn--primary" : "btn--secondary"}`}
                             disabled={liveActionBusy || isDone}
                             onClick={() =>
                               onApplyFix("stage_firmware", {
@@ -406,7 +409,7 @@ export function FloatingIncidentDrawer({
                       {(ticket.status === "DRAFT" || ticket.status === "ROUTED_TO_DEPT") && (
                         <button
                           type="button"
-                          className="btn btn--primary btn--sm"
+                          className={`btn btn--sm ${plcDone && pendingPatches.length === 0 ? "btn--primary" : "btn--secondary"}`}
                           disabled={liveActionBusy}
                           onClick={() =>
                             onApplyFix("sign_dept_loto", {
@@ -423,7 +426,7 @@ export function FloatingIncidentDrawer({
                       {(ticket.status === "LOTO_SIGNED" || ticket.status === "ENGINEER_DISPATCHED") && (
                         <button
                           type="button"
-                          className="btn btn--primary btn--sm"
+                          className={`btn btn--sm ${plcDone && pendingPatches.length === 0 ? "btn--primary" : "btn--secondary"}`}
                           disabled={liveActionBusy}
                           onClick={() =>
                             onApplyFix("complete_hw_repair", {

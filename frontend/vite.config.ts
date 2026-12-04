@@ -31,7 +31,8 @@ export default defineConfig({
     },
   },
   test: {
-    include: [path.resolve(__dirname, "src/**/*.{test,spec}.{ts,tsx}")],
+    root: __dirname,
+    include: ["src/**/*.{test,spec}.{ts,tsx}"],
     environment: path.resolve(__dirname, "src/test/jsdom-env.ts"),
     globals: true,
     setupFiles: path.resolve(__dirname, "src/test/setup.ts"),

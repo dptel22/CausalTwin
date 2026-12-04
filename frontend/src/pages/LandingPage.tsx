@@ -102,17 +102,14 @@ export function LandingPage() {
         {/* B2B Industrial SaaS Hero */}
         <section className="landing-hero-v2" aria-label="CausalTwin industrial platform overview">
           <div className="landing-hero-v2__copy">
-            <p className="landing-kicker">
-              Industrial Process Reliability Software | Cloud or Air-Gapped On-Premise
-            </p>
             <h1 className="landing-h1">
               Find the upstream fault before ten downstream alarms derail the shift.
             </h1>
             <p className="counter-hero__lede">
-              CausalTwin connects your plant historian exports and operating manuals to trace
-              cascading faults across linked production units. Reliability and process engineers
-              isolate root causes in seconds, verify setpoint changes inside equipment limits, and
-              export lockout-tagout work orders ready for the floor.
+              CausalTwin connects your plant historian exports and operating manuals (in the cloud
+              or air-gapped on-premise) to isolate upstream root causes in seconds, verify safe
+              setpoint changes inside equipment limits, and export lockout-tagout work orders ready
+              for the floor.
             </p>
 
             <div className="counter-hero__actions">
@@ -126,22 +123,22 @@ export function LandingPage() {
 
             <div className="landing-proof-strip" aria-label="Core engineering guarantees">
               <div className="landing-proof-item">
-                <span className="landing-proof-item__val measure">Read-Only Safe</span>
+                <span className="landing-proof-item__val">Read-Only Safe</span>
                 <span className="label-muted">Zero live PLC writes without operator approval</span>
               </div>
               <div className="landing-proof-item">
-                <span className="landing-proof-item__val measure">2% Limit Buffer</span>
+                <span className="landing-proof-item__val">2% Limit Buffer</span>
                 <span className="label-muted">Every target held strictly inside danger bounds</span>
               </div>
               <div className="landing-proof-item">
-                <span className="landing-proof-item__val measure">Verified SOP Pages</span>
+                <span className="landing-proof-item__val">Verified SOP Pages</span>
                 <span className="label-muted">Grounded equipment Q&amp;A and LOTO checklists</span>
               </div>
             </div>
           </div>
 
           {/* Interactive Live Process Schematic Preview */}
-          <div className="counter-plate ticks" aria-label="Interactive process upset simulator">
+          <div className="counter-plate" aria-label="Interactive process upset simulator">
             <div className="counter-plate__top">
               <div>
                 <span className="counter-plate__title">Interactive Line Preview</span>
@@ -333,7 +330,7 @@ export function LandingPage() {
                     className="btn btn--sm btn--secondary"
                     onClick={() => setHeroPid(50)}
                   >
-                    Restore 50% safe setpoint
+                    Reset to 50% safe
                   </button>
                 )}
               </div>
@@ -391,9 +388,9 @@ export function LandingPage() {
               >
                 <div className="plant-launch-card__head">
                   <h3>{plant.name}</h3>
-                  <span className="plant-launch-card__arrow" aria-hidden="true">
-                    &rarr;
-                  </span>
+                  <svg className="plant-launch-card__arrow" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <path d="M3.5 8H12.5M9 4.5L12.5 8L9 11.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
                 </div>
                 <p className="plant-launch-card__equip">{plant.equipment}</p>
                 <span className="label-muted">{plant.feeds}</span>
@@ -404,7 +401,7 @@ export function LandingPage() {
 
         {/* Asymmetric Capability & Proof Bento Grid */}
         <section className="bento-grid" aria-label="Platform capabilities">
-          <article className="bento-tile bento-tile--2x2 ticks">
+          <article className="bento-tile bento-tile--2x2">
             <div className="bento-tile__head">
               <div>
                 <h2>Why alarm thresholds point teams to the wrong equipment</h2>
@@ -567,7 +564,10 @@ export function LandingPage() {
               3D equipment view to test valves, drives, and PLC setpoints.
             </p>
             <Link to="/app?factory=apex_chemical" className="bento-link">
-              Inspect Chemical Processing &rarr;
+              <span>Inspect Chemical Processing</span>
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M3.5 8H12.5M9 4.5L12.5 8L9 11.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
             </Link>
           </article>
 
@@ -578,7 +578,10 @@ export function LandingPage() {
               remains quiet whenever the plant is running normally.
             </p>
             <Link to="/validation#validation-lab" className="bento-link">
-              Run live safety verification &rarr;
+              <span>Run live safety verification</span>
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M3.5 8H12.5M9 4.5L12.5 8L9 11.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
             </Link>
           </article>
 
@@ -610,7 +613,10 @@ export function LandingPage() {
               by exact SOP page numbers.
             </p>
             <Link to="/app?factory=skab_water_loop" className="bento-link">
-              Inspect Cooling &amp; Water Loop &rarr;
+              <span>Inspect Cooling &amp; Water Loop</span>
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M3.5 8H12.5M9 4.5L12.5 8L9 11.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
             </Link>
           </article>
         </section>

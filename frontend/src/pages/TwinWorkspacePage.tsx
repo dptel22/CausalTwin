@@ -106,7 +106,9 @@ export function TwinWorkspacePage() {
     searchParams.get("asset")
   );
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
-  const [drawerOpen, setDrawerOpen] = useState<boolean>(true);
+  const [drawerOpen, setDrawerOpen] = useState<boolean>(Boolean(initialFactoryParam));
+  const [demoMenuOpen, setDemoMenuOpen] = useState<boolean>(false);
+  const demoMenuRef = useRef<HTMLDivElement | null>(null);
   const [hudHidden, setHudHidden] = useState<boolean>(false);
   const [viewMode, setViewMode] = useState<WorkspaceViewMode>("schematic");
   const [activeTab, setActiveTab] = useState<DockTab>("inspect");
@@ -514,7 +516,16 @@ export function TwinWorkspacePage() {
     }
   };
 
-  const handleInjectRandomChaos = async () => {
+  const handleInjectRandomChaos = async (overridePreset?: FaultScenarioPreset, focusRootUnit?: boolean) => {
+    const activePreset = overridePreset ?? scenarioPreset;
+    if (overridePreset) {
+      setScenarioPreset(overridePreset);
+    }
+    setDemoMenuOpen(false);
+    if (demoMode !== "live") {
+      stopStream();
+      setDemoMode("live");
+    }
     setLiveActionBusy("chaos");
     setError(null);
     setActiveIncident(null);
@@ -523,7 +534,7 @@ export function TwinWorkspacePage() {
     try {
       const res = await injectEnterpriseChaos(enterpriseId, {
         mode: "random",
-        scenario_preset: scenarioPreset,
+        scenario_preset: activePreset,
         severity: 1.15,
       });
       if (res.live_tick) {
@@ -533,12 +544,47 @@ export function TwinWorkspacePage() {
         startLiveMonitor(enterpriseId);
       }
       await runLiveDiagnosis(enterpriseId, res.live_tick?.live_tick ?? undefined);
+      const rootFid =
+        res.live_tick?.remediation_plan?.cascade_hops[0]?.factory_id ??
+        res.live_tick?.chaos_state?.injected_factory_id ??
+        null;
+      const rootAid =
+        res.live_tick?.remediation_plan?.cascade_hops[0]?.asset_id ??
+        res.live_tick?.chaos_state?.injected_asset_ids?.[0] ??
+        null;
+      if (focusRootUnit && rootFid) {
+        setActiveView("factory");
+        setActiveFactoryId(rootFid);
+        if (rootAid) setSelectedAssetId(rootAid);
+        syncUrl("factory", rootFid, res.live_tick?.live_tick ?? null, rootAid);
+      } else if (focusRootUnit === false) {
+        setActiveView("overview");
+        syncUrl("overview", activeFactoryId, res.live_tick?.live_tick ?? null, selectedAssetId);
+      }
     } catch (err) {
       setError(err instanceof ApiError ? `${err.detail} (${err.guidance})` : "Fault simulation failed.");
     } finally {
       setLiveActionBusy(null);
     }
   };
+
+  useEffect(() => {
+    if (!demoMenuOpen) return;
+    const onDocDown = (e: MouseEvent) => {
+      if (demoMenuRef.current && !demoMenuRef.current.contains(e.target as Node)) {
+        setDemoMenuOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setDemoMenuOpen(false);
+    };
+    document.addEventListener("mousedown", onDocDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDocDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [demoMenuOpen]);
 
   const handleApplyLiveFix = async (
     strategy: LiveFixStrategy,
@@ -1018,6 +1064,84 @@ export function TwinWorkspacePage() {
           </div>
 
           <div className="enterprise-topbar__right">
+            <div className="demo-menu" ref={demoMenuRef}>
+              <button
+                type="button"
+                className={
+                  overallRisk >= 0.2 || hasActiveIncident
+                    ? "btn btn--sm"
+                    : "btn btn--primary btn--sm"
+                }
+                aria-expanded={demoMenuOpen}
+                aria-haspopup="menu"
+                disabled={liveActionBusy !== null}
+                onClick={() => setDemoMenuOpen((prev) => !prev)}
+                data-testid="demo-scenarios-btn"
+              >
+                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path
+                    d="M4 3.2L12.5 8L4 12.8V3.2Z"
+                    fill="currentColor"
+                  />
+                </svg>
+                <span>{liveActionBusy === "chaos" ? "Staging demo…" : "Demo Scenarios"}</span>
+              </button>
+              {demoMenuOpen && (
+                <div className="demo-menu__popover" role="menu" aria-label="Curated live demo scenarios">
+                  <div className="demo-menu__header">Run a live 60-second scenario</div>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="demo-menu__item"
+                    onClick={() => void handleInjectRandomChaos("dual_root_cascade", false)}
+                    data-testid="demo-scenario-cascade"
+                  >
+                    <span className="demo-menu__item-title">1. Cross-Plant Steam Cascade</span>
+                    <span className="demo-menu__item-sub">
+                      Watch an upstream fault ripple across plant tie-lines in Overview
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="demo-menu__item"
+                    onClick={() => void handleInjectRandomChaos("compound_hw_fw", true)}
+                    data-testid="demo-scenario-compound"
+                  >
+                    <span className="demo-menu__item-title">2. Compound Valve &amp; Firmware Fault</span>
+                    <span className="demo-menu__item-sub">
+                      Stage PLC stabilization, IEC 61131-3 firmware patch &amp; LOTO sign-off
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="demo-menu__item"
+                    onClick={() => void handleInjectRandomChaos("hardware_loto", true)}
+                    data-testid="demo-scenario-loto"
+                  >
+                    <span className="demo-menu__item-title">3. Mechanical Maintenance Fault</span>
+                    <span className="demo-menu__item-sub">
+                      Isolate a physical root cause from downstream symptom traps
+                    </span>
+                  </button>
+                  <div className="demo-menu__divider" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="demo-menu__item demo-menu__item--reset"
+                    onClick={() => {
+                      setDemoMenuOpen(false);
+                      void handleResetHealthy();
+                    }}
+                    data-testid="demo-scenario-reset"
+                  >
+                    <span className="demo-menu__item-title">Restore Nominal Plant</span>
+                    <span className="demo-menu__item-sub">Clear active faults and reset telemetry</span>
+                  </button>
+                </div>
+              )}
+            </div>
             <button
               type="button"
               className="btn btn--sm"
@@ -1025,10 +1149,15 @@ export function TwinWorkspacePage() {
               data-testid="topbar-work-orders-btn"
             >
               Work Orders
+              {(liveTick?.department_tickets?.filter((t) => t.status !== "PART_REPLACED_VERIFIED").length ?? 0) > 0 && (
+                <span className="topbar-count-badge measure">
+                  {liveTick?.department_tickets?.filter((t) => t.status !== "PART_REPLACED_VERIFIED").length}
+                </span>
+              )}
             </button>
             <button
               type="button"
-              className={drawerOpen ? "btn btn--primary btn--sm" : "btn btn--sm"}
+              className={drawerOpen ? "btn btn--secondary btn--sm" : "btn btn--sm"}
               aria-expanded={drawerOpen}
               onClick={() => setDrawerOpen((prev) => !prev)}
             >

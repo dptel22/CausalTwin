@@ -23,11 +23,12 @@ body {
   font-size: var(--text-md);
   line-height: 1.55;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   caret-color: var(--color-accent);
 }
 
 ::selection {
-  background: color-mix(in oklab, var(--color-accent) 35%, transparent);
+  background: color-mix(in oklab, var(--color-accent) 28%, transparent);
   color: var(--color-ink);
 }
 
@@ -47,10 +48,10 @@ h2,
 h3 {
   margin: 0;
   font-family: var(--font-display);
-  font-weight: var(--display-weight, 500);
+  font-weight: var(--display-weight, 700);
   font-synthesis: none;
   letter-spacing: var(--tracking-display);
-  line-height: 1.05;
+  line-height: 1.12;
   overflow-wrap: break-word;
   min-width: 0;
   text-wrap: balance;
@@ -64,13 +65,13 @@ h1 {
 h2 {
   max-width: 34ch;
   font-size: var(--text-section);
-  letter-spacing: -0.03em;
+  letter-spacing: -0.02em;
 }
 
 h3 {
   max-width: 44ch;
   font-size: var(--text-title);
-  line-height: 1.2;
+  line-height: 1.25;
 }
 
 p {
@@ -104,6 +105,44 @@ textarea {
   font: inherit;
 }
 
+/* Custom tactile range inputs across Landing & Simulator */
+input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--color-rule);
+  outline: none;
+}
+
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: var(--color-accent-2);
+  border: 2px solid var(--color-paper-2);
+  box-shadow: var(--shadow-card);
+  cursor: pointer;
+  transition: transform var(--dur-micro) var(--ease-out), background-color var(--dur-micro) var(--ease-out);
+}
+
+input[type="range"]::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: var(--color-accent-2);
+  border: 2px solid var(--color-paper-2);
+  box-shadow: var(--shadow-card);
+  cursor: pointer;
+}
+
+input[type="range"]:focus-visible::-webkit-slider-thumb {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
 .container {
   width: 100%;
   max-width: var(--container);
@@ -132,13 +171,13 @@ td.num {
   }
 }
 
+/* Emil Kowalski / Impeccable reduced-motion: drop movement & loops, preserve gentle state cues */
 @media (prefers-reduced-motion: reduce) {
-  *:not(.keep-motion),
-  *:not(.keep-motion)::before,
-  *:not(.keep-motion)::after {
+  *,
+  *::before,
+  *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
 }

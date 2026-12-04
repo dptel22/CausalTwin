@@ -156,10 +156,10 @@ def audit_routes_and_schemas() -> None:
         if cbf_field not in cf_resp:
             ERRORS.append(f"[schema-parity] CounterfactualResult in backend/models/schemas.py missing `{cbf_field}`")
 
-    # Check backend/config.py app_version == 4.0.0
+    # Check backend/config.py app_version == 5.0.0
     cfg_text = config_py.read_text(encoding="utf-8")
-    if "4.0.0" not in cfg_text:
-        ERRORS.append("[version] backend/config.py does not declare version 4.0.0")
+    if "5.0.0" not in cfg_text:
+        ERRORS.append("[version] backend/config.py does not declare version 5.0.0")
 
 
 def audit_datasets_and_tests() -> None:
@@ -234,8 +234,69 @@ def audit_python_security() -> None:
             ERRORS.append(f"[security] Potential hardcoded API key in {py_file.relative_to(ROOT)}")
 
 
+def audit_python_imports() -> None:
+    """Verify internal backend.* symbol imports exist and backend.ingestion.__init__ stays cycle-free."""
+    defs: dict[str, set[str]] = {}
+    for py_file in sorted((ROOT / "backend").rglob("*.py")):
+        if "__pycache__" in py_file.parts:
+            continue
+        rel = py_file.relative_to(ROOT).with_suffix("")
+        mod = ".".join(rel.parts)
+        if mod.endswith(".__init__"):
+            mod = mod[: -len(".__init__")]
+        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+        names: set[str] = set()
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                names.add(node.name)
+            elif isinstance(node, ast.Assign):
+                for target in node.targets:
+                    if isinstance(target, ast.Name):
+                        names.add(target.id)
+                        if target.id == "__all__" and isinstance(node.value, (ast.List, ast.Tuple)):
+                            for elt in node.value.elts:
+                                if isinstance(elt, ast.Constant) and isinstance(elt.value, str):
+                                    names.add(elt.value)
+            elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                names.add(node.target.id)
+            elif isinstance(node, (ast.Import, ast.ImportFrom)):
+                for alias in node.names:
+                    names.add(alias.asname or alias.name.split(".")[0])
+        defs[mod] = names
+
+    for base in ("backend", "scripts", "tests"):
+        base_dir = ROOT / base
+        if not base_dir.exists():
+            continue
+        for py_file in sorted(base_dir.rglob("*.py")):
+            if "__pycache__" in py_file.parts:
+                continue
+            tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("backend"):
+                    if node.module not in defs:
+                        ERRORS.append(
+                            f"[import-symbol] {py_file.relative_to(ROOT)}:{node.lineno} imports unknown module `{node.module}`"
+                        )
+                        continue
+                    for alias in node.names:
+                        if alias.name != "*" and alias.name not in defs[node.module]:
+                            ERRORS.append(
+                                f"[import-symbol] {py_file.relative_to(ROOT)}:{node.lineno} imports missing symbol `{alias.name}` from `{node.module}`"
+                            )
+
+    # Guard against regression of backend.ingestion.__init__ eagerly importing live_signal
+    init_tree = ast.parse((ROOT / "backend" / "ingestion" / "__init__.py").read_text(encoding="utf-8"))
+    for node in init_tree.body:
+        if isinstance(node, ast.ImportFrom) and node.module == "live_signal":
+            ERRORS.append(
+                "[circular-import] backend/ingestion/__init__.py must lazily import LiveEnterpriseSimulator via __getattr__"
+            )
+
+
 def main() -> int:
     compiled = check_py_compile()
+    audit_python_imports()
     audit_routes_and_schemas()
     audit_datasets_and_tests()
     audit_python_security()

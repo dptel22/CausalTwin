@@ -22,8 +22,8 @@ export interface EnterpriseTopologyCanvasProps {
   onDrillDownFactory: (factoryId: string) => void;
 }
 
-const CARD_W = 290;
-const CARD_H = 204;
+const CARD_W = 244;
+const CARD_H = 172;
 
 function clampZoom(z: number): number {
   return Math.min(2.5, Math.max(0.15, z));
@@ -85,7 +85,7 @@ export function EnterpriseTopologyCanvas({
 
   const layout = useMemo(() => {
     const g = new dagre.graphlib.Graph();
-    g.setGraph({ rankdir: "LR", nodesep: 42, ranksep: 132, marginx: 24, marginy: 24 });
+    g.setGraph({ rankdir: "LR", nodesep: 26, ranksep: 68, marginx: 20, marginy: 20 });
     g.setDefaultEdgeLabel(() => ({}));
 
     for (const fid of enterprise.factory_ids) {
@@ -124,8 +124,8 @@ export function EnterpriseTopologyCanvas({
 
     const graphDim = g.graph() as { width?: number; height?: number } | undefined;
     return {
-      width: Math.max(820, Math.round(graphDim?.width ?? 1040)),
-      height: Math.max(480, Math.round(graphDim?.height ?? 620)),
+      width: Math.max(760, Math.round(graphDim?.width ?? 960)),
+      height: Math.max(420, Math.round(graphDim?.height ?? 520)),
       nodes,
       edges,
     };
@@ -171,15 +171,15 @@ export function EnterpriseTopologyCanvas({
 
   const fitToViewport = useCallback(() => {
     const rect = wrapRef.current?.getBoundingClientRect();
-    const w = rect && rect.width > 0 ? rect.width : 960;
-    const h = rect && rect.height > 0 ? rect.height : 580;
-    const padX = 24;
-    const padTop = 20;
-    const padBottom = 64;
+    const w = rect && rect.width > 0 ? rect.width : 1040;
+    const h = rect && rect.height > 0 ? rect.height : 620;
+    const padX = 20;
+    const padTop = 16;
+    const padBottom = 56;
     const availW = Math.max(200, w - padX * 2);
     const availH = Math.max(200, h - padTop - padBottom);
     const fitZoom = clampZoom(
-      Math.min(1, availW / Math.max(1, layout.width), availH / Math.max(1, layout.height))
+      Math.min(1.06, availW / Math.max(1, layout.width), availH / Math.max(1, layout.height))
     );
     setZoom(fitZoom);
     setPan({
@@ -190,8 +190,8 @@ export function EnterpriseTopologyCanvas({
 
   const reset100 = useCallback(() => {
     const rect = wrapRef.current?.getBoundingClientRect();
-    const w = rect && rect.width > 0 ? rect.width : 960;
-    const h = rect && rect.height > 0 ? rect.height : 580;
+    const w = rect && rect.width > 0 ? rect.width : 1040;
+    const h = rect && rect.height > 0 ? rect.height : 620;
     setZoom(1);
     setPan({
       x: Math.round((w - layout.width) / 2),
@@ -201,6 +201,18 @@ export function EnterpriseTopologyCanvas({
 
   useEffect(() => {
     fitToViewport();
+    const el = wrapRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    let rafId = 0;
+    const ro = new ResizeObserver(() => {
+      cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => fitToViewport());
+    });
+    ro.observe(el);
+    return () => {
+      cancelAnimationFrame(rafId);
+      ro.disconnect();
+    };
   }, [enterprise.enterprise_id, fitToViewport]);
 
   const zoomAtPoint = useCallback((nextZoomRaw: number, clientX: number, clientY: number) => {

@@ -186,3 +186,125 @@ def chat_completion_json(
         estimated_cost_usd=est_cost,
         fallback_used=(parsed is None),
     )
+
+
+class MetaClient:
+    """Thin stateful wrapper around the Meta Muse/Llama API & optional local GGUF server."""
+
+    def is_configured(self) -> bool:
+        return bool(settings.llama_api_key.strip() or settings.causaltwin_local_llm_base_url.strip())
+
+    def complete_json(
+        self,
+        messages: list[dict[str, Any]],
+        model: str | None = None,
+        json_schema: dict[str, Any] | None = None,
+        timeout_sec: float = 15.0,
+        temperature: float = 0.1,
+        model_preference: str = "auto",
+    ) -> tuple[dict[str, Any] | None, TokenUsageRecord]:
+        return chat_completion_json(
+            messages=messages,
+            model=model,
+            json_schema=json_schema,
+            timeout_sec=timeout_sec,
+            temperature=temperature,
+            model_preference=model_preference,
+        )
+
+    def complete_text(
+        self,
+        prompt: str,
+        max_tokens: int = 240,
+        model: str | None = None,
+        timeout_sec: float = 10.0,
+        temperature: float = 0.1,
+    ) -> tuple[str, TokenUsageRecord]:
+        eff_key = settings.llama_api_key.strip()
+        eff_base = settings.llama_api_base_url.rstrip("/")
+        eff_local_url = settings.causaltwin_local_llm_base_url.strip().rstrip("/")
+        eff_local_model = settings.causaltwin_local_llm_model
+        eff_cloud_model = model or settings.causaltwin_copilot_model
+
+        if eff_key:
+            provider = "meta_llama_api"
+            target_url = f"{eff_base}/chat/completions"
+            target_model = eff_cloud_model
+            headers = {"Authorization": f"Bearer {eff_key}", "Content-Type": "application/json"}
+        elif eff_local_url:
+            provider = "local_qlora_gguf"
+            target_url = f"{eff_local_url}/chat/completions"
+            target_model = eff_local_model
+            headers = {"Content-Type": "application/json"}
+        else:
+            return "", _fallback_record("deterministic")
+
+        payload: dict[str, Any] = {
+            "model": target_model,
+            "messages": [{"role": "user", "content": prompt}],
+            "temperature": temperature,
+            "max_tokens": max(32, int(max_tokens)),
+        }
+        if provider == "meta_llama_api" and "muse-" in target_model.lower():
+            payload["reasoning_effort"] = "low"
+        clean_payload = scrub_meta_payload(payload)
+
+        t0 = time.perf_counter()
+        data: dict[str, Any] | None = None
+        for attempt in range(2):
+            try:
+                with httpx.Client(timeout=timeout_sec) as client:
+                    resp = client.post(target_url, headers=headers, json=clean_payload)
+                if resp.status_code in _RETRYABLE_STATUS_CODES and attempt == 0:
+                    time.sleep(0.35)
+                    continue
+                if 400 <= resp.status_code < 500:
+                    break
+                resp.raise_for_status()
+                data = resp.json()
+                break
+            except (httpx.TransportError, httpx.TimeoutException):
+                if attempt == 0:
+                    time.sleep(0.25)
+                    continue
+                break
+            except Exception as exc:
+                logger.warning("LLM text completion failed (%s): %s", target_model, exc)
+                break
+
+        total_ms = max(0.1, (time.perf_counter() - t0) * 1000.0)
+        if not data or "choices" not in data or not data["choices"]:
+            return "", _fallback_record(target_model, total_ms)
+
+        raw_content = data["choices"][0].get("message", {}).get("content", "")
+        if isinstance(raw_content, list):
+            raw_content = "\n".join(str(part.get("text", "")) for part in raw_content if isinstance(part, dict))
+        text = str(raw_content or "").strip()
+
+        usage = data.get("usage") or {}
+        p_tok = int(usage.get("prompt_tokens", 0) or 0)
+        c_tok = int(usage.get("completion_tokens", 0) or 0)
+        tot_tok = int(usage.get("total_tokens", p_tok + c_tok) or (p_tok + c_tok))
+        tok_per_sec = round((c_tok / (total_ms / 1000.0)), 2) if c_tok > 0 and total_ms > 0 else 0.0
+        est_cost = 0.0 if provider == "local_qlora_gguf" else _estimate_cost_usd(target_model, p_tok, c_tok)
+        return text, TokenUsageRecord(
+            provider=provider if text else "deterministic_fallback",
+            model=target_model,
+            prompt_tokens=p_tok,
+            completion_tokens=c_tok,
+            total_tokens=tot_tok,
+            ttft_ms=round(total_ms * 0.35, 2),
+            total_latency_ms=round(total_ms, 2),
+            tokens_per_sec=tok_per_sec,
+            estimated_cost_usd=est_cost,
+            fallback_used=(not bool(text)),
+        )
+
+
+_META_CLIENT = MetaClient()
+
+
+def get_meta_client() -> MetaClient:
+    """Return the shared MetaClient wrapper used by supervisor and copilot orchestration."""
+    return _META_CLIENT
+

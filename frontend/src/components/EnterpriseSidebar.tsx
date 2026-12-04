@@ -105,12 +105,14 @@ export function EnterpriseSidebar({
       <aside className="enterprise-sidebar enterprise-sidebar--collapsed" aria-label="Plant navigation">
         <button
           type="button"
-          className="btn btn--sm"
+          className="btn btn--sm btn--icon"
           onClick={onToggleCollapse}
           aria-label="Expand plant sidebar"
           title="Expand plant sidebar"
         >
-          &raquo;
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M6 4L10 8L6 12" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
         </button>
       </aside>
     );
@@ -132,12 +134,14 @@ export function EnterpriseSidebar({
           </button>
           <button
             type="button"
-            className="btn btn--sm"
+            className="btn btn--sm btn--icon"
             onClick={onToggleCollapse}
             aria-label="Collapse plant sidebar"
             title="Collapse sidebar"
           >
-            &laquo;
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M10 4L6 8L10 12" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
           </button>
         </div>
       </div>
@@ -150,7 +154,7 @@ export function EnterpriseSidebar({
           id="sidebar-factory-filter"
           className="field field--compact"
           type="search"
-          placeholder="Filter units..."
+          placeholder="Filter units…"
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
         />
@@ -165,7 +169,16 @@ export function EnterpriseSidebar({
               aria-expanded={enterpriseExpanded}
               onClick={() => setEnterpriseExpanded((prev) => !prev)}
             >
-              <span>{enterpriseExpanded ? "▾" : "▸"}</span>
+              <svg
+                className={`sidebar-chevron ${enterpriseExpanded ? "is-open" : ""}`}
+                width="12"
+                height="12"
+                viewBox="0 0 16 16"
+                fill="none"
+                aria-hidden="true"
+              >
+                <path d="M6 4L10 8L6 12" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
               <span className="sidebar-group__name">{enterprise.enterprise_name}</span>
               <span
                 className={`sidebar-risk measure ${overallRisk >= 0.2 ? "sidebar-risk--fault" : ""}`}
@@ -185,7 +198,16 @@ export function EnterpriseSidebar({
                       aria-label={overviewExpanded ? "Collapse plant units" : "Expand plant units"}
                       onClick={() => setOverviewExpanded((prev) => !prev)}
                     >
-                      {overviewExpanded ? "▾" : "▸"}
+                      <svg
+                        className={`sidebar-chevron ${overviewExpanded ? "is-open" : ""}`}
+                        width="11"
+                        height="11"
+                        viewBox="0 0 16 16"
+                        fill="none"
+                        aria-hidden="true"
+                      >
+                        <path d="M6 4L10 8L6 12" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+                      </svg>
                     </button>
                     <button
                       type="button"
@@ -280,7 +302,7 @@ export function EnterpriseSidebar({
           </div>
         ) : (
           <div className="empty-state">
-            <p className="label-muted">Loading plant topology...</p>
+            <p className="label-muted">Loading plant topology…</p>
           </div>
         )}
       </nav>
@@ -295,7 +317,16 @@ export function EnterpriseSidebar({
             data-testid="sidebar-sim-toggle"
           >
             <span className="sidebar-sim__title">
-              <span>{simExpanded ? "▾" : "▸"}</span>
+              <svg
+                className={`sidebar-chevron ${simExpanded ? "is-open" : ""}`}
+                width="12"
+                height="12"
+                viewBox="0 0 16 16"
+                fill="none"
+                aria-hidden="true"
+              >
+                <path d="M6 4L10 8L6 12" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
               <span>Simulation Tools</span>
             </span>
             {demoMode === "live" && liveTickNumber !== null && (
@@ -367,7 +398,7 @@ export function EnterpriseSidebar({
                         onClick={onInjectRandomChaos}
                         data-testid="sim-inject-fault-btn"
                       >
-                        {busyAction === "chaos" ? "Simulating..." : "Simulate Fault"}
+                        {busyAction === "chaos" ? "Simulating…" : "Simulate Fault"}
                       </button>
                     )}
                   </div>
@@ -380,7 +411,7 @@ export function EnterpriseSidebar({
                       onClick={onApplyCausalFix}
                       data-testid="sim-apply-fix-btn"
                     >
-                      {busyAction === "causal" ? "Stabilizing..." : "Stabilize Controls"}
+                      {busyAction === "causal" ? "Stabilizing…" : "Stabilize Controls"}
                     </button>
                   )}
 
@@ -444,7 +475,7 @@ export function EnterpriseSidebar({
                       onClick={onResetHealthy}
                       data-testid="sim-reset-nominal-btn"
                     >
-                      {busyAction === "reset" ? "Resetting..." : "Reset to Nominal"}
+                      {busyAction === "reset" ? "Resetting…" : "Reset to Nominal"}
                     </button>
                   )}
                 </>

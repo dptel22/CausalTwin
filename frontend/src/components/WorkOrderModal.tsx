@@ -268,7 +268,7 @@ export function WorkOrderModal({
                                 })
                               }
                             >
-                              Confirm Part Replacement &amp; Clear LOTO
+                              Confirm repair &amp; clear
                             </button>
                           )}
                         </div>

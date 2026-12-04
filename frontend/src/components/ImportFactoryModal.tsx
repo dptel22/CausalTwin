@@ -301,7 +301,7 @@ export function ImportFactoryModal({
               id="gen-notes"
               className="field"
               rows={2}
-              placeholder="e.g., Inlet valve feeds primary compressor -> heat exchanger; high vibration trips compressor above 5.5 mm/s..."
+              placeholder="Example: Inlet valve feeds primary compressor and heat exchanger; high vibration trips compressor above 5.5 mm/s…"
               value={notesText}
               onChange={(e) => {
                 setSelectedSampleId(null);
@@ -318,7 +318,7 @@ export function ImportFactoryModal({
               aria-busy={busy}
               data-testid="import-preview-btn"
             >
-              {busy ? "Analyzing files..." : "Preview unit setup"}
+              {busy ? "Analyzing files…" : "Preview unit setup"}
             </button>
             {preview && (
               <button
@@ -328,7 +328,7 @@ export function ImportFactoryModal({
                 onClick={handleCommit}
                 data-testid="import-commit-btn"
               >
-                Open unit in workspace ({preview.draft_manifest.assets.length} equipment nodes)
+                Open unit ({preview.draft_manifest.assets.length} nodes)
               </button>
             )}
           </div>
@@ -338,11 +338,15 @@ export function ImportFactoryModal({
           <div className="form-grid import-preview-panel" data-testid="import-preview-panel">
             <div className="status-banner status-banner--ok">
               <div>
-                <strong>{preview.draft_manifest.factory_name}</strong> · {preview.industry_domain}
-                <div className="label-muted">
-                  Format: {preview.telemetry_format} · {preview.total_ticks} readings ·{" "}
-                  {preview.extracted_pipes.length} connections
-                  {preview.synthetic_telemetry_generated ? " · Starter simulation generated" : ""}
+                <strong>{preview.draft_manifest.factory_name}</strong>{" "}
+                <span className="label-muted">({preview.industry_domain})</span>
+                <div className="import-preview-meta label-muted">
+                  <span>Format: {preview.telemetry_format}</span>
+                  <span>{preview.total_ticks} readings</span>
+                  <span>{preview.extracted_pipes.length} connections</span>
+                  {preview.synthetic_telemetry_generated && (
+                    <span>Starter simulation generated</span>
+                  )}
                 </div>
               </div>
               <button

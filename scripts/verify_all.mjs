@@ -39,9 +39,39 @@ function record(gate, passed, summary, details = []) {
   }
 }
 
+function findPythonExecutable() {
+  const candidates = [
+    path.join(ROOT, '.venv', 'Scripts', 'python.exe'),
+    path.join(ROOT, '.venv', 'bin', 'python'),
+    'python3',
+    'python',
+  ];
+  for (const cand of candidates) {
+    if (cand.includes(path.sep)) {
+      if (fs.existsSync(cand)) return `"${cand}"`;
+      continue;
+    }
+    try {
+      execSync(`${cand} --version`, { cwd: ROOT, stdio: 'ignore' });
+      return cand;
+    } catch {
+      // try next candidate
+    }
+  }
+  return 'python3';
+}
+
+function localBin(name) {
+  const ext = process.platform === 'win32' ? '.cmd' : '';
+  const binPath = path.join(ROOT, 'node_modules', '.bin', `${name}${ext}`);
+  if (fs.existsSync(binPath)) return `"${binPath}"`;
+  return `npx --no-install ${name}`;
+}
+
 function gate1PythonParity() {
   try {
-    const out = runShell('python3 scripts/verify_python_parity.py');
+    const py = findPythonExecutable();
+    const out = runShell(`${py} scripts/verify_python_parity.py`);
     const lines = out.trim().split('\n').filter(Boolean);
     record('Gate 1: Python Static & Contract Parity', true, lines[0] || 'Passed', lines.slice(1));
   } catch (err) {
@@ -117,7 +147,7 @@ function gate2CssSecurityAndCopyHygiene() {
     path.join(ROOT, 'frontend', 'src', 'pages', 'LandingPage.tsx'),
     path.join(ROOT, 'frontend', 'src', 'pages', 'AboutEvalPage.tsx'),
     path.join(ROOT, 'frontend', 'src', 'pages', 'TwinWorkspacePage.tsx'),
-    path.join(ROOT, 'frontend', 'src', 'components', 'LiveDemoStageBar.tsx'),
+    path.join(ROOT, 'frontend', 'src', 'components', 'TopNav.tsx'),
   ];
   for (const file of uiFiles) {
     if (!fs.existsSync(file)) continue;
@@ -151,18 +181,18 @@ function gate3TypecheckAndLint() {
 
 function gate4NodeUnitTests() {
   try {
-    const out = runShell('npx --yes tsx --test server/causal.test.ts');
+    const out = runShell(`${localBin('tsx')} --test server/causal.test.ts server/v5.test.ts`);
     const summaryLine = out.split('\n').filter((l) => l.includes('# tests') || l.includes('# pass') || l.includes('# fail'));
-    record('Gate 4: Node Server Math, DT-CBF & API Tests', true, 'All node:test cases passed', summaryLine);
+    record('Gate 4: Node Server Math, DT-CBF & v5 API Tests', true, 'All node:test cases passed', summaryLine);
   } catch (err) {
     const out = `${err.stdout || ''}\n${err.stderr || ''}`.trim().split('\n').slice(-25);
-    record('Gate 4: Node Server Math, DT-CBF & API Tests', false, 'Node unit test failure', out);
+    record('Gate 4: Node Server Math, DT-CBF & v5 API Tests', false, 'Node unit test failure', out);
   }
 }
 
 function gate5VitestComponents() {
   try {
-    const out = runShell('npx vitest run --root frontend --config vite.config.ts');
+    const out = runShell(`${localBin('vitest')} run --config frontend/vite.config.ts`);
     const summaryLines = out.split('\n').filter((l) => l.includes('Test Files') || l.includes('Tests '));
     record('Gate 5: Frontend Vitest Component Suite', true, 'All component tests passed', summaryLines);
   } catch (err) {
@@ -242,8 +272,9 @@ async function gate7LiveHttpSmoke() {
   try {
     // 1. Health & version
     const health = await req('GET', '/api/health');
-    if (health.status !== 200 || !String(health.json?.version || '').startsWith('4.0.0')) {
-      issues.push(`/api/health expected 200 & version 4.0.0*, got ${health.status} ${JSON.stringify(health.json)}`);
+    const ver = String(health.json?.version || '');
+    if (health.status !== 200 || (!ver.startsWith('5.0.0') && !ver.startsWith('4.0.0'))) {
+      issues.push(`/api/health expected 200 & version 5.0.0*, got ${health.status} ${JSON.stringify(health.json)}`);
     }
 
     // 2. 5 Factories + Enterprise 5 plants / 7 links

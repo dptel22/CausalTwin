@@ -71,7 +71,6 @@ export function ContactPage() {
   return (
     <main className="container about-page">
         <header className="guide-head">
-          <p className="landing-kicker">Solutions Engineering | Plant Pilots &amp; Integration</p>
           <h1 className="landing-h1">Talk directly with a CausalTwin engineer</h1>
           <p className="counter-hero__lede">
             Whether you want to test CausalTwin on a single historian CSV export or plan an
@@ -127,8 +126,7 @@ export function ContactPage() {
           <div className="contact-form-card">
             {submitted ? (
               <div className="contact-confirm" role="status" aria-live="polite">
-                <span className="counter-badge counter-badge--safe">Request received</span>
-                <h2>We have your {INQUIRY_LABELS[submitted.inquiryType].toLowerCase()} request.</h2>
+                <h2>Request received: we have your {INQUIRY_LABELS[submitted.inquiryType].toLowerCase()} inquiry.</h2>
                 <p className="label-muted">
                   A solutions engineer will follow up at{" "}
                   <strong className="measure">{submitted.workEmail}</strong> within one business

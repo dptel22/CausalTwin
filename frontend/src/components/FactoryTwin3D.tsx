@@ -860,7 +860,7 @@ export default function FactoryTwin3D({
             <p className="label-muted">{webglError}</p>
             <div className="app-topbar__group">
               <button type="button" className="btn btn--primary btn--sm" onClick={onFallbackTo2D}>
-                Switch to 2D P&amp;ID Schematic
+                Switch to 2D P&amp;ID
               </button>
             </div>
           </div>

@@ -27,8 +27,8 @@ export interface PidLayoutResult {
   edges: LayoutEdge[];
 }
 
-export const NODE_WIDTH = 268;
-export const NODE_HEIGHT = 122;
+export const NODE_WIDTH = 224;
+export const NODE_HEIGHT = 112;
 
 export function getIsaGlyphKind(assetType: string): IsaGlyphKind {
   switch (assetType) {
@@ -69,8 +69,8 @@ export function computePidLayout(
   const g = new dagre.graphlib.Graph();
   g.setGraph({
     rankdir: "LR",
-    nodesep: 28,
-    ranksep: 68,
+    nodesep: 20,
+    ranksep: 44,
     marginx: 16,
     marginy: 16,
   });

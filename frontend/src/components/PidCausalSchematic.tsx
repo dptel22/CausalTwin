@@ -145,13 +145,13 @@ export function PidCausalSchematic({
 
   const fitToViewport = useCallback(() => {
     const box = getViewportBox(stageWrapRef.current);
-    const padX = 20;
-    const padTop = 44;
-    const padBottom = 60;
+    const padX = 16;
+    const padTop = 28;
+    const padBottom = 56;
     const availW = Math.max(200, box.width - padX * 2);
     const availH = Math.max(180, box.height - padTop - padBottom);
     const fitZoom = clampZoom(
-      Math.min(1, availW / Math.max(1, layout.width), availH / Math.max(1, layout.height))
+      Math.min(1.06, availW / Math.max(1, layout.width), availH / Math.max(1, layout.height))
     );
     const x = (box.width - layout.width * fitZoom) / 2;
     const y = padTop + (availH - layout.height * fitZoom) / 2;
@@ -167,9 +167,21 @@ export function PidCausalSchematic({
     setPan({ x: Math.round(x), y: Math.round(y) });
   }, [layout.height, layout.width]);
 
-  // Auto-fit whenever factory changes
+  // Auto-fit whenever factory or viewport dimensions change
   useEffect(() => {
     fitToViewport();
+    const el = stageWrapRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    let rafId = 0;
+    const ro = new ResizeObserver(() => {
+      cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => fitToViewport());
+    });
+    ro.observe(el);
+    return () => {
+      cancelAnimationFrame(rafId);
+      ro.disconnect();
+    };
   }, [manifest.factory_id, fitToViewport]);
 
   // Pan & zoom smoothly only when a brand-new focusNodeRequest sequence arrives
@@ -806,8 +818,12 @@ export function PidCausalSchematic({
                                   onNavigateFactory?.(lnk.target_factory_id, lnk.target_asset_id)
                                 }
                               >
-                                &rarr; {targetName}
-                                {hasLd ? ` (${ld >= 0 ? "+" : ""}${ld.toFixed(1)})` : ""}
+                                <span>{targetName}</span>
+                                {hasLd && (
+                                  <span className="measure">
+                                    {` (${ld >= 0 ? "+" : ""}${ld.toFixed(1)})`}
+                                  </span>
+                                )}
                               </button>
                             );
                           })}

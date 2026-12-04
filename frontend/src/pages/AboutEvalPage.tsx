@@ -147,7 +147,6 @@ export function AboutEvalPage() {
     <>
       <main className="container about-page">
         <header className="guide-head">
-          <p className="landing-kicker">Engineering Proof, Safety Checks &amp; Technical FAQ</p>
           <h1 className="landing-h1">How CausalTwin works and how we verify every safety limit</h1>
           <p className="counter-hero__lede">
             Review the four-step plant onboarding workflow, run live SOP and stress-test checks
@@ -221,7 +220,7 @@ export function AboutEvalPage() {
               )}
 
               {auditResult && (
-                <div className="audit-card" role="status" aria-label="Live safety check results">
+                <div className="audit-results" role="status" aria-label="Live safety check results">
                   <div className="ruled-row__top">
                     <span
                       className={`chip ${
@@ -278,9 +277,8 @@ export function AboutEvalPage() {
         <section className="guide-steps" aria-label="Four-step engineering workflow">
           <h2>Four-step plant rollout</h2>
           <article className="guide-step">
-            <span className="guide-step__num measure">01</span>
             <div>
-              <h3>Connect a historian CSV</h3>
+              <h3>1. Connect a historian CSV</h3>
               <p>
                 Open the simulator and click <strong>+ Import</strong> in the left sidebar to upload
                 a CSV export (up to 50,000 rows and 64 tags), plus optional SOP PDFs/Markdown or a
@@ -291,9 +289,8 @@ export function AboutEvalPage() {
           </article>
 
           <article className="guide-step">
-            <span className="guide-step__num measure">02</span>
             <div>
-              <h3>Separate root causes from downstream alarm storms</h3>
+              <h3>2. Separate root causes from downstream alarm storms</h3>
               <p>
                 Passive downstream gauges often trigger the loudest threshold alerts during an
                 upset. CausalTwin traces process lag upstream to the controllable valve, drive, or
@@ -303,9 +300,8 @@ export function AboutEvalPage() {
           </article>
 
           <article className="guide-step">
-            <span className="guide-step__num measure">03</span>
             <div>
-              <h3>Preview setpoint fixes on the 2D schematic or 3D twin</h3>
+              <h3>3. Preview setpoint fixes on the 2D schematic or 3D twin</h3>
               <p>
                 Drag sliders directly on controllable equipment nodes to preview downstream ripples
                 across connected plants before touching live hardware. Every suggested target keeps
@@ -315,9 +311,8 @@ export function AboutEvalPage() {
           </article>
 
           <article className="guide-step">
-            <span className="guide-step__num measure">04</span>
             <div>
-              <h3>Export CMMS &amp; lockout-tagout work orders</h3>
+              <h3>4. Export CMMS &amp; lockout-tagout work orders</h3>
               <p>
                 Generate SAP PM / IBM Maximo JSON payloads alongside Markdown lockout-tagout
                 checklists backed by exact page references from your plant SOP manuals.
