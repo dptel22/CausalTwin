@@ -649,7 +649,7 @@ export async function runGeneralizedMultimodalIngest(
     ],
   };
 
-  loaded.manifest.description = `${industryDomain} digital twin ingested via CausalTwin v5 multimodal pipeline.`;
+  loaded.manifest.description = `${industryDomain} digital twin ingested via Rootline multimodal pipeline.`;
 
   const response: GeneralizedImportResponse = {
     session_id: "",

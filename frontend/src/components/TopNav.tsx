@@ -5,79 +5,76 @@ export interface TopNavProps {
   fullWidth?: boolean;
 }
 
+/** Geometric converging-node mark for Rootline: two upstream lines converge into one origin node. */
+export function RootlineMark({ size = 22 }: { size?: number }) {
+  return (
+    <svg
+      className="topbar__mark"
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+    >
+      <rect
+        x="1.5"
+        y="1.5"
+        width="21"
+        height="21"
+        rx="6"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeOpacity="0.22"
+      />
+      <path
+        d="M5.5 7.5C8.2 7.5 9.2 12 12.2 12M5.5 16.5C8.2 16.5 9.2 12 12.2 12M12.2 12H18.5"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeOpacity="0.88"
+      />
+      <circle cx="5.5" cy="7.5" r="1.75" fill="var(--color-accent-2)" />
+      <circle cx="5.5" cy="16.5" r="1.75" fill="var(--color-accent-2)" fillOpacity="0.72" />
+      <circle cx="12.2" cy="12" r="2.6" fill="var(--color-accent)" />
+      <circle cx="18.5" cy="12" r="1.65" fill="currentColor" fillOpacity="0.72" />
+    </svg>
+  );
+}
+
 export function TopNav({ fullWidth = false }: TopNavProps) {
   const { pathname } = useLocation();
   const { theme, toggleTheme } = useTheme();
 
-  const isLanding = pathname === "/";
+  const isHome = pathname === "/";
   const isSimulator = pathname === "/app";
-  const isValidation = pathname === "/validation" || pathname === "/about";
+  const isBenchmarks = pathname === "/validation" || pathname === "/about";
   const isContact = pathname === "/contact" || pathname === "/faq";
 
   return (
     <header className="topbar">
       <div className={fullWidth ? "topbar__inner topbar__inner--full" : "topbar__inner"}>
         <Link to="/" className="topbar__brand">
-          <svg
-            className="topbar__mark"
-            width="20"
-            height="20"
-            viewBox="0 0 20 20"
-            fill="none"
-            aria-hidden="true"
-          >
-            <rect
-              x="1.5"
-              y="1.5"
-              width="17"
-              height="17"
-              rx="4.5"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeOpacity="0.35"
-            />
-            <circle cx="6.2" cy="10" r="2.2" fill="var(--color-accent)" />
-            <circle cx="13.8" cy="6.6" r="1.8" fill="var(--color-accent-2)" />
-            <circle cx="13.8" cy="13.4" r="1.8" fill="currentColor" fillOpacity="0.6" />
-            <path
-              d="M8.3 9.1L12 7.3M8.3 10.9L12 12.7"
-              stroke="currentColor"
-              strokeWidth="1.4"
-              strokeLinecap="round"
-              strokeOpacity="0.7"
-            />
-          </svg>
-          <span>CausalTwin</span>
+          <RootlineMark size={22} />
+          <span>Rootline</span>
         </Link>
 
         <nav className="topbar__nav" aria-label="Primary navigation">
-          <Link
-            to="/"
-            className="nav-link"
-            aria-current={isLanding ? "page" : undefined}
-          >
-            Landing
+          <Link to="/" className="nav-link" aria-current={isHome ? "page" : undefined}>
+            Home
           </Link>
-          <Link
-            to="/app"
-            className="nav-link"
-            aria-current={isSimulator ? "page" : undefined}
-          >
+          <Link to="/app" className="nav-link" aria-current={isSimulator ? "page" : undefined}>
             Simulator
           </Link>
           <Link
             to="/validation"
             className="nav-link"
-            aria-current={isValidation ? "page" : undefined}
+            aria-current={isBenchmarks ? "page" : undefined}
           >
-            Validation &amp; Benchmarks
+            Benchmarks
           </Link>
-          <Link
-            to="/contact"
-            className="nav-link"
-            aria-current={isContact ? "page" : undefined}
-          >
-            FAQ / Contact
+          <Link to="/contact" className="nav-link" aria-current={isContact ? "page" : undefined}>
+            Contact
           </Link>
         </nav>
 
@@ -109,7 +106,7 @@ export function TopNav({ fullWidth = false }: TopNavProps) {
                 />
               </svg>
             )}
-            <span>{theme === "dark" ? "Light mode" : "Dark mode"}</span>
+            <span>{theme === "dark" ? "Light" : "Dark"}</span>
           </button>
           {!isSimulator && (
             <Link to="/app" className="btn btn--primary btn--sm">

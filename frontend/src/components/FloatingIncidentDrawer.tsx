@@ -156,10 +156,8 @@ export function FloatingIncidentDrawer({
           onClick={() => setCollapsed(false)}
           data-testid="floating-incident-expand"
         >
-          <span className="floating-pill-dot" aria-hidden="true" />
-          <span className="floating-pill-title">
-            {`${overallPct}% Risk · ${rootAssetLabel}`}
-          </span>
+          <span className="floating-pill-risk measure">{overallPct}% risk</span>
+          <span className="floating-pill-title">{rootAssetLabel}</span>
           {pendingTickets.length > 0 && (
             <span className="floating-pill-count">{pendingTickets.length} LOTO</span>
           )}
@@ -281,9 +279,9 @@ export function FloatingIncidentDrawer({
             )}
 
             {/* Step 1: Safe PLC Containment */}
-            <div className="floating-track-card">
+            <div className="floating-track-section">
               <div className="floating-track-head">
-                <span className="track-label">Step 1 · Stabilize Controls</span>
+                <span className="track-label">Step 1 — Stabilize Controls</span>
                 <span className={`track-state state-${plan?.plc_ramp_status ?? "PENDING"}`}>
                   {plcDone
                     ? "Stabilized"
@@ -303,7 +301,7 @@ export function FloatingIncidentDrawer({
               <div className="floating-track-actions">
                 <button
                   type="button"
-                  className={`btn btn--sm ${plcDone ? "" : "btn--primary"}`}
+                  className={`btn btn--sm ${plcDone ? "btn--done" : "btn--primary"}`}
                   disabled={liveActionBusy || plcDone}
                   onClick={() => onApplyFix("plc_ramp", { factoryId: rootFid })}
                   data-testid="drawer-plc-ramp-btn"
@@ -329,9 +327,9 @@ export function FloatingIncidentDrawer({
 
             {/* Step 2: Controller Firmware Update */}
             {patches.length > 0 && (
-              <div className="floating-track-card">
+              <div className="floating-track-section">
                 <div className="floating-track-head">
-                  <span className="track-label">Step 2 · Controller Firmware Update</span>
+                  <span className="track-label">Step 2 — Controller Firmware Update</span>
                   <span className="track-state">
                     {pendingPatches.length === 0 ? "Installed" : `${pendingPatches.length} Needed`}
                   </span>
@@ -345,7 +343,7 @@ export function FloatingIncidentDrawer({
                         <div className="floating-sub-meta">
                           <strong>{patch.controller_id}</strong>{" "}
                           <span className="mono-inline">
-                            {patch.current_version} -&gt; {patch.target_version}
+                            {patch.current_version} to {patch.target_version}
                           </span>
                         </div>
                         <div className="floating-sub-btns">
@@ -358,7 +356,7 @@ export function FloatingIncidentDrawer({
                           </button>
                           <button
                             type="button"
-                            className={`btn btn--sm ${isDone ? "" : plcDone ? "btn--primary" : "btn--secondary"}`}
+                            className={`btn btn--sm ${isDone ? "btn--done" : plcDone ? "btn--primary" : "btn--secondary"}`}
                             disabled={liveActionBusy || isDone}
                             onClick={() =>
                               onApplyFix("stage_firmware", {
@@ -385,9 +383,9 @@ export function FloatingIncidentDrawer({
 
             {/* Step 3: Department Maintenance & Safety Sign-Off */}
             {tickets.length > 0 && (
-              <div className="floating-track-card">
+              <div className="floating-track-section">
                 <div className="floating-track-head">
-                  <span className="track-label">Step 3 · Department Maintenance &amp; LOTO</span>
+                  <span className="track-label">Step 3 — Department Maintenance &amp; LOTO</span>
                   <span className="track-state">
                     {pendingTickets.length === 0 ? "Completed" : `${pendingTickets.length} Open`}
                   </span>
@@ -398,7 +396,7 @@ export function FloatingIncidentDrawer({
                       <div className="floating-sub-meta">
                         <strong>{ticket.department}</strong>
                         <span className="muted">
-                          {" "}· {ticket.assignee_name} ({ticket.asset_label})
+                          {" "}— {ticket.assignee_name} ({ticket.asset_label})
                         </span>
                       </div>
                       <span className={`ticket-state-badge status-${ticket.status.toLowerCase()}`}>

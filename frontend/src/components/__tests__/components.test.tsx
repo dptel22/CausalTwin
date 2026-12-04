@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
@@ -538,7 +538,7 @@ describe("Option A UI Components", () => {
     expect(screen.getByText(/Isolate 480V main breaker/i)).toBeInTheDocument();
   });
 
-  it("renders TopNav with 4 human-first links and sole Light/Dark theme toggle alongside LandingPage", () => {
+  it("renders TopNav with 4 clean Rootline links and sole Light/Dark theme toggle alongside Homepage", () => {
     render(
       <MemoryRouter initialEntries={["/"]}>
         <TopNav />
@@ -546,20 +546,26 @@ describe("Option A UI Components", () => {
       </MemoryRouter>
     );
 
-    expect(screen.getByRole("link", { name: "Landing" })).toHaveAttribute("href", "/");
-    expect(screen.getByRole("link", { name: "Simulator" })).toHaveAttribute("href", "/app");
-    expect(screen.getByRole("link", { name: "Validation & Benchmarks" })).toHaveAttribute("href", "/validation");
-    expect(screen.getByRole("link", { name: "FAQ / Contact" })).toHaveAttribute("href", "/contact");
+    const primaryNav = screen.getByRole("navigation", { name: "Primary navigation" });
+    expect(within(primaryNav).getByRole("link", { name: "Home" })).toHaveAttribute("href", "/");
+    expect(within(primaryNav).getByRole("link", { name: "Simulator" })).toHaveAttribute("href", "/app");
+    expect(within(primaryNav).getByRole("link", { name: "Benchmarks" })).toHaveAttribute("href", "/validation");
+    expect(within(primaryNav).getByRole("link", { name: "Contact" })).toHaveAttribute("href", "/contact");
 
-    expect(screen.getAllByRole("link", { name: /Launch live simulator/i })[0]).toHaveAttribute("href", "/app");
-    const heroSlider = screen.getByRole("slider", { name: /Try Inlet Mixing PID setpoint/i });
-    expect(heroSlider).toBeInTheDocument();
-    fireEvent.change(heroSlider, { target: { value: "50" } });
-    expect(screen.getByText(/Safe envelope/i)).toBeInTheDocument();
-    expect(screen.getAllByText(/5\.01%/).length).toBeGreaterThan(0);
+    expect(screen.getAllByRole("link", { name: /Launch Simulator/i })[0]).toHaveAttribute("href", "/app");
 
-    fireEvent.click(screen.getByRole("button", { name: /Downstream alarm/i }));
-    expect(screen.getAllByText(/0% fault reduction/i).length).toBeGreaterThan(0);
+    // Interactive hero loop toggle
+    const heroToggle = screen.getByRole("button", { name: /Apply Safe Setpoint/i });
+    expect(heroToggle).toBeInTheDocument();
+    fireEvent.click(heroToggle);
+    expect(screen.getByText(/5\.0% stabilized/i)).toBeInTheDocument();
+
+    // Interactive Beat 2 safe-setpoint preview slider
+    const beatSlider = screen.getByRole("slider", { name: /Preview Boiler Feedwater Valve setpoint/i });
+    expect(beatSlider).toBeInTheDocument();
+    fireEvent.change(beatSlider, { target: { value: "58" } });
+    expect(screen.getByText(/5% risk/i)).toBeInTheDocument();
+    expect(screen.getByText(/Current: 58%/i)).toBeInTheDocument();
 
     // Strictly one site-wide theme toggle lives in TopNav (removed from footers)
     const themeBtns = screen.getAllByRole("button", { name: /Switch to light mode/i });
@@ -570,7 +576,7 @@ describe("Option A UI Components", () => {
     expect(document.documentElement.dataset.theme).toBe("dark");
   });
 
-  it("renders AboutEvalPage (Validation & FAQ) with Validation Lab, FAQ accordion, and clean benchmark table", async () => {
+  it("renders AboutEvalPage (Benchmarks) with causal comparison, Validation Lab, raw ledger, and no Technical FAQ", async () => {
     const summary: EvalSummaryResponse = {
       eval_scorecard: {
         records: [
@@ -630,14 +636,18 @@ describe("Option A UI Components", () => {
     );
 
     expect(
-      screen.getByRole("heading", { name: /How CausalTwin works and how we verify every safety limit/i })
+      screen.getByRole("heading", { name: /Rootline benchmarks and safety proof/i })
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: /Why upstream control beats alarm thresholds/i })
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Run SOP & Safety Check/i })).toBeInTheDocument();
+    // Technical FAQ was moved to ContactPage
     expect(
-      screen.getByText(/How does CausalTwin connect to existing plant historians, SCADA, or P&ID drawings\?/i)
-    ).toBeInTheDocument();
+      screen.queryByText(/How does Rootline connect to existing plant historians, SCADA, or P&ID drawings\?/i)
+    ).not.toBeInTheDocument();
 
-    const disclosure = screen.getByText(/Verified engineering benchmark ledger/i);
+    const disclosure = screen.getByText(/Raw engineering telemetry ledger/i);
     expect(disclosure).toBeInTheDocument();
     fireEvent.click(disclosure);
 
@@ -645,7 +655,7 @@ describe("Option A UI Components", () => {
     expect(screen.queryByText("[Pending M5B run]")).not.toBeInTheDocument();
   });
 
-  it("validates and submits the B2B ContactPage engineering inquiry form", () => {
+  it("validates and submits the Rootline ContactPage form alongside How to Use guide and FAQ", () => {
     render(
       <MemoryRouter>
         <ContactPage />
@@ -653,7 +663,11 @@ describe("Option A UI Components", () => {
     );
 
     expect(
-      screen.getByRole("heading", { name: /Talk directly with a CausalTwin engineer/i })
+      screen.getByRole("heading", { name: /Talk directly with a Rootline engineer/i })
+    ).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: /How to use Rootline/i })).toBeInTheDocument();
+    expect(
+      screen.getByText(/How does Rootline connect to existing plant historians, SCADA, or P&ID drawings\?/i)
     ).toBeInTheDocument();
 
     // Submit empty -> validation errors

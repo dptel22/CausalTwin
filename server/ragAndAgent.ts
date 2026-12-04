@@ -643,7 +643,7 @@ export function answerCopilotQuery(
   if (["trap", "foil", "treeshap", "xgboost", "suppressed", "why not", "gauge"].some((w) => low.includes(w))) {
     return {
       intent: "EXPLAIN_TRAP",
-      answer: `${suppressedExpl} CausalTwin suppresses ${suppressed.length} symptom gauge(s) and focuses on upstream root causes instead.`,
+      answer: `${suppressedExpl} Rootline suppresses ${suppressed.length} symptom gauge(s) and focuses on upstream root causes instead.`,
       actions: [],
       suppressed_explanation: suppressedExpl,
       safety_override_rejected: false,
@@ -2314,7 +2314,7 @@ export class LiveEnterpriseSimulator {
       }
       summary = `PLC containment ramp active (${Object.keys(applied).length} lever(s), ${maxRampSteps || 4}-tick DT-CBF slew): plant risk ${(riskBefore * 100).toFixed(1)}% -> ${(afterTick.overall_risk * 100).toFixed(1)}%. ${isCompound ? "Residual risk remains until Firmware Patch and Department LOTO repair complete." : `Hardware LOTO pending for ${lotoBlocked.join(", ")}.`}`;
     } else {
-      const tag = fromAutopilot ? "Auto-Pilot DT-CBF" : "CausalTwin DT-CBF";
+      const tag = fromAutopilot ? "Auto-Pilot DT-CBF" : "Rootline DT-CBF";
       summary = `${tag} initiated ${maxRampSteps || 4}-tick safe ramp on ${Object.keys(applied).length} root lever(s) across ${fidsToFix.length} plant(s): risk ${(riskBefore * 100).toFixed(1)}% -> ${(afterTick.overall_risk * 100).toFixed(1)}%.`;
     }
 

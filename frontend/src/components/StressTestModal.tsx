@@ -94,7 +94,7 @@ export function StressTestModal({ open, enterpriseId, onClose }: StressTestModal
         <div>
           <h2 id="stress-modal-title">Unscripted Multi-Fault Stress Test</h2>
           <span className="label-muted">
-            Randomized 1-to-3 factory shocks | CausalTwin DT-CBF vs. Correlation Foil vs. Placebo
+            Randomized 1-to-3 factory shocks | Rootline DT-CBF vs. Correlation Foil vs. Placebo
           </span>
         </div>
         <button type="button" className="btn btn--sm" onClick={handleClose}>
@@ -164,7 +164,7 @@ export function StressTestModal({ open, enterpriseId, onClose }: StressTestModal
           <>
             <div className="stress-metrics" role="region" aria-label="Stress test aggregate metrics">
               <div className="stress-metric">
-                <span className="label-muted">CausalTwin DT-CBF Relief</span>
+                <span className="label-muted">Rootline DT-CBF Relief</span>
                 <span className="stress-metric__val measure comparison-stat--ok">
                   {result.causal_mean_risk_reduction_pct.toFixed(1)}%
                 </span>
@@ -208,7 +208,7 @@ export function StressTestModal({ open, enterpriseId, onClose }: StressTestModal
                     <th>Trial</th>
                     <th>Injected Faults</th>
                     <th>Baseline</th>
-                    <th>CausalTwin</th>
+                    <th>Rootline</th>
                     <th>Foil</th>
                     <th>DT-CBF</th>
                   </tr>

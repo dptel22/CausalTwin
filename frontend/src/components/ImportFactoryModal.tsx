@@ -76,7 +76,7 @@ export function ImportFactoryModal({
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = "causaltwin_template.csv";
+      a.download = "rootline_template.csv";
       a.click();
       URL.revokeObjectURL(url);
     } catch (err) {

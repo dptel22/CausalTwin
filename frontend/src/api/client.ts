@@ -77,7 +77,7 @@ function guidanceForStatus(status: number, detail: string): string {
       if (status >= 500) {
         return "Backend returned a server error. Verify the server logs and retry.";
       }
-      return "Check your connection to the CausalTwin backend and retry.";
+      return "Check your connection to the Rootline backend and retry.";
   }
 }
 

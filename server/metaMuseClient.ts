@@ -60,7 +60,7 @@ export interface MetaCompletionResult {
 
 export const SYSTEM_PROMPTS = {
   RELIABILITY_COPILOT: [
-    "You are CausalTwin's senior industrial reliability engineer assistant.",
+    "You are Rootline's senior industrial reliability engineer assistant.",
     "STRICT SAFETY & GROUNDING RULES:",
     "1. NEVER invent causal edges, numeric setpoints, risk percentages, or SOP citations. Quote ONLY verified numbers and citations supplied in the TOOL_CONTEXT.",
     "2. Distinguish upstream root causes from downstream symptom traps explicitly. Never recommend adjusting an OBSERVABLE_ONLY or SYMPTOM_TRAP gauge.",
@@ -70,7 +70,7 @@ export const SYSTEM_PROMPTS = {
   ].join("\n"),
 
   MULTIMODAL_INGESTOR: [
-    "You are CausalTwin's plug-and-play multimodal plant ingestion engine.",
+    "You are Rootline's plug-and-play multimodal plant ingestion engine.",
     "STRICT GROUNDING RULES:",
     "1. Map every equipment node and directed pipe/signal arrow visible in the schematic or engineering notes onto exact telemetry columns when provided.",
     "2. Classify each node accurately into SOFTWARE_PLC_CONTROL, HARDWARE_MAINTENANCE, PROCESS_OPTIMIZATION, OBSERVABLE_ONLY, or SYMPTOM_TRAP.",
@@ -79,7 +79,7 @@ export const SYSTEM_PROMPTS = {
   ].join("\n"),
 
   SCHEMATIC_UPGRADE_ADVISOR: [
-    "You are CausalTwin's senior process & controls upgrade architect.",
+    "You are Rootline's senior process & controls upgrade architect.",
     "Inspect the uploaded plant schematic alongside the active digital twin topology and SOP constraints.",
     "Identify single points of failure, missing redundancy, nonlinear cascade bottlenecks, and outdated control interlocks.",
     "Recommend concrete Hardware upgrades (parts + responsible engineering department) and IEC 61131-3 Firmware/PLC control upgrades (specific anti-windup, feedforward, or watchdog logic).",

@@ -36,23 +36,100 @@ function buildPath(points: Array<{ x: number; y: number }>): string {
     .join(" ");
 }
 
-function getLongestSegmentMidpoint(points: Array<{ x: number; y: number }>): { x: number; y: number } {
-  if (points.length === 0) return { x: 0, y: 0 };
+function rectOverlapArea(
+  ax1: number,
+  ay1: number,
+  ax2: number,
+  ay2: number,
+  bx1: number,
+  by1: number,
+  bx2: number,
+  by2: number
+): number {
+  const ox = Math.max(0, Math.min(ax2, bx2) - Math.max(ax1, bx1));
+  const oy = Math.max(0, Math.min(ay2, by2) - Math.max(ay1, by1));
+  return ox * oy;
+}
+
+function getClearLabelPoint(
+  points: Array<{ x: number; y: number }>,
+  nodes: Array<{ x: number; y: number; width: number; height: number }>,
+  pillW: number,
+  placed: Array<{ x: number; y: number; w: number; h: number }>,
+  idx: number
+): { x: number; y: number } {
+  if (!points || points.length === 0) return { x: 0, y: 0 };
   if (points.length === 1) return points[0];
-  let bestIdx = 0;
-  let bestLen = -1;
+
+  const halfW = pillW / 2 + 6;
+  const halfH = 12;
+  const preferredShift = idx % 2 === 0 ? -14 : 14;
+  const yOffsets = [preferredShift, -preferredShift, 0, -26, 26];
+
+  let bestPt = {
+    x: (points[0].x + points[points.length - 1].x) / 2,
+    y: (points[0].y + points[points.length - 1].y) / 2,
+  };
+  let bestScore = -Infinity;
+
   for (let i = 0; i < points.length - 1; i++) {
-    const dx = points[i + 1].x - points[i].x;
-    const dy = points[i + 1].y - points[i].y;
-    const len = Math.hypot(dx, dy);
-    if (len > bestLen) {
-      bestLen = len;
-      bestIdx = i;
+    const a = points[i];
+    const b = points[i + 1];
+    const segLen = Math.hypot(b.x - a.x, b.y - a.y);
+    if (segLen < 12) continue;
+
+    for (const t of [0.25, 0.4, 0.5, 0.6, 0.75]) {
+      const bx = a.x + (b.x - a.x) * t;
+      const by = a.y + (b.y - a.y) * t;
+
+      for (const dyOff of yOffsets) {
+        const px = bx;
+        const py = by + dyOff;
+        const lx1 = px - halfW;
+        const ly1 = py - halfH;
+        const lx2 = px + halfW;
+        const ly2 = py + halfH;
+
+        let overlapPenalty = 0;
+        let minBoxClearance = Infinity;
+
+        for (const n of nodes) {
+          const area = rectOverlapArea(lx1, ly1, lx2, ly2, n.x - 4, n.y - 4, n.x + n.width + 4, n.y + n.height + 4);
+          if (area > 0) {
+            overlapPenalty += 4000 + area * 8;
+          }
+          const dx = Math.max(n.x - lx2, 0, lx1 - (n.x + n.width));
+          const dy = Math.max(n.y - ly2, 0, ly1 - (n.y + n.height));
+          const dist = Math.hypot(dx, dy);
+          if (dist < minBoxClearance) minBoxClearance = dist;
+        }
+
+        for (const p of placed) {
+          const area = rectOverlapArea(
+            lx1,
+            ly1,
+            lx2,
+            ly2,
+            p.x - p.w / 2 - 4,
+            p.y - p.h / 2 - 4,
+            p.x + p.w / 2 + 4,
+            p.y + p.h / 2 + 4
+          );
+          if (area > 0) {
+            overlapPenalty += 2500 + area * 6;
+          }
+        }
+
+        const shiftCost = Math.abs(dyOff) * 0.45;
+        const score = minBoxClearance * 4 + Math.min(segLen, 260) * 0.12 - overlapPenalty - shiftCost;
+        if (score > bestScore) {
+          bestScore = score;
+          bestPt = { x: px, y: py };
+        }
+      }
     }
   }
-  const a = points[bestIdx];
-  const b = points[bestIdx + 1];
-  return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+  return bestPt;
 }
 
 export function EnterpriseTopologyCanvas({
@@ -85,7 +162,7 @@ export function EnterpriseTopologyCanvas({
 
   const layout = useMemo(() => {
     const g = new dagre.graphlib.Graph();
-    g.setGraph({ rankdir: "LR", nodesep: 26, ranksep: 68, marginx: 20, marginy: 20 });
+    g.setGraph({ rankdir: "LR", nodesep: 52, ranksep: 228, marginx: 28, marginy: 28 });
     g.setDefaultEdgeLabel(() => ({}));
 
     for (const fid of enterprise.factory_ids) {
@@ -325,9 +402,8 @@ export function EnterpriseTopologyCanvas({
               </marker>
             </defs>
 
-            {layout.edges.map(({ link, points }, idx) => {
+            {layout.edges.map(({ link, points }) => {
               const d = buildPath(points);
-              const mid = getLongestSegmentMidpoint(points);
               const startPt = points[0];
               const endPt = points[points.length - 1];
               const delta = linkDeltas[link.link_id] ?? 0;
@@ -379,39 +455,12 @@ export function EnterpriseTopologyCanvas({
                   ? "url(#ent-arrow-fault)"
                   : "url(#ent-arrow-causal)";
 
-              const labelText = `${link.label} (+${lagRaw})${
-                isRippling ? ` ${delta >= 0 ? "+" : ""}${delta.toFixed(1)}` : ""
-              }`;
-              const pillW = Math.max(132, Math.round(labelText.length * 6.8 + 20));
-              const yShift = (idx % 2 === 0 ? -1 : 1) * 14;
-
               return (
                 <g key={link.link_id} data-lag={lagBucket}>
                   <path d={d} className={baseCls} markerEnd={marker} />
                   <path d={d} className={flowCls} />
                   {startPt && <circle cx={startPt.x} cy={startPt.y} r="4.5" className={portCls} />}
                   {endPt && <circle cx={endPt.x} cy={endPt.y} r="4.5" className={portCls} />}
-                  <g
-                    transform={`translate(${mid.x}, ${mid.y + yShift})`}
-                    className={isDimmed ? "pid-edge--dimmed" : undefined}
-                  >
-                    <rect
-                      x={-pillW / 2}
-                      y="-10"
-                      width={pillW}
-                      height="20"
-                      rx="4"
-                      className={`pid-lag-bg ${isCascade && !isRippling ? "pid-lag-bg--fault" : ""}`}
-                    />
-                    <text
-                      x="0"
-                      y="3.5"
-                      textAnchor="middle"
-                      className={`pid-lag-text ${isCascade && !isRippling ? "pid-lag-text--fault" : ""}`}
-                    >
-                      {labelText}
-                    </text>
-                  </g>
                 </g>
               );
             })}
@@ -510,6 +559,59 @@ export function EnterpriseTopologyCanvas({
               );
             })}
           </div>
+
+          <svg
+            className="pid-svg-labels"
+            width={layout.width}
+            height={layout.height}
+            viewBox={`0 0 ${layout.width} ${layout.height}`}
+            aria-hidden="true"
+          >
+            {(() => {
+              const placedLabels: Array<{ x: number; y: number; w: number; h: number }> = [];
+              return layout.edges.map(({ link, points }, idx) => {
+                const delta = linkDeltas[link.link_id] ?? 0;
+                const isRippling = hasInterventions && Math.abs(delta) >= 0.05;
+                const srcRisk = predictedRisks[link.source_factory_id] ?? 0;
+                const isCascade =
+                  Boolean(enterpriseReport?.active_cascades.some((c) => c.link_id === link.link_id)) ||
+                  srcRisk >= 0.25;
+                const isDimmed = Boolean(topologyFocus && !topologyFocus.linkIds.has(link.link_id));
+                const lagRaw = link.lag_ticks ?? 1;
+                const labelText = `${link.label} (+${lagRaw})${
+                  isRippling ? ` ${delta >= 0 ? "+" : ""}${delta.toFixed(1)}` : ""
+                }`;
+                const pillW = Math.max(114, Math.round(labelText.length * 6.3 + 16));
+                const mid = getClearLabelPoint(points, layout.nodes, pillW, placedLabels, idx);
+                placedLabels.push({ x: mid.x, y: mid.y, w: pillW, h: 20 });
+
+                return (
+                  <g
+                    key={`lbl-${link.link_id}`}
+                    transform={`translate(${mid.x}, ${mid.y})`}
+                    className={isDimmed ? "pid-edge--dimmed" : undefined}
+                  >
+                    <rect
+                      x={-pillW / 2}
+                      y="-10"
+                      width={pillW}
+                      height="20"
+                      rx="4"
+                      className={`pid-lag-bg ${isCascade && !isRippling ? "pid-lag-bg--fault" : ""}`}
+                    />
+                    <text
+                      x="0"
+                      y="3.5"
+                      textAnchor="middle"
+                      className={`pid-lag-text ${isCascade && !isRippling ? "pid-lag-text--fault" : ""}`}
+                    >
+                      {labelText}
+                    </text>
+                  </g>
+                );
+              });
+            })()}
+          </svg>
         </div>
       </div>
 

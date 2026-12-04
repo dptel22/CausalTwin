@@ -1,19 +1,21 @@
-# CausalTwin Design System (`DESIGN.md`)
+# Rootline Design System (`DESIGN.md`)
 
-Canonical visual, typographic, surface, motion, and accessibility contract for CausalTwin across all four routes: **Landing** (`/`), **Simulator** (`/app`), **Validation & Benchmarks** (`/validation`), and **FAQ / Contact** (`/contact`).
+Canonical visual, typographic, surface, motion, and accessibility contract for **Rootline** across all four routes: **Home** (`/`), **Simulator** (`/app`), **Benchmarks** (`/validation`), and **Contact** (`/contact`).
 
 ---
 
 ## 1. Visual Posture & Brand Identity
 
+- **Brand & Mark**: **Rootline** with a geometric converging-node SVG emblem (two upstream traces converging into one crisp origin node).
 - **Design Language**: Linear precision + ISA-101 industrial control-room clarity.
 - **Modes**:
   - **Dark Mode (*Obsidian Control Room*)**: Deep neutral obsidian-slate surfaces (`#0A0D12` canvas, `#10151D` workspace chrome, `#161D28` elevated cards) with subtle translucent hairlines, crisp off-white text (`#F2F5FA`), and calm muted secondary ink (`#94A3B8`).
   - **Light Mode (*Luminous Porcelain*)**: Pure crisp white cards (`#FFFFFF`) over a bright neutral architectural canvas (`#F5F7FA`) with clean `#E2E8F0` hairlines and high-contrast slate ink (`#0F172A`).
 - **Route Mode Separation (`impeccable`)**:
-  - `/` (**Persuade**): Editorial hero above the fold (1280×800), interactive live line preview, quiet proof strip, zero uppercase micro-eyebrow clutter.
-  - `/app` (**Operate**): High-readability control-room console (default 75%–95% canvas readability), single unified workspace bar with **1-Click Demo Scenarios**, calm nominal state, vivid semantic fault highlighting, and zero duplicate primary controls.
-  - `/validation` & `/contact` (**Read**): Comfortable 65–75ch reading measure, tabular-aligned benchmark tables, crisp focus-visible form controls and accordions.
+  - `/` (**Persuade — Home**): Visual-first hero above the fold (1280×800), live interactive process-loop preview, 3-beat directional left-right scroll walkthrough, 5-plant quick-launch grid, quiet close. Zero pitch-deck essays or FAQ bloat.
+  - `/app` (**Operate — Simulator**): High-readability control-room console with generous open edge-label corridors, unified bottom analytics tray (Safe Setpoint Simulator + Recharts Diagnostic Timeline), crisp single-shell divider Incident Drawer, and zero duplicate primary controls.
+  - `/validation` (**Read — Benchmarks**): Relocated causal-vs-threshold proof, plain-English visual benchmark bars + optional raw telemetry ledger, and interactive Validation Lab (zero FAQ clutter).
+  - `/contact` (**Read — Contact & FAQ**): 3-step "How to Use Rootline" quickstart, complete Operations & Technical FAQ (`/contact#faq`, `/faq`), and pilot inquiry form (`engineering@rootline.io`).
 
 ---
 

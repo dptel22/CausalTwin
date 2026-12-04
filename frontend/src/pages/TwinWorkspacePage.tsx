@@ -41,6 +41,10 @@ import {
   type ChatTranscriptItem,
   type DockTab,
 } from "../components/ControlDock";
+import {
+  BottomAnalyticsTray,
+  type AnalyticsTrayTab,
+} from "../components/BottomAnalyticsTray";
 import { EnterpriseSidebar } from "../components/EnterpriseSidebar";
 import { EnterpriseTopologyCanvas } from "../components/EnterpriseTopologyCanvas";
 import { FloatingIncidentDrawer } from "../components/FloatingIncidentDrawer";
@@ -48,7 +52,13 @@ import { ImportFactoryModal } from "../components/ImportFactoryModal";
 import { PidCausalSchematic } from "../components/PidCausalSchematic";
 import { RiskSparklineScrubber } from "../components/RiskSparklineScrubber";
 import { WorkOrderModal } from "../components/WorkOrderModal";
-import { humanizeFixSummary } from "../lib/humanLabels";
+import {
+  appendDiagnosticPoint,
+  normalizeSignalPct,
+  seedDiagnosticTimeline,
+  type DiagnosticTimelinePoint,
+} from "../lib/analyticsHelpers";
+import { ACTIONABLE_DOMAINS, humanizeFixSummary } from "../lib/humanLabels";
 import { evaluateEnterpriseSnapshots } from "../lib/scmEvaluator";
 
 const LazyFactoryTwin3D = lazy(() => import("../components/FactoryTwin3D"));
@@ -125,6 +135,13 @@ export function TwinWorkspacePage() {
     assetId: string;
     seq: number;
   } | null>(null);
+  const [trayOpen, setTrayOpen] = useState<boolean>(false);
+  const [trayTab, setTrayTab] = useState<AnalyticsTrayTab>("setpoints");
+  const [trayInstantToggle, setTrayInstantToggle] = useState<boolean>(false);
+  const [highlightedAssetId, setHighlightedAssetId] = useState<string | null>(null);
+  const [diagnosticTimelines, setDiagnosticTimelines] = useState<
+    Record<string, DiagnosticTimelinePoint[]>
+  >({});
 
   const [loading, setLoading] = useState(true);
   const [analyzing, setAnalyzing] = useState(false);
@@ -1025,6 +1042,110 @@ export function TwinWorkspacePage() {
 
   const hasActiveIncident = Boolean(activeIncident ?? liveTick?.latest_incident);
 
+  const activePrimaryRootAsset = useMemo(() => {
+    if (!activeManifest) return null;
+    const rcId = activeReport?.root_causes[0]?.asset_id;
+    return (
+      activeManifest.assets.find((a) => a.id === rcId) ??
+      activeManifest.assets.find((a) => ACTIONABLE_DOMAINS.has(a.domain_type)) ??
+      activeManifest.assets[0] ??
+      null
+    );
+  }, [activeManifest, activeReport?.root_causes]);
+
+  const activeSymptomAsset = useMemo(() => {
+    if (!activeManifest) return null;
+    const suppressedId = activeReport?.dispatch_actions.find(
+      (a) => a.action_kind === "SUPPRESSED_SYMPTOM"
+    )?.asset_id;
+    return (
+      activeManifest.assets.find((a) => a.id === suppressedId) ??
+      activeManifest.assets.find((a) => a.domain_type === "SYMPTOM_TRAP") ??
+      activeManifest.assets.find(
+        (a) => !ACTIONABLE_DOMAINS.has(a.domain_type) && a.id !== activeManifest.target_metric
+      ) ??
+      activeManifest.assets[activeManifest.assets.length - 1] ??
+      null
+    );
+  }, [activeManifest, activeReport?.dispatch_actions]);
+
+  const activeBaselineRisk = baselineFactoryRisks[activeFactoryId] ?? 0;
+  const activeSimulatedRisk = liveFactoryRisks[activeFactoryId] ?? activeBaselineRisk;
+  const currentTickNumber = activeTick?.tick_index ?? liveTick?.live_tick ?? 0;
+
+  useEffect(() => {
+    if (!activeManifest) return;
+    const riskPct = Number((activeSimulatedRisk * 100).toFixed(1));
+    const rootVal = activePrimaryRootAsset
+      ? activeInterventions[activePrimaryRootAsset.id] ??
+        activePredictedState[activePrimaryRootAsset.id] ??
+        activeTick?.values[activePrimaryRootAsset.id] ??
+        activePrimaryRootAsset.nominal_value
+      : 0;
+    const sympVal = activeSymptomAsset
+      ? activePredictedState[activeSymptomAsset.id] ??
+        activeTick?.values[activeSymptomAsset.id] ??
+        activeSymptomAsset.nominal_value
+      : 0;
+
+    setDiagnosticTimelines((prev) => {
+      const existing = prev[activeFactoryId];
+      if (!existing || existing.length === 0) {
+        return {
+          ...prev,
+          [activeFactoryId]: seedDiagnosticTimeline({
+            currentTick: currentTickNumber,
+            riskPct,
+            rootAsset: activePrimaryRootAsset,
+            symptomAsset: activeSymptomAsset,
+            rootVal,
+            symptomVal: sympVal,
+          }),
+        };
+      }
+      const last = existing[existing.length - 1];
+      let eventTag: DiagnosticTimelinePoint["eventTag"];
+      if (last.riskPct < 20 && riskPct >= 25) {
+        eventTag = "Fault Onset";
+      } else if (last.riskPct >= 25 && riskPct < 15) {
+        eventTag = "Stabilized";
+      } else if (hasInterventions && last.riskPct - riskPct >= 8) {
+        eventTag = "Safe Setpoint";
+      }
+      const nextPt: DiagnosticTimelinePoint = {
+        tick: currentTickNumber,
+        label: `#${currentTickNumber}`,
+        riskPct,
+        rootCauseSignal: normalizeSignalPct(rootVal, activePrimaryRootAsset),
+        symptomSignal: normalizeSignalPct(sympVal, activeSymptomAsset),
+        rootCauseRaw: Number(rootVal.toFixed(2)),
+        symptomRaw: Number(sympVal.toFixed(2)),
+        eventTag,
+      };
+      const updated = appendDiagnosticPoint(existing, nextPt, 60);
+      if (updated === existing) return prev;
+      return { ...prev, [activeFactoryId]: updated };
+    });
+  }, [
+    activeFactoryId,
+    activeManifest,
+    activePrimaryRootAsset,
+    activeSymptomAsset,
+    activeSimulatedRisk,
+    activeInterventions,
+    activePredictedState,
+    activeTick?.values,
+    currentTickNumber,
+    hasInterventions,
+  ]);
+
+  const handleToggleAnalyticsTray = useCallback((fromKeyboard = false) => {
+    setTrayInstantToggle(fromKeyboard);
+    setTrayOpen((prev) => !prev);
+  }, []);
+
+  const activeTimelinePoints = diagnosticTimelines[activeFactoryId] ?? [];
+
   return (
     <div className="enterprise-room">
       {hudHidden && (
@@ -1242,166 +1363,201 @@ export function TwinWorkspacePage() {
               : ""
           }`}
         >
-          {loading && !enterprise ? (
-            <div className="container" style={{ paddingBlock: "var(--space-xl)" }}>
-              <div className="skeleton" style={{ minHeight: "420px" }} />
-            </div>
-          ) : activeView === "overview" && enterprise ? (
-            <EnterpriseTopologyCanvas
-              enterprise={enterprise}
-              manifests={manifests}
-              factorySummaries={factorySummaries}
-              enterpriseTick={enterpriseTick}
-              enterpriseReport={enterpriseReport}
-              predictedStates={clientEnterpriseEval?.predictedStates ?? {}}
-              predictedRisks={liveFactoryRisks}
-              linkDeltas={clientEnterpriseEval?.linkDeltas ?? {}}
-              hasInterventions={hasInterventions}
-              onDrillDownFactory={(fid) => handleSelectFactory(fid)}
-            />
-          ) : activeManifest ? (
-            <div className="enterprise-pid-wrap">
-              {(incomingLinks.length > 0 || outgoingLinks.length > 0) && (
-                <div className="tieline-ribbon" aria-label="Cross-plant tie-line connections">
-                  {tieRibbonExpanded ? (
-                    <div className="tieline-ribbon__groups">
-                      {incomingLinks.length > 0 && (
-                        <div className="tieline-ribbon__group">
-                          <span className="label-muted">&larr; Supplied by:</span>
-                          {incomingLinks.map((lnk) => (
-                            <button
-                              key={lnk.link_id}
-                              type="button"
-                              className="tieline-chip"
-                              onClick={() =>
-                                handleSelectFactory(lnk.source_factory_id, lnk.source_asset_id)
-                              }
-                            >
-                              {factoryNamesMap[lnk.source_factory_id] ?? lnk.source_factory_id} (
-                              {lnk.label}, +{lnk.lag_ticks})
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                      {outgoingLinks.length > 0 && (
-                        <div className="tieline-ribbon__group">
-                          <span className="label-muted">&rarr; Feeds into:</span>
-                          {outgoingLinks.map((lnk) => {
-                            const delta = clientEnterpriseEval?.linkDeltas[lnk.link_id];
-                            return (
+          <div className="enterprise-canvas-area">
+            {loading && !enterprise ? (
+              <div className="container" style={{ paddingBlock: "var(--space-xl)" }}>
+                <div className="skeleton" style={{ minHeight: "420px" }} />
+              </div>
+            ) : activeView === "overview" && enterprise ? (
+              <EnterpriseTopologyCanvas
+                enterprise={enterprise}
+                manifests={manifests}
+                factorySummaries={factorySummaries}
+                enterpriseTick={enterpriseTick}
+                enterpriseReport={enterpriseReport}
+                predictedStates={clientEnterpriseEval?.predictedStates ?? {}}
+                predictedRisks={liveFactoryRisks}
+                linkDeltas={clientEnterpriseEval?.linkDeltas ?? {}}
+                hasInterventions={hasInterventions}
+                onDrillDownFactory={(fid) => handleSelectFactory(fid)}
+              />
+            ) : activeManifest ? (
+              <div className="enterprise-pid-wrap">
+                {(incomingLinks.length > 0 || outgoingLinks.length > 0) && (
+                  <div className="tieline-ribbon" aria-label="Cross-plant tie-line connections">
+                    {tieRibbonExpanded ? (
+                      <div className="tieline-ribbon__groups">
+                        {incomingLinks.length > 0 && (
+                          <div className="tieline-ribbon__group">
+                            <span className="label-muted">&larr; Supplied by:</span>
+                            {incomingLinks.map((lnk) => (
                               <button
                                 key={lnk.link_id}
                                 type="button"
                                 className="tieline-chip"
                                 onClick={() =>
-                                  handleSelectFactory(lnk.target_factory_id, lnk.target_asset_id)
+                                  handleSelectFactory(lnk.source_factory_id, lnk.source_asset_id)
                                 }
                               >
-                                {factoryNamesMap[lnk.target_factory_id] ?? lnk.target_factory_id} (
+                                {factoryNamesMap[lnk.source_factory_id] ?? lnk.source_factory_id} (
                                 {lnk.label}, +{lnk.lag_ticks})
-                                {delta !== undefined && Math.abs(delta) >= 0.05
-                                  ? ` ${delta >= 0 ? "+" : ""}${delta.toFixed(1)}`
-                                  : ""}
                               </button>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  ) : (
-                    <span className="label-muted">
-                      Connected lines: {incomingLinks.length} upstream, {outgoingLinks.length} downstream
-                    </span>
-                  )}
-                  <button
-                    type="button"
-                    className="btn btn--sm"
-                    onClick={() => setTieRibbonExpanded((p) => !p)}
-                  >
-                    {tieRibbonExpanded ? "Hide lines" : "Show lines"}
-                  </button>
-                </div>
-              )}
-
-              {viewMode === "3d" ? (
-                <Suspense
-                  fallback={
-                    <div className="twin3d-fallback">
-                      <div className="twin3d-fallback__card">
-                        <span className="chip chip--cool">Loading 3D Equipment View</span>
-                        <p className="label-muted">Preparing interactive 3D equipment scene...</p>
+                            ))}
+                          </div>
+                        )}
+                        {outgoingLinks.length > 0 && (
+                          <div className="tieline-ribbon__group">
+                            <span className="label-muted">&rarr; Feeds into:</span>
+                            {outgoingLinks.map((lnk) => {
+                              const delta = clientEnterpriseEval?.linkDeltas[lnk.link_id];
+                              return (
+                                <button
+                                  key={lnk.link_id}
+                                  type="button"
+                                  className="tieline-chip"
+                                  onClick={() =>
+                                    handleSelectFactory(lnk.target_factory_id, lnk.target_asset_id)
+                                  }
+                                >
+                                  {factoryNamesMap[lnk.target_factory_id] ?? lnk.target_factory_id} (
+                                  {lnk.label}, +{lnk.lag_ticks})
+                                  {delta !== undefined && Math.abs(delta) >= 0.05
+                                    ? ` ${delta >= 0 ? "+" : ""}${delta.toFixed(1)}`
+                                    : ""}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
                       </div>
-                    </div>
-                  }
-                >
-                  <LazyFactoryTwin3D
+                    ) : (
+                      <span className="label-muted">
+                        Connected lines: {incomingLinks.length} upstream, {outgoingLinks.length} downstream
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn--sm"
+                      onClick={() => setTieRibbonExpanded((p) => !p)}
+                    >
+                      {tieRibbonExpanded ? "Hide lines" : "Show lines"}
+                    </button>
+                  </div>
+                )}
+
+                {viewMode === "3d" ? (
+                  <Suspense
+                    fallback={
+                      <div className="twin3d-fallback">
+                        <div className="twin3d-fallback__card">
+                          <span className="chip chip--cool">Loading 3D Equipment View</span>
+                          <p className="label-muted">Preparing interactive 3D equipment scene...</p>
+                        </div>
+                      </div>
+                    }
+                  >
+                    <LazyFactoryTwin3D
+                      manifest={activeManifest}
+                      tick={activeTick}
+                      report={activeReport}
+                      predictedState={activePredictedState}
+                      interventions={activeInterventions}
+                      selectedAssetId={selectedAssetId}
+                      viewMode={viewMode}
+                      onChangeViewMode={setViewMode}
+                      onSelectAsset={(id) => {
+                        setSelectedAssetId(id);
+                        setDrawerOpen(true);
+                        setActiveTab("inspect");
+                        syncUrl("factory", activeFactoryId, enterpriseTick?.tick_index ?? null, id);
+                      }}
+                      onFallbackTo2D={() => setViewMode("schematic")}
+                    />
+                  </Suspense>
+                ) : (
+                  <PidCausalSchematic
                     manifest={activeManifest}
                     tick={activeTick}
                     report={activeReport}
-                    predictedState={activePredictedState}
-                    interventions={activeInterventions}
                     selectedAssetId={selectedAssetId}
-                    viewMode={viewMode}
-                    onChangeViewMode={setViewMode}
                     onSelectAsset={(id) => {
                       setSelectedAssetId(id);
                       setDrawerOpen(true);
                       setActiveTab("inspect");
                       syncUrl("factory", activeFactoryId, enterpriseTick?.tick_index ?? null, id);
                     }}
-                    onFallbackTo2D={() => setViewMode("schematic")}
+                    interventions={activeInterventions}
+                    onChangeIntervention={handleChangeIntervention}
+                    onCommitWhatIf={handleCommitFactoryWhatIf}
+                    onResetIntervention={handleResetIntervention}
+                    focusNodeRequest={focusNodeRequest}
+                    viewMode={viewMode}
+                    onChangeViewMode={setViewMode}
+                    analyzing={analyzing}
+                    outgoingLinks={outgoingLinks}
+                    linkDeltas={clientEnterpriseEval?.linkDeltas ?? {}}
+                    factoryNames={factoryNamesMap}
+                    onNavigateFactory={(fid, aid) => handleSelectFactory(fid, aid)}
+                    predictedStateOverride={activePredictedState}
+                    highlightedAssetId={highlightedAssetId}
                   />
-                </Suspense>
-              ) : (
-                <PidCausalSchematic
-                  manifest={activeManifest}
-                  tick={activeTick}
-                  report={activeReport}
-                  selectedAssetId={selectedAssetId}
-                  onSelectAsset={(id) => {
-                    setSelectedAssetId(id);
-                    setDrawerOpen(true);
-                    setActiveTab("inspect");
-                    syncUrl("factory", activeFactoryId, enterpriseTick?.tick_index ?? null, id);
-                  }}
-                  interventions={activeInterventions}
-                  onChangeIntervention={handleChangeIntervention}
-                  onCommitWhatIf={handleCommitFactoryWhatIf}
-                  onResetIntervention={handleResetIntervention}
-                  focusNodeRequest={focusNodeRequest}
-                  viewMode={viewMode}
-                  onChangeViewMode={setViewMode}
-                  analyzing={analyzing}
-                  outgoingLinks={outgoingLinks}
-                  linkDeltas={clientEnterpriseEval?.linkDeltas ?? {}}
-                  factoryNames={factoryNamesMap}
-                  onNavigateFactory={(fid, aid) => handleSelectFactory(fid, aid)}
-                  predictedStateOverride={activePredictedState}
-                />
-              )}
-            </div>
-          ) : (
-            <div className="empty-state">
-              <p>Select a plant unit or import historian data to begin.</p>
-            </div>
-          )}
-          {!hudHidden && demoMode === "live" && (
-            <FloatingIncidentDrawer
-              liveTick={liveTick}
-              liveIncident={activeIncident}
-              enterprise={enterprise}
-              factoryManifests={manifests}
-              liveActionBusy={liveActionBusy !== null}
-              liveActionFeedback={lastFixMessage}
-              onApplyFix={(strategy, opts) => void handleApplyLiveFix(strategy, opts)}
-              onJumpToNode={(fid, aid) => handleSelectFactory(fid, aid)}
-              onOpenWorkOrders={() => setWorkOrderOpen(true)}
-              onOpenAssistant={() => {
-                setDrawerOpen(true);
-                setActiveTab("copilot");
-                setUnreadProactiveCount(0);
-              }}
-              onDismissFeedback={() => setLastFixMessage(null)}
+                )}
+              </div>
+            ) : (
+              <div className="empty-state">
+                <p>Select a plant unit or import historian data to begin.</p>
+              </div>
+            )}
+            {!hudHidden && demoMode === "live" && (
+              <FloatingIncidentDrawer
+                liveTick={liveTick}
+                liveIncident={activeIncident}
+                enterprise={enterprise}
+                factoryManifests={manifests}
+                liveActionBusy={liveActionBusy !== null}
+                liveActionFeedback={lastFixMessage}
+                onApplyFix={(strategy, opts) => void handleApplyLiveFix(strategy, opts)}
+                onJumpToNode={(fid, aid) => handleSelectFactory(fid, aid)}
+                onOpenWorkOrders={() => setWorkOrderOpen(true)}
+                onOpenAssistant={() => {
+                  setDrawerOpen(true);
+                  setActiveTab("copilot");
+                  setUnreadProactiveCount(0);
+                }}
+                onDismissFeedback={() => setLastFixMessage(null)}
+              />
+            )}
+          </div>
+
+          {!hudHidden && activeManifest && (
+            <BottomAnalyticsTray
+              open={trayOpen}
+              activeTab={trayTab}
+              instantToggle={trayInstantToggle}
+              onToggleOpen={handleToggleAnalyticsTray}
+              onChangeTab={setTrayTab}
+              manifest={activeManifest}
+              plantName={
+                factorySummaries[activeFactoryId]?.role ||
+                activeManifest.factory_name ||
+                activeFactoryId
+              }
+              tick={activeTick}
+              report={activeReport}
+              interventions={activeInterventions}
+              predictedState={activePredictedState}
+              baselineRisk={activeBaselineRisk}
+              simulatedRisk={activeSimulatedRisk}
+              timelinePoints={activeTimelinePoints}
+              rootAssetLabel={activePrimaryRootAsset?.label ?? "Primary Root Cause"}
+              rootAssetUnit={activePrimaryRootAsset?.unit ?? ""}
+              symptomAssetLabel={activeSymptomAsset?.label ?? "Downstream Alarm"}
+              symptomAssetUnit={activeSymptomAsset?.unit ?? ""}
+              onChangeIntervention={handleChangeIntervention}
+              onCommitWhatIf={handleCommitFactoryWhatIf}
+              onResetIntervention={handleResetIntervention}
+              onResetAll={handleResetAll}
+              onHighlightAsset={setHighlightedAssetId}
             />
           )}
         </main>

@@ -35,6 +35,7 @@ export interface PidCausalSchematicProps {
   factoryNames?: Record<string, string>;
   onNavigateFactory?: (factoryId: string, assetId: string) => void;
   predictedStateOverride?: Record<string, number>;
+  highlightedAssetId?: string | null;
 }
 
 type SortKey = "label" | "stage" | "value" | "z_score" | "domain_type";
@@ -77,6 +78,7 @@ export function PidCausalSchematic({
   factoryNames = {},
   onNavigateFactory,
   predictedStateOverride,
+  highlightedAssetId = null,
 }: PidCausalSchematicProps) {
   const stageWrapRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<{
@@ -102,9 +104,10 @@ export function PidCausalSchematic({
     [manifest, report?.causal_graph]
   );
 
+  const activeFocusNodeId = hoveredNodeId ?? highlightedAssetId;
   const causalFocusSet = useMemo(() => {
-    if (!hoveredNodeId) return null;
-    const nodeIds = new Set<string>([hoveredNodeId]);
+    if (!activeFocusNodeId) return null;
+    const nodeIds = new Set<string>([activeFocusNodeId]);
     const edgeKeys = new Set<string>();
     const outAdj = new Map<string, typeof layout.edges>();
     const inAdj = new Map<string, typeof layout.edges>();
@@ -114,8 +117,8 @@ export function PidCausalSchematic({
       outAdj.get(e.source)!.push(e);
       inAdj.get(e.target)!.push(e);
     }
-    const downQueue = [hoveredNodeId];
-    const seenDown = new Set<string>([hoveredNodeId]);
+    const downQueue = [activeFocusNodeId];
+    const seenDown = new Set<string>([activeFocusNodeId]);
     while (downQueue.length > 0) {
       const cur = downQueue.shift()!;
       for (const e of outAdj.get(cur) ?? []) {
@@ -127,8 +130,8 @@ export function PidCausalSchematic({
         }
       }
     }
-    const upQueue = [hoveredNodeId];
-    const seenUp = new Set<string>([hoveredNodeId]);
+    const upQueue = [activeFocusNodeId];
+    const seenUp = new Set<string>([activeFocusNodeId]);
     while (upQueue.length > 0) {
       const cur = upQueue.shift()!;
       for (const e of inAdj.get(cur) ?? []) {
@@ -141,7 +144,7 @@ export function PidCausalSchematic({
       }
     }
     return { nodeIds, edgeKeys };
-  }, [hoveredNodeId, layout.edges]);
+  }, [activeFocusNodeId, layout.edges]);
 
   const fitToViewport = useCallback(() => {
     const box = getViewportBox(stageWrapRef.current);
@@ -488,8 +491,6 @@ export function PidCausalSchematic({
 
                 {layout.edges.map((edge) => {
                   const d = buildPath(edge.points);
-                  const mid =
-                    edge.points[Math.floor(edge.points.length / 2)] ?? { x: 0, y: 0 };
                   const startPt = edge.points[0];
                   const endPt = edge.points[edge.points.length - 1];
                   const isCausal = edge.causalEdge?.status === "VERIFIED_CAUSAL";
@@ -559,29 +560,6 @@ export function PidCausalSchematic({
                       <path d={d} className={flowClass} />
                       {startPt && <circle cx={startPt.x} cy={startPt.y} r="4" className={portClass} />}
                       {endPt && <circle cx={endPt.x} cy={endPt.y} r="4" className={portClass} />}
-                      {edge.causalEdge && (
-                        <g
-                          transform={`translate(${mid.x}, ${mid.y})`}
-                          className={isDimmed ? "pid-edge--dimmed" : undefined}
-                        >
-                          <rect
-                            x="-26"
-                            y="-10"
-                            width="52"
-                            height="18"
-                            rx="3"
-                            className={`pid-lag-bg ${isFaultWave && !isRippling ? "pid-lag-bg--fault" : ""}`}
-                          />
-                          <text
-                            x="0"
-                            y="3"
-                            textAnchor="middle"
-                            className={`pid-lag-text ${isFaultWave && !isRippling ? "pid-lag-text--fault" : ""}`}
-                          >
-                            +{edge.causalEdge.lag} step
-                          </text>
-                        </g>
-                      )}
                     </g>
                   );
                 })}
@@ -833,6 +811,56 @@ export function PidCausalSchematic({
                   );
                 })}
               </div>
+
+              <svg
+                className="pid-svg-labels"
+                width={layout.width}
+                height={layout.height}
+                viewBox={`0 0 ${layout.width} ${layout.height}`}
+                aria-hidden="true"
+              >
+                {layout.edges.map((edge) => {
+                  if (!edge.causalEdge || edge.points.length < 2) return null;
+                  const startPt = edge.points[0];
+                  const endPt = edge.points[edge.points.length - 1];
+                  const midPt =
+                    edge.points.length === 2
+                      ? { x: (startPt.x + endPt.x) / 2, y: (startPt.y + endPt.y) / 2 }
+                      : edge.points[Math.floor(edge.points.length / 2)];
+                  const isFaultWave =
+                    baselineRisk >= 0.2 &&
+                    (rootCauseIds.has(edge.source) ||
+                      Math.abs(tick?.z_scores[edge.source] ?? 0) >= 1.8);
+                  const isRippling =
+                    rippleActiveIds.has(edge.source) && rippleActiveIds.has(edge.target);
+                  const isDimmed = Boolean(causalFocusSet && !causalFocusSet.edgeKeys.has(edge.key));
+
+                  return (
+                    <g
+                      key={`lag-${edge.key}`}
+                      transform={`translate(${midPt.x}, ${midPt.y})`}
+                      className={isDimmed ? "pid-edge--dimmed" : undefined}
+                    >
+                      <rect
+                        x="-28"
+                        y="-10"
+                        width="56"
+                        height="20"
+                        rx="4"
+                        className={`pid-lag-bg ${isFaultWave && !isRippling ? "pid-lag-bg--fault" : ""}`}
+                      />
+                      <text
+                        x="0"
+                        y="3.5"
+                        textAnchor="middle"
+                        className={`pid-lag-text ${isFaultWave && !isRippling ? "pid-lag-text--fault" : ""}`}
+                      >
+                        +{edge.causalEdge.lag} step
+                      </text>
+                    </g>
+                  );
+                })}
+              </svg>
             </div>
           </div>
 
