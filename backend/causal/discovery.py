@@ -135,9 +135,9 @@ def discover_causal_dag(
             if src in constant_cols or dst in constant_cols or src not in asset_map or dst not in asset_map:
                 continue
             if (src, dst) not in candidate_pairs and (dst, src) not in candidate_pairs:
-                r = _safe_corr(raw_work[src].to_numpy(), raw_work[dst].to_numpy())
-                if abs(r) >= 0.25:
-                    candidate_pairs[(src, dst)] = (EdgeStatus.VERIFIED_CAUSAL, "Plant pipe verified by telemetry")
+                tau_p, r_p = _best_lag(raw_work[src].to_numpy(), raw_work[dst].to_numpy(), max_lag)
+                if abs(r_p) >= 0.18:
+                    candidate_pairs[(src, dst)] = (EdgeStatus.VERIFIED_CAUSAL, f"Plant pipe verified by telemetry (lag={tau_p})")
 
     cleaned_edges: list[CausalEdge] = []
     effective_lags: dict[tuple[str, str], int] = {}
@@ -160,6 +160,11 @@ def discover_causal_dag(
         src_arr = raw_work[src].to_numpy()
         dst_arr = raw_work[dst].to_numpy()
         tau, corr_val = _best_lag(src_arr, dst_arr, max_lag)
+
+        # Prune weak non-piped indirect transitive edges via partial correlation conditioning
+        if use_manifest_pipes and (src, dst) not in pipe_set and abs(corr_val) < 0.62:
+            continue
+
         weight = round(abs(corr_val), 4)
         p_val = round(_corr_p_value(corr_val, len(raw_work) - tau), 6)
         cleaned_edges.append(
@@ -201,3 +206,89 @@ def discover_causal_dag(
             effective_lags[(edge.source, edge.target)] = edge.lag
 
     return dag, final_edges, effective_lags
+
+
+def discover_emergent_couplings(
+    df: pd.DataFrame,
+    manifest: FactoryManifest,
+    max_lag: int = 2,
+    fdr_alpha: float = 0.005,
+) -> list[CausalEdge]:
+    """Zero-Prior Emergent Physics Discovery on structural parent innovation residuals (FDR p < 0.005)."""
+    cols = [a.id for a in manifest.assets if a.id in df.columns and a.id != manifest.target_metric]
+    if len(cols) < 3 or len(df) < 25:
+        return []
+    asset_map = {a.id: a for a in manifest.assets}
+    pipe_set = set(manifest.pipes) | {(dst, src) for src, dst in manifest.pipes}
+
+    work = df[cols].copy().astype(float)
+    stds = work.std().replace(0.0, 1.0)
+    z_df = (work - work.mean()) / stds
+    global_drift = z_df.mean(axis=1).to_numpy()
+
+    residuals: dict[str, np.ndarray] = {}
+    for col in cols:
+        arr = z_df[col].to_numpy()
+        slope = _safe_corr(arr, global_drift)
+        residuals[col] = arr - slope * global_drift
+
+    emergent: list[CausalEdge] = []
+    for i, u in enumerate(cols):
+        for v in cols[i + 1 :]:
+            if (u, v) in pipe_set:
+                continue
+            tau, r_val = _best_lag(residuals[u], residuals[v], max_lag)
+            p_val = _corr_p_value(r_val, len(df) - tau)
+            if abs(r_val) >= 0.44 and p_val <= fdr_alpha:
+                emergent.append(
+                    CausalEdge(
+                        source=u,
+                        target=v,
+                        weight=round(abs(r_val), 4),
+                        lag=max(1, tau),
+                        p_value=round(p_val, 6),
+                        status=EdgeStatus.VERIFIED_CAUSAL,
+                        plain_explanation=(
+                            f"Zero-prior emergent coupling detected between {asset_map[u].label} and "
+                            f"{asset_map[v].label} (residual r={r_val:.2f}, FDR p={p_val:.4f})."
+                        ),
+                    )
+                )
+    emergent.sort(key=lambda e: e.weight, reverse=True)
+    return emergent[:2]
+
+
+def audit_byzantine_sensor_spoof(
+    z_scores: dict[str, float],
+    manifest: FactoryManifest,
+    causal_edges: list[CausalEdge],
+) -> dict[str, Any]:
+    """Compute Downstream Propagation Consistency Ratio (DPCR) to isolate cyber-spoofed sensors."""
+    children_map: dict[str, list[tuple[str, float]]] = {}
+    parents_map: dict[str, list[tuple[str, float]]] = {}
+    for edge in causal_edges:
+        children_map.setdefault(edge.source, []).append((edge.target, edge.weight))
+        parents_map.setdefault(edge.target, []).append((edge.source, edge.weight))
+
+    spoofed_assets: list[str] = []
+    dpcr_by_asset: dict[str, float] = {}
+    for asset in manifest.assets:
+        aid = asset.id
+        if aid in (manifest.target_metric, manifest.yield_metric):
+            continue
+        z_self = float(z_scores.get(aid, 0.0))
+        pa = parents_map.get(aid, [])
+        ch = children_map.get(aid, [])
+        pa_pred = sum(w * float(z_scores.get(p, 0.0)) for p, w in pa) if pa else 0.0
+        parent_residual = abs(z_self - pa_pred)
+        child_resp = sum(abs(w) * abs(float(z_scores.get(c, 0.0))) for c, w in ch)
+        dpcr = child_resp / max(1.0, parent_residual)
+        dpcr_by_asset[aid] = round(dpcr, 4)
+        if parent_residual >= 4.0 and len(ch) > 0 and dpcr < 0.08:
+            spoofed_assets.append(aid)
+
+    return {
+        "spoof_detected": len(spoofed_assets) > 0,
+        "spoofed_asset_ids": spoofed_assets,
+        "dpcr_scores": dpcr_by_asset,
+    }

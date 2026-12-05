@@ -1,12 +1,17 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import type {
   AssetSpec,
   FactoryAnalysisReport,
   FactoryManifest,
+  ParetoRecourseOption,
   TelemetryTick,
 } from "../api/types";
 import { clampToSafeBand, computeSafeBand } from "../lib/analyticsHelpers";
 import { ACTIONABLE_DOMAINS, formatDomainLabel } from "../lib/humanLabels";
+import {
+  computeParetoFrontierAndEconomics,
+  matchEpisodicCaseBank,
+} from "../lib/v6AutonomousCore";
 
 export interface SafeSetpointPanelProps {
   manifest: FactoryManifest;
@@ -37,6 +42,9 @@ export function SafeSetpointPanel({
   onResetAll,
   onHighlightAsset,
 }: SafeSetpointPanelProps) {
+  const [selectedParetoMode, setSelectedParetoMode] =
+    useState<ParetoRecourseOption["mode"]>("balanced_yield");
+
   const controllableAssets = useMemo(
     () => manifest.assets.filter((a) => ACTIONABLE_DOMAINS.has(a.domain_type)),
     [manifest.assets]
@@ -51,6 +59,44 @@ export function SafeSetpointPanel({
     }
     return map;
   }, [report?.dispatch_actions]);
+
+  const currentValues = useMemo(() => {
+    const out: Record<string, number> = {};
+    for (const a of manifest.assets) {
+      out[a.id] =
+        tick?.values[a.id] ??
+        report?.scm_snapshot.factual_values[a.id] ??
+        a.nominal_value;
+    }
+    return out;
+  }, [manifest.assets, tick?.values, report?.scm_snapshot.factual_values]);
+
+  const paretoOptions = useMemo(
+    () =>
+      report?.pareto_frontier && report.pareto_frontier.length > 0
+        ? report.pareto_frontier
+        : computeParetoFrontierAndEconomics(manifest, report, currentValues, []),
+    [manifest, report, currentValues]
+  );
+
+  const activePareto = useMemo(
+    () =>
+      paretoOptions.find((p) => p.mode === selectedParetoMode) ??
+      paretoOptions[1] ??
+      paretoOptions[0],
+    [paretoOptions, selectedParetoMode]
+  );
+
+  const episodicMatch = useMemo(
+    () =>
+      report?.episodic_case_match ??
+      matchEpisodicCaseBank(
+        manifest.factory_id,
+        tick?.z_scores ?? {},
+        report
+      ),
+    [manifest.factory_id, tick?.z_scores, report]
+  );
 
   const downstreamResponses = useMemo(() => {
     const items: Array<{ asset: AssetSpec; factual: number; predicted: number; delta: number }> = [];
@@ -72,11 +118,45 @@ export function SafeSetpointPanel({
   const simulatedPct = Math.round(simulatedRisk * 100);
   const riskDeltaPct = simulatedPct - baselinePct;
 
+  const handleApplyParetoOption = (option: ParetoRecourseOption) => {
+    setSelectedParetoMode(option.mode);
+    const next: Record<string, number> = { ...interventions };
+    for (const asset of controllableAssets) {
+      const target =
+        option.interventions[asset.id] ??
+        recommendedMap.get(asset.id) ??
+        asset.nominal_value;
+      const safeVal = clampToSafeBand(target, asset.bounds, asset.nominal_value);
+      next[asset.id] = safeVal;
+      onChangeIntervention(asset.id, safeVal);
+    }
+    onCommitWhatIf(next);
+  };
+
   const handleApplyOptimalSafe = () => {
+    if (activePareto) {
+      handleApplyParetoOption(activePareto);
+      return;
+    }
     const next: Record<string, number> = { ...interventions };
     for (const asset of controllableAssets) {
       const target = recommendedMap.get(asset.id) ?? asset.nominal_value;
       const safeVal = clampToSafeBand(target, asset.bounds, asset.nominal_value);
+      next[asset.id] = safeVal;
+      onChangeIntervention(asset.id, safeVal);
+    }
+    onCommitWhatIf(next);
+  };
+
+  const handleApplyEpisodicRecipe = () => {
+    if (!episodicMatch) return;
+    const next: Record<string, number> = { ...interventions };
+    for (const asset of controllableAssets) {
+      const recipeVal =
+        episodicMatch.proven_setpoints[asset.id] ??
+        recommendedMap.get(asset.id) ??
+        asset.nominal_value;
+      const safeVal = clampToSafeBand(recipeVal, asset.bounds, asset.nominal_value);
       next[asset.id] = safeVal;
       onChangeIntervention(asset.id, safeVal);
     }
@@ -97,6 +177,94 @@ export function SafeSetpointPanel({
   return (
     <div className="safe-setpoint-panel" data-testid="safe-setpoint-panel">
       <div className="safe-setpoint-controls">
+        {/* Episodic Incident Memory Bank Match Banner */}
+        {episodicMatch && (
+          <div className="v6-episodic-banner" data-testid="v6-episodic-banner">
+            <div>
+              <strong>
+                Episodic Memory Match #{episodicMatch.episode_id}: {episodicMatch.title}
+              </strong>
+              <div className="label-muted" style={{ fontSize: "0.73rem" }}>
+                Cosine similarity {(episodicMatch.cosine_similarity * 100).toFixed(1)}% • Recovered in{" "}
+                {episodicMatch.historical_recovery_ticks} ticks • Saved $
+                {episodicMatch.hourly_loss_prevented_usd.toLocaleString()}/hr —{" "}
+                {episodicMatch.lesson_summary}
+              </div>
+            </div>
+            <button
+              type="button"
+              className="btn btn--secondary btn--sm"
+              onClick={handleApplyEpisodicRecipe}
+              data-testid="btn-apply-episodic-recipe"
+            >
+              Apply Proven Recipe
+            </button>
+          </div>
+        )}
+
+        {/* 3-Point Economic Pareto Selector & Live $/hr KPI Strip */}
+        {paretoOptions.length > 0 && activePareto && (
+          <div style={{ display: "grid", gap: "8px", marginBottom: "4px" }}>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                flexWrap: "wrap",
+                gap: "6px",
+              }}
+            >
+              <span className="label-muted" style={{ fontSize: "0.74rem", fontWeight: 600 }}>
+                Multi-Objective Economic Pareto Frontier:
+              </span>
+              <div className="workspace-bar__group" role="group" aria-label="Pareto operating mode">
+                {paretoOptions.map((opt) => (
+                  <button
+                    key={opt.mode}
+                    type="button"
+                    className={`btn btn--sm ${
+                      selectedParetoMode === opt.mode ? "btn--primary" : ""
+                    }`}
+                    onClick={() => handleApplyParetoOption(opt)}
+                    data-testid={`pareto-mode-${opt.mode}`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="v6-econ-strip" data-testid="v6-econ-strip">
+              <div className="v6-econ-card">
+                <span className="v6-econ-card__label">Throughput Retained</span>
+                <strong className="v6-econ-card__val measure">
+                  ${activePareto.hourly_yield_retained_usd.toLocaleString()}/hr (
+                  {activePareto.predicted_yield_pct}%)
+                </strong>
+              </div>
+              <div className="v6-econ-card">
+                <span className="v6-econ-card__label">Saved vs. Unmitigated</span>
+                <strong className="v6-econ-card__val measure safe-delta-ok">
+                  +${activePareto.hourly_savings_vs_unmitigated_usd.toLocaleString()}/hr
+                </strong>
+              </div>
+              <div className="v6-econ-card">
+                <span className="v6-econ-card__label">Power &amp; Carbon Avoided</span>
+                <strong className="v6-econ-card__val measure">
+                  {activePareto.power_delta_kw >= 0 ? "+" : ""}
+                  {activePareto.power_delta_kw} kW • {activePareto.co2_avoided_kg_hr} kg CO2/hr
+                </strong>
+              </div>
+              <div className="v6-econ-card">
+                <span className="v6-econ-card__label">Actuator Slew Wear</span>
+                <strong className="v6-econ-card__val measure">
+                  {activePareto.actuator_wear_pct}% wear budget
+                </strong>
+              </div>
+            </div>
+          </div>
+        )}
+
         {controllableAssets.length === 0 ? (
           <p className="label-muted">No controllable actuators detected in this plant unit.</p>
         ) : (

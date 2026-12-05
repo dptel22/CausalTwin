@@ -61,10 +61,10 @@ function getClearLabelPoint(
   if (!points || points.length === 0) return { x: 0, y: 0 };
   if (points.length === 1) return points[0];
 
-  const halfW = pillW / 2 + 6;
-  const halfH = 12;
-  const preferredShift = idx % 2 === 0 ? -14 : 14;
-  const yOffsets = [preferredShift, -preferredShift, 0, -26, 26];
+  const halfW = pillW / 2 + 8;
+  const halfH = 13;
+  const preferredShift = idx % 2 === 0 ? -18 : 18;
+  const yOffsets = [preferredShift, -preferredShift, 0, -38, 38, -64, 64, -92, 92];
 
   let bestPt = {
     x: (points[0].x + points[points.length - 1].x) / 2,
@@ -78,7 +78,7 @@ function getClearLabelPoint(
     const segLen = Math.hypot(b.x - a.x, b.y - a.y);
     if (segLen < 12) continue;
 
-    for (const t of [0.25, 0.4, 0.5, 0.6, 0.75]) {
+    for (const t of [0.22, 0.36, 0.5, 0.64, 0.78]) {
       const bx = a.x + (b.x - a.x) * t;
       const by = a.y + (b.y - a.y) * t;
 
@@ -94,9 +94,18 @@ function getClearLabelPoint(
         let minBoxClearance = Infinity;
 
         for (const n of nodes) {
-          const area = rectOverlapArea(lx1, ly1, lx2, ly2, n.x - 4, n.y - 4, n.x + n.width + 4, n.y + n.height + 4);
+          const area = rectOverlapArea(
+            lx1,
+            ly1,
+            lx2,
+            ly2,
+            n.x - 10,
+            n.y - 10,
+            n.x + n.width + 10,
+            n.y + n.height + 10
+          );
           if (area > 0) {
-            overlapPenalty += 4000 + area * 8;
+            overlapPenalty += 100000 + area * 25;
           }
           const dx = Math.max(n.x - lx2, 0, lx1 - (n.x + n.width));
           const dy = Math.max(n.y - ly2, 0, ly1 - (n.y + n.height));
@@ -110,18 +119,18 @@ function getClearLabelPoint(
             ly1,
             lx2,
             ly2,
-            p.x - p.w / 2 - 4,
-            p.y - p.h / 2 - 4,
-            p.x + p.w / 2 + 4,
-            p.y + p.h / 2 + 4
+            p.x - p.w / 2 - 6,
+            p.y - p.h / 2 - 6,
+            p.x + p.w / 2 + 6,
+            p.y + p.h / 2 + 6
           );
           if (area > 0) {
-            overlapPenalty += 2500 + area * 6;
+            overlapPenalty += 40000 + area * 12;
           }
         }
 
-        const shiftCost = Math.abs(dyOff) * 0.45;
-        const score = minBoxClearance * 4 + Math.min(segLen, 260) * 0.12 - overlapPenalty - shiftCost;
+        const shiftCost = Math.abs(dyOff) * 0.35;
+        const score = minBoxClearance * 5 + Math.min(segLen, 280) * 0.15 - overlapPenalty - shiftCost;
         if (score > bestScore) {
           bestScore = score;
           bestPt = { x: px, y: py };
@@ -130,6 +139,54 @@ function getClearLabelPoint(
     }
   }
   return bestPt;
+}
+
+function rerouteAroundIntermediateCards(
+  rawPoints: Array<{ x: number; y: number }>,
+  sourceId: string,
+  targetId: string,
+  nodes: Array<{ id: string; x: number; y: number; width: number; height: number }>,
+  edgeIdx: number
+): Array<{ x: number; y: number }> {
+  if (rawPoints.length < 2) return rawPoints;
+  const start = rawPoints[0];
+  const end = rawPoints[rawPoints.length - 1];
+  const minX = Math.min(start.x, end.x) + 12;
+  const maxX = Math.max(start.x, end.x) - 12;
+
+  const blockers = nodes.filter((n) => {
+    if (n.id === sourceId || n.id === targetId) return false;
+    const cx = n.x + n.width / 2;
+    if (cx < minX || cx > maxX) return false;
+    // Check if straight line or raw points pass within [n.y - 18, n.y + n.height + 18]
+    const t = (cx - start.x) / Math.max(1, end.x - start.x);
+    const lineY = start.y + t * (end.y - start.y);
+    const hitsLine = lineY >= n.y - 22 && lineY <= n.y + n.height + 22;
+    const hitsWaypoint = rawPoints.some(
+      (pt) =>
+        pt.x >= n.x - 14 &&
+        pt.x <= n.x + n.width + 14 &&
+        pt.y >= n.y - 22 &&
+        pt.y <= n.y + n.height + 22
+    );
+    return hitsLine || hitsWaypoint;
+  });
+
+  if (blockers.length === 0) return rawPoints;
+
+  const topY = Math.min(...blockers.map((b) => b.y)) - 38 - (edgeIdx % 2) * 14;
+  const botY = Math.max(...blockers.map((b) => b.y + b.height)) + 38 + (edgeIdx % 2) * 14;
+  const avgY = (start.y + end.y) / 2;
+  const channelY = Math.abs(avgY - topY) <= Math.abs(botY - avgY) ? Math.max(18, topY) : botY;
+  const leftX = Math.min(...blockers.map((b) => b.x)) - 28;
+  const rightX = Math.max(...blockers.map((b) => b.x + b.width)) + 28;
+
+  return [
+    start,
+    { x: Math.max(start.x + 24, leftX), y: channelY },
+    { x: Math.min(end.x - 24, rightX), y: channelY },
+    end,
+  ];
 }
 
 export function EnterpriseTopologyCanvas({
@@ -162,7 +219,7 @@ export function EnterpriseTopologyCanvas({
 
   const layout = useMemo(() => {
     const g = new dagre.graphlib.Graph();
-    g.setGraph({ rankdir: "LR", nodesep: 52, ranksep: 228, marginx: 28, marginy: 28 });
+    g.setGraph({ rankdir: "LR", nodesep: 86, ranksep: 264, marginx: 36, marginy: 44 });
     g.setDefaultEdgeLabel(() => ({}));
 
     for (const fid of enterprise.factory_ids) {
@@ -189,20 +246,27 @@ export function EnterpriseTopologyCanvas({
       };
     });
 
-    const edges = enterprise.inter_system_links.map((lnk) => {
+    const edges = enterprise.inter_system_links.map((lnk, idx) => {
       const ed = g.edge(lnk.source_factory_id, lnk.target_factory_id) as
         | { points?: Array<{ x: number; y: number }> }
         | undefined;
+      const routedPoints = rerouteAroundIntermediateCards(
+        ed?.points ?? [],
+        lnk.source_factory_id,
+        lnk.target_factory_id,
+        nodes,
+        idx
+      );
       return {
         link: lnk,
-        points: ed?.points ?? [],
+        points: routedPoints,
       };
     });
 
     const graphDim = g.graph() as { width?: number; height?: number } | undefined;
     return {
-      width: Math.max(760, Math.round(graphDim?.width ?? 960)),
-      height: Math.max(420, Math.round(graphDim?.height ?? 520)),
+      width: Math.max(820, Math.round((graphDim?.width ?? 1020) + 40)),
+      height: Math.max(480, Math.round((graphDim?.height ?? 560) + 56)),
       nodes,
       edges,
     };

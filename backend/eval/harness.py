@@ -34,7 +34,7 @@ from backend.models.schemas import (
 )
 from backend.rag import HybridRagEngine, get_rag_engine
 
-# 16 curated domain-grounded golden RAG queries paired with cross-tenant isolation probes:
+# 32 curated domain-grounded golden RAG queries across all 5 plants paired with cross-tenant isolation probes:
 # (factory_id, wrong_factory_id, query_text, expected_doc, expected_page)
 GOLDEN_RAG_QUERIES: tuple[tuple[str, str, str, str, int], ...] = (
     ("multistage_line", "skab_water_loop", "PLC-MIX-101 Inlet_PID_Setpoint normal setpoint and high alarm ceiling 72%", "multistage_line_sop.md", 1),
@@ -53,6 +53,22 @@ GOLDEN_RAG_QUERIES: tuple[tuple[str, str, str, str, int], ...] = (
     ("skab_water_loop", "multistage_line", "SKAB-PUMP-02 LOTO-SKAB-M1 de-energize pump VFD and bleed air pockets", "skab_water_loop_sop.md", 2),
     ("skab_water_loop", "multistage_line", "Accelerometer1RMS Accelerometer2RMS housing vibration symptom notice", "skab_water_loop_sop.md", 2),
     ("skab_water_loop", "multistage_line", "Motor housing Temperature above 84 C cavitation Current draw impeller drag", "skab_water_loop_sop.md", 2),
+    ("apex_utilities", "apex_chemical", "Feedwater_Valve_Pos FCV-101 normal setpoint 60% maintaining Boiler_Drum_Level 55%", "apex_utilities_sop.md", 1),
+    ("apex_utilities", "apex_chemical", "Feedwater_Valve_Pos closes below 40% superheating Steam_Header_Temp 465 C", "apex_utilities_sop.md", 1),
+    ("apex_utilities", "apex_chemical", "Turbine_Inlet_Valve GCV-201 65% admission delivering 48 MW Turbine_Power_MW", "apex_utilities_sop.md", 2),
+    ("apex_utilities", "apex_chemical", "LOTO-UTL-B1 isolate steam admission block valve before physical actuator servicing", "apex_utilities_sop.md", 2),
+    ("apex_utilities", "apex_chemical", "Turbine_Bearing_Vib VIB-204 downstream acoustic vibration probe symptom trap", "apex_utilities_sop.md", 3),
+    ("apex_chemical", "apex_utilities", "Reactor_Cooling_Valve XMV-10 TCV-401 nominal 62% opening sustaining 120 L/min Coolant_Flow_Rate", "apex_chemical_sop.md", 1),
+    ("apex_chemical", "apex_utilities", "IDV-4 step disturbance throttling Processed_Feed_Flow below 16 L/min cascade controller TCV-401", "apex_chemical_sop.md", 1),
+    ("apex_chemical", "apex_utilities", "Reactor_Feed_Temp TIC-402 preheater loop 115 C and LOTO-CHM-R4 manual steam-jacket isolation", "apex_chemical_sop.md", 2),
+    ("apex_chemical", "apex_utilities", "Condenser_Pressure drops below 2850 kPa and Reactor_Core_Temp ceiling 155 C", "apex_chemical_sop.md", 2),
+    ("apex_chemical", "apex_utilities", "Separator_Level LIC-409 overhead vapor drum symptom trap purging wastes product", "apex_chemical_sop.md", 3),
+    ("apex_robotics_cell", "multistage_line", "Servo_Bus_Voltage PS-501 400V DC bus and Gripper_Air_Pressure PCV-502 6.2 bar regulator", "apex_robotics_cell_sop.md", 1),
+    ("apex_robotics_cell", "multistage_line", "Cycle_Speed_Override OVR-503 85% nominal ramp 6% increments Positional_Repeatability_Error", "apex_robotics_cell_sop.md", 1),
+    ("apex_robotics_cell", "multistage_line", "Joint3_Motor_Torque J3-DRV 52 Nm nominal torque and Joint3_Temp 78 C hard ceiling", "apex_robotics_cell_sop.md", 2),
+    ("apex_robotics_cell", "multistage_line", "LOTO-ROB-J3 ISO 10218-1 category 1 safe-stop mechanical holding brakes zero pneumatic energy", "apex_robotics_cell_sop.md", 2),
+    ("apex_robotics_cell", "multistage_line", "Cycle_Vibration_Gauge VIB-509 base pedestal tri-axial accelerometer symptom trap", "apex_robotics_cell_sop.md", 3),
+    ("apex_robotics_cell", "multistage_line", "Pedestal damper gain silencing Cycle_Vibration_Gauge does not reduce Joint3_Motor_Torque", "apex_robotics_cell_sop.md", 3),
 )
 
 

@@ -129,3 +129,70 @@ test("v4.0 apex_robotics_cell analysis computes DT-CBF margins, <1e-5 ScmSnapsho
   }
 });
 
+test("v6.0 Symbolic PLC verifier (100/100 traces), DPCR spoof isolation, Pareto backup reroute, and Episodic Memory", async () => {
+  const {
+    auditByzantineSensorSpoof,
+    computeConformal12TickForecast,
+    computeParetoFrontierAndEconomics,
+    matchEpisodicCaseBank,
+    verifySymbolicPlcPatch,
+  } = await import("../frontend/src/lib/v6AutonomousCore");
+
+  const loaded = loadBundledFactory("multistage_line");
+  const rep = new LiveFactoryReplayer(loaded);
+  const win = rep.getWindow(350, 260);
+  const factual = win[win.length - 1];
+  const rag = new HybridRagEngine(true);
+
+  const { report } = runFactoryAnalysis(loaded.manifest, win, 350, rag, factual);
+
+  // 1. Symbolic IEC 61131-3 PLC verification across 100 boundary traces
+  const proof = verifySymbolicPlcPatch(null, "multistage_line");
+  assert.equal(proof.traces_tested, 100);
+  assert.equal(proof.traces_passed, 100);
+  assert.equal(proof.zero_chattering_passed, true);
+  assert.equal(proof.verdict, "VERIFIED_SAFE");
+
+  // 2. Byzantine Sensor-Spoof DPCR isolation (+5.2 sigma gauge spoof)
+  const zScores: Record<string, number> = {};
+  for (const rc of report.root_causes) zScores[rc.asset_id] = rc.z_score;
+  const spoofAudit = auditByzantineSensorSpoof(loaded.manifest, zScores, report.causal_graph, [
+    "Line_End_Vibration_Gauge",
+  ]);
+  assert.equal(spoofAudit.spoof_detected, true);
+  assert.ok(spoofAudit.spoofed_asset_ids.includes("Line_End_Vibration_Gauge"));
+  assert.ok(
+    (spoofAudit.dpcr_scores["Line_End_Vibration_Gauge"] ?? 1) < 0.08,
+    `Expected DPCR < 0.08 on spoofed leaf gauge, got ${spoofAudit.dpcr_scores["Line_End_Vibration_Gauge"]}`
+  );
+
+  // 3. Pareto 3-Mode Recourse + Backup Actuator Rerouting when primary valve is jammed
+  const paretoRerouted = computeParetoFrontierAndEconomics(
+    loaded.manifest,
+    report,
+    factual,
+    ["Inlet_PID_Setpoint"]
+  );
+  assert.equal(paretoRerouted.length, 3);
+  assert.equal(paretoRerouted[1].using_backup_actuator, true);
+  assert.ok(paretoRerouted[1].backup_actuator_id !== null);
+
+  // 4. Split-Conformal 12-Tick Forecast & Time-Machine Fork
+  const forecast = computeConformal12TickForecast(
+    report.factual_failure_risk,
+    report.joint_predicted_risk,
+    -6,
+    true
+  );
+  assert.equal(forecast.length, 12);
+  const lastFuture = forecast[forecast.length - 1];
+  assert.ok(lastFuture.conformal_upper95_pct >= lastFuture.stabilized_risk_pct);
+  assert.ok(lastFuture.forked_reality_b_pct <= lastFuture.stabilized_risk_pct);
+
+  // 5. Cross-Plant Episodic Case Memory
+  const episode = matchEpisodicCaseBank("multistage_line", zScores, report);
+  assert.ok(episode !== null);
+  assert.ok(episode.cosine_similarity > 0.75);
+});
+
+

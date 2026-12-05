@@ -218,6 +218,13 @@ export interface FactoryAnalysisReport {
   min_cbf_margin?: number | null;
   cbf_warnings?: string[];
   cbf_margins?: Record<string, CbfMarginItem>;
+  symbolic_plc_proof?: SymbolicPlcVerificationProof;
+  spoof_audit?: ByzantineSpoofAuditReport;
+  pareto_frontier?: ParetoRecourseOption[];
+  conformal_forecast_12tick?: ConformalForecastPoint[];
+  episodic_case_match?: EpisodicCaseMatch | null;
+  war_room_debate?: WarRoomAgentTurn[];
+  fft_harmonics?: FftHarmonicBin[];
 }
 
 export interface TokenUsageRecord {
@@ -594,7 +601,11 @@ export interface CausalTcnBenchmarkRow {
 }
 
 export interface CopilotAblationRow {
-  variant: "base_llama32_3b" | "qlora_distilled_llama32_3b" | "cloud_meta_api";
+  variant:
+    | "base_llama32_3b"
+    | "qlora_distilled_llama32_3b"
+    | "v6_qlora_dpo_symbolic_verifier"
+    | "cloud_meta_api";
   json_validity_pct: number | null;
   slsqp_faithfulness_pct: number | null;
   loto_refusal_pct: number | null;
@@ -622,6 +633,85 @@ export interface RagBenchmarkRow {
   mean_query_latency_ms: number | null;
 }
 
+export interface SymbolicPlcVerificationProof {
+  patch_id: string;
+  controller_id: string;
+  traces_tested: number;
+  traces_passed: number;
+  cbf_invariance_passed: boolean;
+  zero_chattering_passed: boolean;
+  interlock_liveness_cycles: number;
+  max_overshoot_pct: number;
+  min_barrier_margin: number;
+  certificate_hash: string;
+  verdict: "VERIFIED_SAFE" | "REJECTED_UNSAFE";
+}
+
+export interface ByzantineSpoofAuditReport {
+  spoof_detected: boolean;
+  spoofed_asset_ids: string[];
+  dpcr_scores: Record<string, number>;
+  parent_residuals: Record<string, number>;
+  summary: string;
+}
+
+export interface ParetoRecourseOption {
+  mode: "max_safety" | "balanced_yield" | "min_wear";
+  label: string;
+  lambda_weight: number;
+  interventions: Record<string, number>;
+  predicted_risk: number;
+  predicted_yield_pct: number;
+  hourly_yield_retained_usd: number;
+  hourly_savings_vs_unmitigated_usd: number;
+  power_delta_kw: number;
+  co2_avoided_kg_hr: number;
+  actuator_wear_pct: number;
+  using_backup_actuator: boolean;
+  backup_actuator_id?: string | null;
+}
+
+export interface ConformalForecastPoint {
+  step_label: string;
+  tick_offset: number;
+  unmitigated_risk_pct: number;
+  stabilized_risk_pct: number;
+  conformal_lower95_pct: number;
+  conformal_upper95_pct: number;
+  forked_reality_b_pct: number;
+}
+
+export interface EpisodicCaseMatch {
+  episode_id: string;
+  title: string;
+  factory_id: string;
+  root_asset_id: string;
+  root_asset_label: string;
+  cosine_similarity: number;
+  historical_recovery_ticks: number;
+  proven_setpoints: Record<string, number>;
+  hourly_loss_prevented_usd: number;
+  lesson_summary: string;
+}
+
+export interface WarRoomAgentTurn {
+  agent_id: "foil_bot" | "causal_economist" | "red_team_verifier";
+  agent_name: string;
+  role_badge: string;
+  verdict: "REJECTED_TRAP" | "CAUSAL_OPTIMAL" | "FORMALLY_VERIFIED";
+  claim: string;
+  mathematical_proof: string;
+  recommended_action: string;
+}
+
+export interface FftHarmonicBin {
+  freq_hz: number;
+  order_label: string;
+  amplitude_mm_s: number;
+  nominal_mm_s: number;
+  is_cavitation_band: boolean;
+}
+
 export interface EvalSummaryResponse {
   eval_scorecard: {
     records: EvalMetricRecord[];
@@ -636,6 +726,16 @@ export interface EvalSummaryResponse {
     pid_vision: PidVisionBenchmark | null;
   };
   rag_benchmarks: RagBenchmarkRow[];
+  v6_verification_benchmarks?: {
+    symbolic_plc_traces_tested: number;
+    symbolic_plc_pass_rate_pct: number;
+    byzantine_spoof_cases_tested: number;
+    byzantine_spoof_isolation_pct: number;
+    rag_golden_queries_total: number;
+    rag_plants_covered: number;
+    episodic_case_bank_size: number;
+    episodic_top1_recall_pct: number;
+  };
   session_token_totals: {
     requests: number;
     prompt_tokens: number;

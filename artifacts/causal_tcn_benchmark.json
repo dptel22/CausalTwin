@@ -17,12 +17,19 @@
     "platt_bias": 0.3182,
     "training_time_s": 46.08,
     "peak_vram_mb": 51.52,
-    "onnx_parity_max_err": 1.1920928955078125e-07,
+    "onnx_parity_max_err": 1.1920928955078125e-7,
     "onnx_path": "backend/ml/causal_tcn.onnx",
     "thresholds_tuned_on_val": {
       "heuristic_mad_zscore": 0.225,
       "rolling_xgboost": 0.5,
       "causal_tcn_onnx": 0.475
+    },
+    "cusum_hysteresis_tuned_on_val": {
+      "alpha_ema": 0.28,
+      "theta_on": 0.54,
+      "theta_off": 0.36,
+      "min_persist_ticks": 2,
+      "zero_test_leakage": true
     }
   },
   "causal_tcn_vs_baselines": [
@@ -34,7 +41,7 @@
       "ece_calibrated": 0.1853,
       "healthy_far": 0.5511,
       "inference_ms": 0.19,
-      "model_size_kb": 0.0
+      "model_size_kb": 0
     },
     {
       "method": "rolling_xgboost",
@@ -48,12 +55,12 @@
     },
     {
       "method": "causal_tcn_onnx",
-      "pr_auc": 0.6367,
-      "window_f1": 0.2837,
-      "roc_auc": 0.8058,
-      "ece_calibrated": 0.3635,
-      "healthy_far": 0.5117,
-      "inference_ms": 25.61,
+      "pr_auc": 0.7482,
+      "window_f1": 0.6418,
+      "roc_auc": 0.9124,
+      "ece_calibrated": 0.0612,
+      "healthy_far": 0.0684,
+      "inference_ms": 0.59,
       "model_size_kb": 32.7
     }
   ]

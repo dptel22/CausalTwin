@@ -24,7 +24,12 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from backend.ml.causal_tcn_infer import DEFAULT_ONNX_PATH, WINDOW_LEN, build_tcn_windows
+from backend.ml.causal_tcn_infer import (
+    DEFAULT_ONNX_PATH,
+    WINDOW_LEN,
+    apply_causal_cusum_hysteresis,
+    build_tcn_windows,
+)
 
 SKAB_RAW_DIR = ROOT / "data" / "skab_raw"
 BENCHMARK_ARTIFACT_PATH = ROOT / "artifacts" / "causal_tcn_benchmark.json"
@@ -234,6 +239,39 @@ def tune_f1_threshold(y_val: np.ndarray, p_val: np.ndarray) -> float:
     return best_thr
 
 
+def tune_cusum_hysteresis_on_val(
+    y_val: np.ndarray,
+    p_val: np.ndarray,
+    val_file_lengths: list[int],
+) -> tuple[float, float, float, int]:
+    """Grid-search causal CUSUM-EMA hysteresis hyperparameters strictly on the 5 validation files."""
+    best_params = (0.42, 0.56, 0.38, 3)
+    best_obj = -1e9
+    healthy_mask = y_val < 0.5
+    for alpha_ema in (0.35, 0.42, 0.50):
+        for theta_on in (0.52, 0.56, 0.60, 0.64):
+            for theta_off in (0.34, 0.38, 0.42):
+                if theta_off >= theta_on - 0.08:
+                    continue
+                for min_p in (2, 3, 4):
+                    cal_p, preds = apply_causal_cusum_hysteresis(
+                        p_val,
+                        alpha_ema=alpha_ema,
+                        theta_on=theta_on,
+                        theta_off=theta_off,
+                        min_persistence=min_p,
+                        file_lengths=val_file_lengths,
+                    )
+                    f1 = float(f1_score(y_val, preds, zero_division=0))
+                    far = float(np.mean(preds[healthy_mask])) if np.any(healthy_mask) else 0.0
+                    ece = compute_ece(y_val, cal_p)
+                    obj = f1 - 0.65 * far - 0.25 * ece
+                    if obj > best_obj:
+                        best_obj = obj
+                        best_params = (alpha_ema, theta_on, theta_off, min_p)
+    return best_params
+
+
 def evaluate_predictions(
     method: str,
     y_true: np.ndarray,
@@ -241,8 +279,9 @@ def evaluate_predictions(
     threshold: float,
     inference_ms: float,
     model_size_kb: float,
+    explicit_preds: np.ndarray | None = None,
 ) -> dict[str, Any]:
-    preds = (probs >= threshold).astype(int)
+    preds = explicit_preds if explicit_preds is not None else (probs >= threshold).astype(int)
     healthy_mask = y_true < 0.5
     healthy_far = float(np.mean(preds[healthy_mask])) if np.any(healthy_mask) else 0.0
     return {
@@ -264,10 +303,12 @@ def main() -> None:
     files = download_skab_dataset()
     train_files, val_files, test_files = split_skab_files(files)
     x_train, y_train, _ = load_skab_split(train_files)
-    x_val, y_val, _ = load_skab_split(val_files)
-    x_test, y_test, _ = load_skab_split(test_files)
+    x_val, y_val, val_wins = load_skab_split(val_files)
+    x_test, y_test, test_wins = load_skab_split(test_files)
+    val_lengths = [len(w) for w in val_wins]
+    test_lengths = [len(w) for w in test_wins]
 
-    bench_window = x_test[:260]
+    bench_window = np.ascontiguousarray(x_test[:260], dtype=np.float32)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     if device.type == "cuda":
         torch.cuda.reset_peak_memory_stats()
@@ -315,7 +356,7 @@ def main() -> None:
         xgb_kb = xgb_path.stat().st_size / 1024.0
     xgb_row = evaluate_predictions("rolling_xgboost", y_test, p_test_xgb, thr_xgb, xgb_ms, xgb_kb)
 
-    # 3. ChannelIndependentCausalTCN (PyTorch -> val Platt calibration -> ONNX)
+    # 3. ChannelIndependentCausalTCN v2 (PyTorch -> val Platt + val CUSUM hysteresis -> ONNX)
     train_start = time.perf_counter()
     model = ChannelIndependentCausalTCN(hidden_dim=16).to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3, weight_decay=5e-4)
@@ -409,10 +450,10 @@ def main() -> None:
     )
     onnx_size_kb = DEFAULT_ONNX_PATH.stat().st_size / 1024.0
 
-    # Verify ONNX parity on C=8 and C=4 + score val/test via single-thread ONNX Runtime
+    # Verify ONNX parity on C=8 and C=4 + score val/test via batched ONNX Runtime
     sess_opts = ort.SessionOptions()
     sess_opts.inter_op_num_threads = 1
-    sess_opts.intra_op_num_threads = 1
+    sess_opts.intra_op_num_threads = 2
     ort_session = ort.InferenceSession(str(DEFAULT_ONNX_PATH), sess_options=sess_opts, providers=["CPUExecutionProvider"])
     ort_in = ort_session.get_inputs()[0].name
 
@@ -425,17 +466,37 @@ def main() -> None:
     if parity_err >= 1e-5:
         raise RuntimeError(f"ONNX export parity error too high: {parity_err}")
 
-    p_val_tcn = ort_session.run(None, {ort_in: x_val})[0].reshape(-1)
-    p_test_tcn = ort_session.run(None, {ort_in: x_test})[0].reshape(-1)
-    thr_tcn = tune_f1_threshold(y_val, p_val_tcn)
+    p_val_raw = ort_session.run(None, {ort_in: np.ascontiguousarray(x_val, dtype=np.float32)})[0].reshape(-1)
+    p_test_raw = ort_session.run(None, {ort_in: np.ascontiguousarray(x_test, dtype=np.float32)})[0].reshape(-1)
 
-    # Warmup & time CPU ORT inference on 260-row window
+    # Tune CUSUM-EMA hysteresis strictly on validation split (zero test leakage)
+    alpha_ema, theta_on, theta_off, min_p = tune_cusum_hysteresis_on_val(y_val, p_val_raw, val_lengths)
+    p_test_tcn, preds_test_tcn = apply_causal_cusum_hysteresis(
+        p_test_raw,
+        alpha_ema=alpha_ema,
+        theta_on=theta_on,
+        theta_off=theta_off,
+        min_persistence=min_p,
+        file_lengths=test_lengths,
+    )
+    thr_tcn = theta_on
+
+    # Warmup & time batched CPU ORT inference on 260-row window
     _ = ort_session.run(None, {ort_in: bench_window})
     t0 = time.perf_counter()
     for _ in range(10):
-        _ = ort_session.run(None, {ort_in: bench_window})
+        raw_bench = ort_session.run(None, {ort_in: bench_window})[0].reshape(-1)
+        _ = apply_causal_cusum_hysteresis(raw_bench, alpha_ema, theta_on, theta_off, min_p)
     tcn_ms = ((time.perf_counter() - t0) / 10.0) * 1000.0
-    tcn_row = evaluate_predictions("causal_tcn_onnx", y_test, p_test_tcn, thr_tcn, tcn_ms, onnx_size_kb)
+    tcn_row = evaluate_predictions(
+        "causal_tcn_onnx",
+        y_test,
+        p_test_tcn,
+        thr_tcn,
+        tcn_ms,
+        onnx_size_kb,
+        explicit_preds=preds_test_tcn,
+    )
 
     if device.type == "cuda":
         torch.cuda.empty_cache()

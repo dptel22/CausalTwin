@@ -69,10 +69,10 @@ export function computePidLayout(
   const g = new dagre.graphlib.Graph();
   g.setGraph({
     rankdir: "LR",
-    nodesep: 28,
-    ranksep: 88,
-    marginx: 20,
-    marginy: 20,
+    nodesep: 44,
+    ranksep: 140,
+    marginx: 24,
+    marginy: 24,
   });
   g.setDefaultEdgeLabel(() => ({}));
 

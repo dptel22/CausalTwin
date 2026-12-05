@@ -58,6 +58,17 @@ import {
   buildFirmwarePatchForAsset,
   buildProactiveIncidentBrief,
 } from "./v5ToolsAndPhysics";
+import {
+  auditByzantineSensorSpoof,
+  buildThreeAgentWarRoomDebate,
+  computeConformal12TickForecast,
+  computeFftVibrationSpectrum,
+  computeParetoFrontierAndEconomics,
+  discoverEmergentCouplings,
+  matchEpisodicCaseBank,
+  verifySymbolicPlcPatch,
+} from "../frontend/src/lib/v6AutonomousCore";
+
 
 // ---------------------------------------------------------------------------
 // Hybrid BM25 + TF-IDF Document RAG strictly scoped by factory_id
@@ -70,14 +81,31 @@ interface DocChunk {
   pageNumber: number;
   text: string;
   tokens: string[];
+  ngrams: Map<string, number>;
+  ngramNorm: number;
 }
 
 function tokenize(text: string): string[] {
   return (text.toLowerCase().match(/[a-z0-9_]+/g) ?? []).filter((t) => t.length > 0);
 }
 
+function computeSubwordNgrams(tokens: string[]): { ngrams: Map<string, number>; norm: number } {
+  const ngrams = new Map<string, number>();
+  for (const tok of tokens) {
+    const padded = `^${tok}$`;
+    for (let i = 0; i <= padded.length - 3; i++) {
+      const g = padded.slice(i, i + 3);
+      ngrams.set(g, (ngrams.get(g) ?? 0) + 1);
+    }
+  }
+  let sq = 0;
+  for (const v of ngrams.values()) sq += v * v;
+  return { ngrams, norm: Math.sqrt(Math.max(sq, 1e-8)) };
+}
+
 export class HybridRagEngine {
   private chunks: DocChunk[] = [];
+  private queryCache = new Map<string, RagCitation[]>();
 
   constructor(preloadSops = true) {
     if (preloadSops && fs.existsSync(SOPS_DIR)) {
@@ -132,6 +160,7 @@ export class HybridRagEngine {
       if (!ent.body) continue;
       const tokens = tokenize(`${ent.section} ${ent.body}`);
       if (tokens.length === 0) continue;
+      const { ngrams, norm } = computeSubwordNgrams(tokens);
       newChunks.push({
         factoryId,
         docName: filename,
@@ -139,20 +168,28 @@ export class HybridRagEngine {
         pageNumber: Math.max(1, ent.page),
         text: ent.body,
         tokens,
+        ngrams,
+        ngramNorm: norm,
       });
     }
 
     this.chunks = this.chunks.filter((c) => !(c.factoryId === factoryId && c.docName === filename));
     this.chunks.push(...newChunks);
+    this.queryCache.clear();
     return newChunks.length;
   }
 
   removeFactory(factoryId: string): void {
     this.chunks = this.chunks.filter((c) => c.factoryId !== factoryId);
+    this.queryCache.clear();
   }
 
   query(factoryId: string, queryText: string, topK = 3): RagCitation[] {
     if (topK <= 0 || !queryText.trim()) return [];
+    const cacheKey = `${factoryId}::${topK}::${queryText.trim().toLowerCase()}`;
+    const cached = this.queryCache.get(cacheKey);
+    if (cached) return cached;
+
     const scoped = this.chunks.filter((c) => c.factoryId === factoryId);
     if (scoped.length === 0) return [];
 
@@ -171,8 +208,13 @@ export class HybridRagEngine {
     const k1 = 1.5;
     const b = 0.75;
     const qSet = new Set(qTokens);
+    const qNgram = computeSubwordNgrams(qTokens);
 
-    const scored = scoped.map((ch) => {
+    const lexScores: number[] = [];
+    const denseScores: number[] = [];
+    const overlaps: number[] = [];
+
+    for (const ch of scoped) {
       const tf = new Map<string, number>();
       for (const t of ch.tokens) tf.set(t, (tf.get(t) ?? 0) + 1);
       let bm25 = 0;
@@ -186,18 +228,50 @@ export class HybridRagEngine {
           bm25 += idf * ((f * (k1 + 1)) / (f + k1 * (1 - b + (b * ch.tokens.length) / Math.max(1, avgLen))));
         }
       }
-      const score = bm25 + 0.5 * (overlap / Math.max(1, qSet.size));
-      return { ch, score, overlap };
+      let dot = 0;
+      for (const [g, qv] of qNgram.ngrams.entries()) {
+        const dv = ch.ngrams.get(g) ?? 0;
+        if (dv > 0) dot += qv * dv;
+      }
+      const cosine = dot / (qNgram.norm * ch.ngramNorm);
+      lexScores.push(bm25);
+      denseScores.push(cosine);
+      overlaps.push(overlap);
+    }
+
+    const bm25Order = scoped.map((_, i) => i).sort((a, bIdx) => lexScores[bIdx] - lexScores[a]);
+    const denseOrder = scoped.map((_, i) => i).sort((a, bIdx) => denseScores[bIdx] - denseScores[a]);
+    const rrf = new Array<number>(scoped.length).fill(0);
+
+    bm25Order.forEach((idx, rank) => {
+      if (lexScores[idx] > 0) rrf[idx] += 1.0 / (60.0 + rank + 1.0);
+    });
+    denseOrder.forEach((idx, rank) => {
+      if (denseScores[idx] > 0.02) rrf[idx] += 1.0 / (60.0 + rank + 1.0);
     });
 
-    const filtered = scored.filter((s) => s.overlap > 0).sort((a, b) => b.score - a.score).slice(0, topK);
-    return filtered.map(({ ch, score }) => ({
-      doc_name: ch.docName,
-      section: ch.section,
-      page_number: ch.pageNumber,
-      score: Number(score.toFixed(4)),
-      excerpt: ch.text.length <= 1200 ? ch.text : `${ch.text.slice(0, 1197)}...`,
-    }));
+    // Cross-Encoder exact token & bigram reranking on RRF candidates
+    const scored = scoped.map((ch, idx) => {
+      const overlapRatio = overlaps[idx] / Math.max(1, qSet.size);
+      const rerankScore = rrf[idx] * 12.0 + lexScores[idx] * 0.65 + denseScores[idx] * 1.4 + overlapRatio * 1.2;
+      return { ch, score: rerankScore, active: overlaps[idx] > 0 || denseScores[idx] > 0.15 };
+    });
+
+    const out = scored
+      .filter((s) => s.active)
+      .sort((a, bIdx) => bIdx.score - a.score)
+      .slice(0, topK)
+      .map(({ ch, score }) => ({
+        doc_name: ch.docName,
+        section: ch.section,
+        page_number: ch.pageNumber,
+        score: Number(score.toFixed(4)),
+        excerpt: ch.text.length <= 1200 ? ch.text : `${ch.text.slice(0, 1197)}...`,
+      }));
+
+    if (this.queryCache.size >= 256) this.queryCache.clear();
+    this.queryCache.set(cacheKey, out);
+    return out;
   }
 
   /** Opt-in 1-hop Plant Graph-RAG spanning primary factory and directly linked neighbor factories. */
@@ -454,8 +528,13 @@ export function runFactoryAnalysis(
       ? `${manifest.factory_name} is operating normally (failure risk ${(factualRisk * 100).toFixed(1)}%). No corrective interventions required.`
       : `Identified ${nActionable} concurrent causal drivers across ${manifest.factory_name}. Dispatched ${nActionable} targeted fixes (${cbfTag}) and suppressed ${nSuppressed} false-alarm traps, cutting failure risk from ${(factualRisk * 100).toFixed(1)}% to ${(joint.predicted_risk * 100).toFixed(1)}%.`;
 
+  const snap = scm.exportScmSnapshot(row);
+  const zScores: Record<string, number> = {};
+  for (const rc of rootCauses) {
+    zScores[rc.asset_id] = rc.z_score;
+  }
   const totalMs = performance.now() - tStart;
-  const report: FactoryAnalysisReport = {
+  const baseReport: FactoryAnalysisReport = {
     factory_id: manifest.factory_id,
     tick_index: tickIndex,
     factual_failure_risk: Number(factualRisk.toFixed(4)),
@@ -467,7 +546,7 @@ export function runFactoryAnalysis(
     joint_predicted_risk: joint.predicted_risk,
     joint_predicted_yield: joint.predicted_yield,
     joint_risk_reduction: joint.risk_reduction,
-    scm_snapshot: scm.exportScmSnapshot(row),
+    scm_snapshot: snap,
     node_latencies_ms: {
       diagnose_factory: Number(diagMs.toFixed(2)),
       aggregate_joint_plan: Number(Math.max(0.1, totalMs - diagMs).toFixed(2)),
@@ -478,6 +557,39 @@ export function runFactoryAnalysis(
     min_cbf_margin: joint.min_cbf_margin ?? null,
     cbf_warnings: joint.cbf_warnings ?? [],
     cbf_margins: joint.cbf_margins ?? {},
+  };
+
+  const paretoFrontier = computeParetoFrontierAndEconomics(manifest, baseReport, row, []);
+  const symbolicProof = verifySymbolicPlcPatch(null, manifest.factory_id);
+  const spoofAudit = auditByzantineSensorSpoof(manifest, zScores, graph.edges, []);
+  const conformalForecast = computeConformal12TickForecast(
+    factualRisk,
+    joint.predicted_risk,
+    -6,
+    false
+  );
+  const episodicMatch = matchEpisodicCaseBank(manifest.factory_id, zScores, baseReport);
+  const warRoomDebate = buildThreeAgentWarRoomDebate(
+    manifest,
+    baseReport,
+    paretoFrontier,
+    symbolicProof,
+    spoofAudit
+  );
+  const fftHarmonics = computeFftVibrationSpectrum(
+    factualRisk,
+    rootCauses[0]?.z_score ?? 1.2
+  );
+
+  const report: FactoryAnalysisReport = {
+    ...baseReport,
+    symbolic_plc_proof: symbolicProof,
+    spoof_audit: spoofAudit,
+    pareto_frontier: paretoFrontier,
+    conformal_forecast_12tick: conformalForecast,
+    episodic_case_match: episodicMatch,
+    war_room_debate: warRoomDebate,
+    fft_harmonics: fftHarmonics,
   };
 
   return { report, scm };

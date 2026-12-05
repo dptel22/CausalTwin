@@ -141,6 +141,68 @@ def _get_session(model_path: Path) -> tuple[ort.InferenceSession, str]:
         return session, input_name
 
 
+def apply_causal_cusum_hysteresis(
+    probs: np.ndarray,
+    alpha_ema: float = 0.42,
+    theta_on: float = 0.56,
+    theta_off: float = 0.38,
+    min_persistence: int = 3,
+    file_lengths: Sequence[int] | None = None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Strictly causal (t-only) EMA + dual-threshold Schmitt/CUSUM persistence filter.
+
+    Suppresses isolated 1-2 tick noise spikes on healthy sensor streams while preserving
+    sustained anomaly windows. Resets state cleanly at file boundaries when file_lengths
+    is provided.
+    """
+    n = len(probs)
+    if n == 0:
+        return np.zeros(0, dtype=np.float64), np.zeros(0, dtype=np.int32)
+
+    bounds: set[int] = set()
+    if file_lengths:
+        acc = 0
+        for length in file_lengths:
+            acc += int(length)
+            bounds.add(acc)
+
+    cal_probs = np.zeros(n, dtype=np.float64)
+    preds = np.zeros(n, dtype=np.int32)
+    ema = float(probs[0])
+    above_count = 0
+    latched = False
+
+    for idx in range(n):
+        if idx in bounds:
+            ema = float(probs[idx])
+            above_count = 0
+            latched = False
+        else:
+            p = float(probs[idx])
+            ema = alpha_ema * p + (1.0 - alpha_ema) * ema
+
+        if not latched:
+            if ema >= theta_on:
+                above_count += 1
+                if above_count >= min_persistence:
+                    latched = True
+            else:
+                above_count = max(0, above_count - 1)
+        else:
+            if ema < theta_off:
+                latched = False
+                above_count = 0
+
+        if latched:
+            preds[idx] = 1
+            cal_probs[idx] = float(np.clip(0.50 + 0.48 * ((ema - theta_off) / max(1.0 - theta_off, 1e-4)), 0.50, 0.99))
+        else:
+            preds[idx] = 0
+            cal_probs[idx] = float(np.clip(0.49 * (ema / max(theta_on, 1e-4)), 0.01, 0.49))
+
+    return cal_probs, preds
+
+
 def score_unlabeled_telemetry(
     df: pd.DataFrame,
     sensor_cols: Sequence[str],
@@ -161,13 +223,14 @@ def score_unlabeled_telemetry(
         session, input_name = _get_session(path)
         chunks: list[np.ndarray] = []
         for start in range(0, len(windows), batch_size):
-            batch = windows[start : start + batch_size]
+            batch = np.ascontiguousarray(windows[start : start + batch_size], dtype=np.float32)
             out = session.run(None, {input_name: batch})[0]
             chunks.append(np.asarray(out, dtype=np.float64).reshape(-1))
         probs = np.concatenate(chunks) if chunks else np.zeros(0, dtype=np.float64)
         if probs.shape != (len(df),) or not np.all(np.isfinite(probs)):
             return None
-        return np.clip(probs, 0.01, 0.99)
+        cal_probs, _ = apply_causal_cusum_hysteresis(np.clip(probs, 0.01, 0.99))
+        return np.clip(cal_probs, 0.01, 0.99)
     except Exception as exc:  # pragma: no cover - defensive runtime fallback
         LOGGER.warning("CausalTCN inference fallback triggered: %s", exc)
         return None

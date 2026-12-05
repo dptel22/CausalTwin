@@ -11,6 +11,10 @@ import type {
   GeneralizedImportResponse,
   GeneralizedImportSampleInfo,
 } from "../api/types";
+import {
+  GENERATIVE_TWIN_PRESETS,
+  type GenerativeTwinPreset,
+} from "../lib/v6AutonomousCore";
 
 export interface ImportFactoryModalProps {
   open: boolean;
@@ -114,6 +118,31 @@ export function ImportFactoryModal({
     }
   };
 
+  const handleSynthesizePreset = async (preset: GenerativeTwinPreset) => {
+    setBusy(true);
+    setError(null);
+    setSelectedSampleId(null);
+    setFactoryName(preset.factory_name);
+    setNotesText(preset.prompt_text);
+    try {
+      const res = await importGeneralizedFactory({
+        factoryName: preset.factory_name,
+        notesText: `${preset.prompt_text} (${preset.nodes_summary})`,
+        aiTier,
+        commit: false,
+      });
+      setPreview(res);
+    } catch (err) {
+      setError(
+        err instanceof ApiError
+          ? `${err.detail} (${err.guidance})`
+          : "Zero-shot physics twin synthesis failed."
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handlePreviewSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!telemetryFile && !schematicFile && !sopFile && !notesText.trim() && !selectedSampleId) {
@@ -165,9 +194,9 @@ export function ImportFactoryModal({
     >
       <div className="dialog-head">
         <div>
-          <h2 id="import-dialog-title">Connect a Plant Unit</h2>
+          <h2 id="import-dialog-title">Connect or Synthesize a Plant Unit</h2>
           <p className="label-muted" style={{ margin: "2px 0 0" }}>
-            Upload whatever files you have — spreadsheets, P&amp;ID drawings, SOP manuals, or quick notes. Missing telemetry is estimated automatically so you can start right away.
+            Synthesize a zero-shot causal physics twin from plain English or upload spreadsheets, P&amp;ID drawings, and SOP manuals.
           </p>
         </div>
         <div className="workspace-bar__group">
@@ -186,6 +215,38 @@ export function ImportFactoryModal({
             <span>{error}</span>
           </div>
         )}
+
+        {/* v6 Zero-Shot Text-to-Live-Causal-Twin Generative Physics Synthesizer */}
+        <div className="import-sample-strip" data-testid="v6-generative-twin-synthesizer">
+          <div className="import-sample-head">
+            <strong>Zero-Shot Text-to-Live-Causal-Twin Physics Synthesizer (1 click)</strong>
+            <span className="label-muted" style={{ fontSize: "0.75rem" }}>
+              Generates a 6-node DAG, 600-tick non-Markovian ODE telemetry stream &amp; LOTO SOP clauses
+            </span>
+          </div>
+          <div className="v6-gen-preset-grid">
+            {GENERATIVE_TWIN_PRESETS.map((preset) => (
+              <button
+                key={preset.preset_id}
+                type="button"
+                className={`v6-gen-preset-card ${
+                  factoryName === preset.factory_name ? "v6-gen-preset-card--active" : ""
+                }`}
+                disabled={busy}
+                onClick={() => handleSynthesizePreset(preset)}
+                data-testid={`gen-preset-${preset.preset_id}`}
+              >
+                <div className="import-sample-title">{preset.title}</div>
+                <div className="label-muted" style={{ fontSize: "0.73rem" }}>
+                  {preset.industry}
+                </div>
+                <p className="import-sample-desc" style={{ margin: 0 }}>
+                  {preset.nodes_summary}
+                </p>
+              </button>
+            ))}
+          </div>
+        </div>
 
         {/* 1-Click Built-in Customer Samples */}
         {samples.length > 0 && (

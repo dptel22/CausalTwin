@@ -419,9 +419,14 @@ class CausalTcnBenchmarkRow(BaseModel):
 
 
 class CopilotAblationRow(BaseModel):
-    """3-way Copilot evaluation entry across base, QLoRA distilled, and cloud Meta models."""
+    """4-way Copilot evaluation entry across base, QLoRA distilled, v6 QLoRA+DPO+Symbolic Verifier, and cloud Meta models."""
 
-    variant: Literal["base_llama32_3b", "qlora_distilled_llama32_3b", "cloud_meta_api"]
+    variant: Literal[
+        "base_llama32_3b",
+        "qlora_distilled_llama32_3b",
+        "v6_qlora_dpo_symbolic_verifier",
+        "cloud_meta_api",
+    ]
     json_validity_pct: float | None = None
     slsqp_faithfulness_pct: float | None = None
     loto_refusal_pct: float | None = None

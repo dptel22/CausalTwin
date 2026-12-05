@@ -456,11 +456,37 @@ export async function runGeneralizedMultimodalIngest(
     schematicBuffer = Buffer.from(CLEANROOM_HVAC_SVG, "utf-8");
     schematicMime = "image/svg+xml";
     schematicPreviewSvg = CLEANROOM_HVAC_SVG;
-    sopText = CLEANROOM_SOP_MD;
-    sopFilename = "cleanroom_iso5_sop.md";
+  } else if (params.sampleId === "lithium_battery_coating") {
+    factoryName = params.factoryName.trim() || "Li-Ion Electrode Slurry & NMP Dryer Line";
+    sopText = `# Page 1: Slot-Die Slurry Coater & NMP Dryer Control Limits
+- **Slot-Die Pump PID (slot_die_pump_pid)**: Nominal 58.0% flow command. Safe floor >= 36.0%, ceiling <= 82.0%.
+- **NMP Dryer Zone-2 Temp (dryer_zone2_temp_c)**: Nominal 118.0 C. Hard thermal runaway ceiling <= 142.0 C.
+- **Web Tension Servo (web_tension_servo_n)**: Nominal 145.0 N foil tension. Keep <= 195.0 N to prevent foil tear.
+# Page 2: LOTO-BATT-D2 & Coat-Weight IR Symptom Trap
+- **Coat-Weight IR Gauge (coat_weight_ir_trap)**: Passive downstream optical readout; silencing it yields 0% relief.
+- Apply LOTO-BATT-D2 and purge NMP vapor below 25% LEL before opening slot-die manifold.`;
+    sopFilename = "lithium_battery_coating_sop.md";
+  } else if (params.sampleId === "semiconductor_upw_loop") {
+    factoryName = params.factoryName.trim() || "EUV Ultra-Pure Water & Wafer Chiller Loop";
+    sopText = `# Page 1: EUV UPW RO Feed & Resistivity Control
+- **RO Feed Valve (ro_feed_valve_pct)**: Nominal 64.0% opening. Minimum floor >= 38.0% to prevent membrane starvation.
+- **Chiller Heat Exchanger Temp (chiller_hx_temp_c)**: Nominal 21.0 C precision thermal window. Danger above 24.5 C.
+# Page 2: LOTO-FAB-UPW4 & Return Acoustic Symptom Trap
+- **Return Line Acoustic Gauge (return_acoustic_trap)**: Downstream pipe resonance symptom trap (0% causal relief).
+- Lock out 480V booster pump breaker LOTO-FAB-UPW4 before TOC UV lamp quartz sleeve replacement.`;
+    sopFilename = "semiconductor_upw_loop_sop.md";
+  } else if (params.sampleId === "green_hydrogen_pem") {
+    factoryName = params.factoryName.trim() || "20 MW PEM Electrolyzer & Cathode Compressor";
+    sopText = `# Page 1: PEM Electrolyzer Rectifier & DI Water Circulation
+- **Rectifier DC Current (rectifier_dc_amps)**: Nominal 4200 A stack load. Hard ceiling <= 5100 A.
+- **DI Water Circulation Flow (di_water_flow_lmin)**: Nominal 310 L/min cooling flow. Minimum floor >= 210 L/min.
+# Page 2: LOTO-H2-PEM1 & Frame Vibration Symptom Guard
+- **Frame Vibration Trap (frame_vibration_trap)**: Passive skid accelerometer symptom trap (0% causal relief).
+- Execute nitrogen inert purge and apply LOTO-H2-PEM1 on thyristor rectifier breaker before membrane stack service.`;
+    sopFilename = "green_hydrogen_pem_sop.md";
   }
 
-  const combinedNotes = [sopText, params.notesText ?? "", factoryName].join("\n");
+  const combinedNotes = [sopText, params.notesText ?? "", factoryName, params.sampleId ?? ""].join("\n");
   const industryDomain = inferIndustryDomain(combinedNotes);
 
   let telemetryFormat: GeneralizedImportResponse["telemetry_format"] = "csv";
@@ -473,29 +499,77 @@ export async function runGeneralizedMultimodalIngest(
     csvBuffer = converted.csvBuffer;
     telemetryFormat = converted.format;
   } else {
-    // Partial-bundle synthesis: derive nodes from schematic/SOP/notes
+    // Zero-Shot Text-to-Live-Causal-Twin & Partial-Bundle Physics Synthesizer
     syntheticGenerated = true;
     telemetryFormat = "synthetic_from_schematic";
+    const lowNotes = combinedNotes.toLowerCase();
+    const isBattery = lowNotes.includes("battery") || lowNotes.includes("slurry") || lowNotes.includes("coat");
+    const isUpw = lowNotes.includes("upw") || lowNotes.includes("euv") || lowNotes.includes("wafer") || lowNotes.includes("resistivity");
+    const isHydrogen = lowNotes.includes("hydrogen") || lowNotes.includes("electrolyzer") || lowNotes.includes("pem");
     const isCleanroom = industryDomain.includes("Cleanroom");
-    const synthNodes = isCleanroom
+
+    const synthNodes = isBattery
       ? [
-          { id: "ahu_damper_pct", label: "Supply Fan Damper", nominal: 64, min: 20, max: 100, danger_above: null, danger_below: 32, domain_type: "SOFTWARE_PLC_CONTROL" as const, asset_type: "valve", unit: "%", stage: "start" },
-          { id: "hepa_dp_pa", label: "HEPA Filter Delta-P", nominal: 180, min: 80, max: 380, danger_above: 310, danger_below: null, domain_type: "HARDWARE_MAINTENANCE" as const, asset_type: "pump", unit: "Pa", stage: "start" },
-          { id: "room_pressure_pa", label: "Cleanroom Overpressure", nominal: 24, min: 0, max: 45, danger_above: null, danger_below: 15, domain_type: "OBSERVABLE_ONLY" as const, asset_type: "sensor", unit: "Pa", stage: "middle" },
-          { id: "exhaust_gauge_pa", label: "Return Exhaust Gauge", nominal: 19, min: 0, max: 40, danger_above: 34, danger_below: null, domain_type: "SYMPTOM_TRAP" as const, asset_type: "gauge", unit: "Pa", stage: "end" },
+          { id: "slot_die_pump_pid", label: "Slot-Die Pump PID", nominal: 58, min: 20, max: 95, danger_above: 82, danger_below: 36, domain_type: "SOFTWARE_PLC_CONTROL" as const, asset_type: "plc_controller", unit: "%", stage: "start" },
+          { id: "slurry_viscosity_cp", label: "Slurry Viscosity", nominal: 3400, min: 1800, max: 5200, danger_above: 4600, danger_below: 2200, domain_type: "OBSERVABLE_ONLY" as const, asset_type: "sensor", unit: "cP", stage: "middle" },
+          { id: "dryer_zone2_temp_c", label: "NMP Dryer Zone-2 Temp", nominal: 118, min: 70, max: 165, danger_above: 142, danger_below: null, domain_type: "PROCESS_OPTIMIZATION" as const, asset_type: "reactor", unit: "°C", stage: "middle" },
+          { id: "web_tension_servo_n", label: "Web Tension Servo Drive", nominal: 145, min: 80, max: 230, danger_above: 195, danger_below: null, domain_type: "HARDWARE_MAINTENANCE" as const, asset_type: "feed_drive", unit: "N", stage: "middle" },
+          { id: "coat_weight_ir_trap", label: "Coat-Weight IR Gauge", nominal: 210, min: 150, max: 290, danger_above: 265, danger_below: null, domain_type: "SYMPTOM_TRAP" as const, asset_type: "gauge", unit: "g/m²", stage: "end" },
         ]
-      : [
-          { id: "primary_control_valve", label: "Primary Control Valve", nominal: 62, min: 15, max: 100, danger_above: null, danger_below: 25, domain_type: "SOFTWARE_PLC_CONTROL" as const, asset_type: "valve", unit: "%", stage: "start" },
-          { id: "drive_motor_load", label: "Main Drive Pump Load", nominal: 145, min: 60, max: 240, danger_above: 210, danger_below: null, domain_type: "HARDWARE_MAINTENANCE" as const, asset_type: "pump", unit: "kW", stage: "start" },
-          { id: "process_core_temp", label: "Process Thermal Stage", nominal: 74, min: 30, max: 130, danger_above: 105, danger_below: null, domain_type: "PROCESS_OPTIMIZATION" as const, asset_type: "heater", unit: "°C", stage: "middle" },
-          { id: "outlet_readout_gauge", label: "Downstream Outlet Gauge", nominal: 3.6, min: 1, max: 8, danger_above: 6.4, danger_below: null, domain_type: "SYMPTOM_TRAP" as const, asset_type: "gauge", unit: "bar", stage: "end" },
-        ];
-    const synthPipes: [string, string][] = [
-      [synthNodes[0].id, synthNodes[2].id],
-      [synthNodes[1].id, synthNodes[2].id],
-      [synthNodes[2].id, synthNodes[3].id],
-      [synthNodes[2].id, "failure_risk"],
-    ];
+      : isUpw
+        ? [
+            { id: "ro_feed_valve_pct", label: "RO Membrane Feed Valve", nominal: 64, min: 20, max: 98, danger_above: null, danger_below: 38, domain_type: "SOFTWARE_PLC_CONTROL" as const, asset_type: "valve", unit: "%", stage: "start" },
+            { id: "upw_flow_lmin", label: "UPW Loop Flow Rate", nominal: 185, min: 90, max: 260, danger_above: null, danger_below: 125, domain_type: "OBSERVABLE_ONLY" as const, asset_type: "pipe_flow", unit: "L/min", stage: "middle" },
+            { id: "chiller_hx_temp_c", label: "Wafer Chiller HX Temp", nominal: 21.0, min: 16, max: 29, danger_above: 24.5, danger_below: null, domain_type: "PROCESS_OPTIMIZATION" as const, asset_type: "reactor", unit: "°C", stage: "middle" },
+            { id: "resistivity_mohm", label: "UPW Resistivity Sensor", nominal: 18.2, min: 12, max: 19, danger_above: null, danger_below: 16.0, domain_type: "HARDWARE_MAINTENANCE" as const, asset_type: "sensor", unit: "MΩ·cm", stage: "middle" },
+            { id: "return_acoustic_trap", label: "Return Line Acoustic Trap", nominal: 1.4, min: 0.2, max: 6.5, danger_above: 4.2, danger_below: null, domain_type: "SYMPTOM_TRAP" as const, asset_type: "gauge", unit: "mm/s", stage: "end" },
+          ]
+        : isHydrogen
+          ? [
+              { id: "rectifier_dc_amps", label: "Rectifier DC Current PID", nominal: 4200, min: 1800, max: 5600, danger_above: 5100, danger_below: null, domain_type: "SOFTWARE_PLC_CONTROL" as const, asset_type: "plc_controller", unit: "A", stage: "start" },
+              { id: "di_water_flow_lmin", label: "DI Water Circulation Flow", nominal: 310, min: 140, max: 450, danger_above: null, danger_below: 210, domain_type: "PROCESS_OPTIMIZATION" as const, asset_type: "pump", unit: "L/min", stage: "start" },
+              { id: "stack_core_temp_c", label: "PEM Stack Core Temp", nominal: 68, min: 40, max: 96, danger_above: 84, danger_below: null, domain_type: "OBSERVABLE_ONLY" as const, asset_type: "reactor", unit: "°C", stage: "middle" },
+              { id: "membrane_deltap_bar", label: "Membrane Differential Pressure", nominal: 3.2, min: 1.0, max: 6.8, danger_above: 5.4, danger_below: null, domain_type: "HARDWARE_MAINTENANCE" as const, asset_type: "manifold", unit: "bar", stage: "middle" },
+              { id: "frame_vibration_trap", label: "Skid Frame Vibration Gauge", nominal: 1.6, min: 0.2, max: 7.0, danger_above: 4.5, danger_below: null, domain_type: "SYMPTOM_TRAP" as const, asset_type: "gauge", unit: "mm/s", stage: "end" },
+            ]
+          : isCleanroom
+            ? [
+                { id: "ahu_damper_pct", label: "Supply Fan Damper", nominal: 64, min: 20, max: 100, danger_above: null, danger_below: 32, domain_type: "SOFTWARE_PLC_CONTROL" as const, asset_type: "valve", unit: "%", stage: "start" },
+                { id: "hepa_dp_pa", label: "HEPA Filter Delta-P", nominal: 180, min: 80, max: 380, danger_above: 310, danger_below: null, domain_type: "HARDWARE_MAINTENANCE" as const, asset_type: "pump", unit: "Pa", stage: "start" },
+                { id: "room_pressure_pa", label: "Cleanroom Overpressure", nominal: 24, min: 0, max: 45, danger_above: null, danger_below: 15, domain_type: "OBSERVABLE_ONLY" as const, asset_type: "sensor", unit: "Pa", stage: "middle" },
+                { id: "exhaust_gauge_pa", label: "Return Exhaust Gauge", nominal: 19, min: 0, max: 40, danger_above: 34, danger_below: null, domain_type: "SYMPTOM_TRAP" as const, asset_type: "gauge", unit: "Pa", stage: "end" },
+              ]
+            : [
+                { id: "primary_control_valve", label: "Primary Control Valve", nominal: 62, min: 15, max: 100, danger_above: null, danger_below: 25, domain_type: "SOFTWARE_PLC_CONTROL" as const, asset_type: "valve", unit: "%", stage: "start" },
+                { id: "drive_motor_load", label: "Main Drive Pump Load", nominal: 145, min: 60, max: 240, danger_above: 210, danger_below: null, domain_type: "HARDWARE_MAINTENANCE" as const, asset_type: "pump", unit: "kW", stage: "start" },
+                { id: "process_core_temp", label: "Process Thermal Stage", nominal: 74, min: 30, max: 130, danger_above: 105, danger_below: null, domain_type: "PROCESS_OPTIMIZATION" as const, asset_type: "heater", unit: "°C", stage: "middle" },
+                { id: "outlet_readout_gauge", label: "Downstream Outlet Gauge", nominal: 3.6, min: 1, max: 8, danger_above: 6.4, danger_below: null, domain_type: "SYMPTOM_TRAP" as const, asset_type: "gauge", unit: "bar", stage: "end" },
+              ];
+
+    const synthPipes: [string, string][] =
+      synthNodes.length === 5
+        ? [
+            [synthNodes[0].id, synthNodes[1].id],
+            [synthNodes[1].id, synthNodes[2].id],
+            [synthNodes[2].id, synthNodes[3].id],
+            [synthNodes[2].id, synthNodes[4].id],
+            [synthNodes[2].id, "failure_risk"],
+            [synthNodes[3].id, "failure_risk"],
+          ]
+        : [
+            [synthNodes[0].id, synthNodes[2].id],
+            [synthNodes[1].id, synthNodes[2].id],
+            [synthNodes[2].id, synthNodes[3].id],
+            [synthNodes[2].id, "failure_risk"],
+          ];
+    if (!sopText.trim()) {
+      sopText = `# Page 1: ${factoryName} Operating Limits & DT-CBF Safety Rules
+- **${synthNodes[0].label} (${synthNodes[0].id})**: Nominal ${synthNodes[0].nominal} ${synthNodes[0].unit}. Maintain within safe bounds [${synthNodes[0].min}, ${synthNodes[0].max}] ${synthNodes[0].unit}.
+- **${synthNodes[2].label} (${synthNodes[2].id})**: Nominal ${synthNodes[2].nominal} ${synthNodes[2].unit}. Hard ceiling <= ${synthNodes[2].danger_above ?? synthNodes[2].max} ${synthNodes[2].unit}.
+# Page 2: LOTO & Symptom Trap Verification
+- **${synthNodes[synthNodes.length - 1].label} (${synthNodes[synthNodes.length - 1].id})**: Passive downstream symptom trap (0% causal relief).
+- Apply LOTO zero-energy verification before mechanical maintenance on ${synthNodes[1].label}.`;
+    }
     csvBuffer = synthesizeCorrelatedTwinCsv(synthNodes, synthPipes);
     presetManifest = {
       pipes: synthPipes,
