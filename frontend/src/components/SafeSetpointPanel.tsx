@@ -177,90 +177,55 @@ export function SafeSetpointPanel({
   return (
     <div className="safe-setpoint-panel" data-testid="safe-setpoint-panel">
       <div className="safe-setpoint-controls">
-        {/* Episodic Incident Memory Bank Match Banner */}
-        {episodicMatch && (
-          <div className="v6-episodic-banner" data-testid="v6-episodic-banner">
-            <div>
-              <strong>
-                Episodic Memory Match #{episodicMatch.episode_id}: {episodicMatch.title}
-              </strong>
-              <div className="label-muted" style={{ fontSize: "0.73rem" }}>
-                Cosine similarity {(episodicMatch.cosine_similarity * 100).toFixed(1)}% • Recovered in{" "}
-                {episodicMatch.historical_recovery_ticks} ticks • Saved $
-                {episodicMatch.hourly_loss_prevented_usd.toLocaleString()}/hr —{" "}
-                {episodicMatch.lesson_summary}
-              </div>
-            </div>
-            <button
-              type="button"
-              className="btn btn--secondary btn--sm"
-              onClick={handleApplyEpisodicRecipe}
-              data-testid="btn-apply-episodic-recipe"
-            >
-              Apply Proven Recipe
-            </button>
-          </div>
-        )}
-
-        {/* 3-Point Economic Pareto Selector & Live $/hr KPI Strip */}
         {paretoOptions.length > 0 && activePareto && (
-          <div style={{ display: "grid", gap: "8px", marginBottom: "4px" }}>
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                flexWrap: "wrap",
-                gap: "6px",
-              }}
-            >
-              <span className="label-muted" style={{ fontSize: "0.74rem", fontWeight: 600 }}>
-                Multi-Objective Economic Pareto Frontier:
-              </span>
-              <div className="workspace-bar__group" role="group" aria-label="Pareto operating mode">
-                {paretoOptions.map((opt) => (
-                  <button
-                    key={opt.mode}
-                    type="button"
-                    className={`btn btn--sm ${
-                      selectedParetoMode === opt.mode ? "btn--primary" : ""
-                    }`}
-                    onClick={() => handleApplyParetoOption(opt)}
-                    data-testid={`pareto-mode-${opt.mode}`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
+          <div className="setpoint-impact-bar" data-testid="v6-econ-strip">
+            <div className="setpoint-impact-bar__modes" role="group" aria-label="Control priority preset">
+              <span className="setpoint-impact-bar__label">Priority</span>
+              {paretoOptions.map((opt) => (
+                <button
+                  key={opt.mode}
+                  type="button"
+                  className={`btn btn--sm ${
+                    selectedParetoMode === opt.mode ? "btn--primary" : ""
+                  }`}
+                  onClick={() => handleApplyParetoOption(opt)}
+                  data-testid={`pareto-mode-${opt.mode}`}
+                >
+                  {opt.label}
+                </button>
+              ))}
             </div>
 
-            <div className="v6-econ-strip" data-testid="v6-econ-strip">
-              <div className="v6-econ-card">
-                <span className="v6-econ-card__label">Throughput Retained</span>
-                <strong className="v6-econ-card__val measure">
-                  ${activePareto.hourly_yield_retained_usd.toLocaleString()}/hr (
-                  {activePareto.predicted_yield_pct}%)
+            <div className="setpoint-impact-bar__metrics">
+              <span className="setpoint-metric">
+                <span className="setpoint-metric__label">Output</span>
+                <strong className="setpoint-metric__val">
+                  ${activePareto.hourly_yield_retained_usd.toLocaleString()}/hr
                 </strong>
-              </div>
-              <div className="v6-econ-card">
-                <span className="v6-econ-card__label">Saved vs. Unmitigated</span>
-                <strong className="v6-econ-card__val measure safe-delta-ok">
+              </span>
+              <span className="setpoint-metric">
+                <span className="setpoint-metric__label">Protected</span>
+                <strong className="setpoint-metric__val setpoint-metric__val--safe">
                   +${activePareto.hourly_savings_vs_unmitigated_usd.toLocaleString()}/hr
                 </strong>
-              </div>
-              <div className="v6-econ-card">
-                <span className="v6-econ-card__label">Power &amp; Carbon Avoided</span>
-                <strong className="v6-econ-card__val measure">
-                  {activePareto.power_delta_kw >= 0 ? "+" : ""}
-                  {activePareto.power_delta_kw} kW • {activePareto.co2_avoided_kg_hr} kg CO2/hr
+              </span>
+              <span className="setpoint-metric">
+                <span className="setpoint-metric__label">Wear</span>
+                <strong className="setpoint-metric__val">
+                  {activePareto.actuator_wear_pct}%
                 </strong>
-              </div>
-              <div className="v6-econ-card">
-                <span className="v6-econ-card__label">Actuator Slew Wear</span>
-                <strong className="v6-econ-card__val measure">
-                  {activePareto.actuator_wear_pct}% wear budget
-                </strong>
-              </div>
+              </span>
+              {episodicMatch && (
+                <button
+                  type="button"
+                  className="btn btn--secondary btn--sm"
+                  onClick={handleApplyEpisodicRecipe}
+                  title={`Past incident match: ${episodicMatch.title} (${episodicMatch.historical_recovery_ticks} steps)`}
+                  data-testid="btn-apply-episodic-recipe"
+                >
+                  Apply Past Fix
+                </button>
+              )}
             </div>
           </div>
         )}

@@ -142,6 +142,14 @@ function getOrCreateSession(req: Request, res: Response): SessionContext {
   return ctx;
 }
 
+/** Parses an untrusted query/body integer safely, falling back on NaN/Infinity and clamping to [min, max]. */
+function parseBoundedInt(raw: unknown, fallback: number, min: number, max: number): number {
+  if (raw === undefined || raw === null || raw === "") return fallback;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.min(max, Math.max(min, Math.trunc(parsed)));
+}
+
 function validateSafeId(id: string): void {
   if (!SAFE_ID_RE.test(id)) {
     throw Object.assign(new Error("Invalid identifier format."), { status: 400 });
@@ -373,18 +381,19 @@ app.get("/api/factories/:factoryId/tick", (req, res) => {
     const ctx = getOrCreateSession(req, res);
     const { replayer } = ensureFactoryLoaded(ctx, req.params.factoryId);
     const tickParam = req.query.tick !== undefined ? Number(req.query.tick) : undefined;
-    const stepParam = req.query.step !== undefined ? Number(req.query.step) : 0;
-    const historyParam = req.query.history !== undefined ? Math.min(60, Math.max(0, Number(req.query.history))) : 0;
+    const stepParam = parseBoundedInt(req.query.step, 0, 0, 50);
+    const historyParam = parseBoundedInt(req.query.history, 0, 0, 60);
 
     let out: TelemetryTick;
     if (tickParam !== undefined && Number.isFinite(tickParam)) {
-      if (tickParam < 0 || tickParam >= replayer.totalTicks) {
-        res.status(400).json({ detail: `tick (${tickParam}) exceeds factory telemetry length (${replayer.totalTicks}).` });
+      const tickInt = Math.trunc(tickParam);
+      if (tickInt < 0 || tickInt >= replayer.totalTicks) {
+        res.status(400).json({ detail: `tick (${tickInt}) exceeds factory telemetry length (${replayer.totalTicks}).` });
         return;
       }
-      out = replayer.seek(tickParam);
+      out = replayer.seek(tickInt);
     } else if (stepParam > 0) {
-      out = replayer.step(Math.min(50, stepParam));
+      out = replayer.step(stepParam);
     } else {
       out = replayer.currentTick();
     }
@@ -401,9 +410,9 @@ app.get("/api/stream/:factoryId", (req, res) => {
   try {
     const ctx = getOrCreateSession(req, res);
     const { loaded, replayer: shared } = ensureFactoryLoaded(ctx, req.params.factoryId);
-    const startTick = Math.max(0, Number(req.query.start_tick ?? 0));
-    const maxTicks = Math.min(200, Math.max(1, Number(req.query.max_ticks ?? 20)));
-    const intervalMs = Math.min(5000, Math.max(20, Number(req.query.interval_ms ?? 250)));
+    const startTick = parseBoundedInt(req.query.start_tick, 0, 0, Math.max(0, shared.totalTicks));
+    const maxTicks = parseBoundedInt(req.query.max_ticks, 20, 1, 200);
+    const intervalMs = parseBoundedInt(req.query.interval_ms, 250, 20, 5000);
 
     if (startTick >= shared.totalTicks) {
       res.status(400).json({ detail: "start_tick exceeds telemetry length." });
@@ -774,14 +783,15 @@ app.post("/api/what-if", (req, res) => {
     }
 
     if (body.tick_index !== undefined && body.tick_index !== null) {
-      if (body.tick_index < 0 || body.tick_index >= replayer.totalTicks) {
+      const tickInt = Number(body.tick_index);
+      if (!Number.isFinite(tickInt) || tickInt < 0 || tickInt >= replayer.totalTicks) {
         res.status(400).json({ detail: "tick_index exceeds factory telemetry length." });
         return;
       }
-      replayer.seek(body.tick_index);
+      replayer.seek(Math.trunc(tickInt));
     }
     const tickIdx = replayer.tickIndex;
-    const windowSize = body.window_size ?? 260;
+    const windowSize = parseBoundedInt(body.window_size, 260, 40, 2000);
     const { fitWindow, factualRow } = getFitWindowAndFactual(replayer, tickIdx, windowSize);
     const cacheKey = `${body.factory_id}:${tickIdx}:${windowSize}`;
     let scm = ctx.scms.get(cacheKey);
@@ -1123,9 +1133,8 @@ app.get("/api/enterprises/:enterpriseId/tick", (req, res) => {
     const ctx = getOrCreateSession(req, res);
     const ent = ensureEnterpriseLoaded(ctx, req.params.enterpriseId);
     const totalTicks = enterpriseTotalTicks(ctx, ent);
-    const tickReq = Number(req.query.tick ?? 350);
-    const history = Math.min(60, Math.max(0, Number(req.query.history ?? 15)));
-    const clampedTick = Math.min(Math.max(0, Number.isFinite(tickReq) ? tickReq : 350), totalTicks - 1);
+    const history = parseBoundedInt(req.query.history, 15, 0, 60);
+    const clampedTick = parseBoundedInt(req.query.tick, Math.min(350, Math.max(0, totalTicks - 1)), 0, Math.max(0, totalTicks - 1));
 
     const systems: Record<string, TelemetryTick> = {};
     const risks: Record<string, number> = {};
@@ -1156,9 +1165,9 @@ app.get("/api/enterprises/:enterpriseId/stream", (req, res) => {
     const ctx = getOrCreateSession(req, res);
     const ent = ensureEnterpriseLoaded(ctx, req.params.enterpriseId);
     const totalTicks = enterpriseTotalTicks(ctx, ent);
-    const startTick = Math.min(Math.max(0, Number(req.query.start_tick ?? 0)), totalTicks - 1);
-    const maxTicks = Math.min(200, Math.max(1, Number(req.query.max_ticks ?? 40)));
-    const intervalMs = Math.min(5000, Math.max(20, Number(req.query.interval_ms ?? 250)));
+    const startTick = parseBoundedInt(req.query.start_tick, 0, 0, Math.max(0, totalTicks - 1));
+    const maxTicks = parseBoundedInt(req.query.max_ticks, 40, 1, 200);
+    const intervalMs = parseBoundedInt(req.query.interval_ms, 250, 20, 5000);
 
     res.writeHead(200, {
       "Content-Type": "text/event-stream",
@@ -1219,7 +1228,7 @@ app.post("/api/enterprises/:enterpriseId/analyze", (req, res) => {
     const ctx = getOrCreateSession(req, res);
     const ent = ensureEnterpriseLoaded(ctx, req.params.enterpriseId);
     const body = (req.body ?? {}) as { tick_index?: number | null; window_size?: number; mode?: "historical" | "live" };
-    const windowSize = body.window_size ?? 260;
+    const windowSize = parseBoundedInt(body.window_size, 260, 40, 2000);
 
     if (body.mode === "live") {
       const sim = ensureLiveSimulator(ctx, ent.enterprise_id);
@@ -1261,10 +1270,7 @@ app.post("/api/enterprises/:enterpriseId/analyze", (req, res) => {
     }
 
     const totalTicks = enterpriseTotalTicks(ctx, ent);
-    const targetTick = Math.min(
-      Math.max(0, body.tick_index !== undefined && body.tick_index !== null ? body.tick_index : Math.min(350, totalTicks - 1)),
-      totalTicks - 1
-    );
+    const targetTick = parseBoundedInt(body.tick_index, Math.min(350, Math.max(0, totalTicks - 1)), 0, Math.max(0, totalTicks - 1));
     const systemReports: Record<string, FactoryAnalysisReport> = {};
     for (const fid of ent.factory_ids) {
       const { replayer } = ensureFactoryLoaded(ctx, fid);
@@ -1295,13 +1301,30 @@ app.post("/api/enterprises/:enterpriseId/what-if", (req, res) => {
   try {
     const ctx = getOrCreateSession(req, res);
     const ent = ensureEnterpriseLoaded(ctx, req.params.enterpriseId);
-    const body = req.body as EnterpriseWhatIfRequest;
+    const body = (req.body ?? {}) as EnterpriseWhatIfRequest;
     const totalTicks = enterpriseTotalTicks(ctx, ent);
-    const targetTick = Math.min(
-      Math.max(0, body.tick_index !== undefined && body.tick_index !== null ? body.tick_index : Math.min(350, totalTicks - 1)),
-      totalTicks - 1
-    );
-    const windowSize = body.window_size ?? 260;
+    const targetTick = parseBoundedInt(body.tick_index, Math.min(350, Math.max(0, totalTicks - 1)), 0, Math.max(0, totalTicks - 1));
+    const windowSize = parseBoundedInt(body.window_size, 260, 40, 2000);
+
+    const sanitizedInterventions: Record<string, Record<string, number>> = {};
+    const entFactorySet = new Set(ent.factory_ids);
+    for (const [fid, assetMap] of Object.entries(body.interventions ?? {})) {
+      if (!entFactorySet.has(fid)) {
+        res.status(422).json({ detail: `Unknown factory_id in enterprise interventions: '${fid}'.` });
+        return;
+      }
+      if (!assetMap || typeof assetMap !== "object") continue;
+      const cleanMap: Record<string, number> = {};
+      for (const [aid, rawVal] of Object.entries(assetMap)) {
+        const numVal = Number(rawVal);
+        if (!Number.isFinite(numVal)) {
+          res.status(422).json({ detail: `Non-finite intervention value for '${fid}.${aid}'.` });
+          return;
+        }
+        cleanMap[aid] = numVal;
+      }
+      sanitizedInterventions[fid] = cleanMap;
+    }
 
     const snapshots: Record<string, ReturnType<LagAlignedInvertibleSCM["exportScmSnapshot"]>> = {};
     const manifests: Record<string, FactoryManifest> = {};
@@ -1321,7 +1344,7 @@ app.post("/api/enterprises/:enterpriseId/what-if", (req, res) => {
       manifests[fid] = loaded.manifest;
     }
 
-    res.json(evaluateEnterpriseCounterfactual(ent, snapshots, manifests, body.interventions ?? {}, targetTick));
+    res.json(evaluateEnterpriseCounterfactual(ent, snapshots, manifests, sanitizedInterventions, targetTick));
   } catch (err) {
     sendError(res, err);
   }
@@ -1361,8 +1384,8 @@ app.get("/api/enterprises/:enterpriseId/live-monitor", (req, res) => {
   try {
     const ctx = getOrCreateSession(req, res);
     const sim = ensureLiveSimulator(ctx, req.params.enterpriseId);
-    const maxTicks = Math.min(3600, Math.max(1, Number(req.query.max_ticks ?? 600)));
-    const intervalMs = Math.min(5000, Math.max(50, Number(req.query.interval_ms ?? 600)));
+    const maxTicks = parseBoundedInt(req.query.max_ticks, 600, 1, 3600);
+    const intervalMs = parseBoundedInt(req.query.interval_ms, 600, 50, 5000);
 
     sim.activeStreamId += 1;
     const myStreamId = sim.activeStreamId;

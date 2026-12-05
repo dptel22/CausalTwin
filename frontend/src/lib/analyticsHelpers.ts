@@ -127,7 +127,9 @@ export function seedDiagnosticTimeline(opts: {
 }
 
 /**
- * Appends a new diagnostic point into a bounded ring buffer (maxPoints = 60).
+ * Appends or updates a diagnostic point in a bounded ring buffer (maxPoints = 60).
+ * Same-tick updates mutate the tail point in-place so the X-axis stays strictly monotonic
+ * without repeating identical tick numbers during live fluctuations or slider drags.
  */
 export function appendDiagnosticPoint(
   history: DiagnosticTimelinePoint[],
@@ -135,15 +137,21 @@ export function appendDiagnosticPoint(
   maxPoints = 60
 ): DiagnosticTimelinePoint[] {
   const prev = history[history.length - 1];
-  // Avoid duplicating identical tick + identical rounded risk/signals
-  if (
-    prev &&
-    prev.tick === next.tick &&
-    Math.abs(prev.riskPct - next.riskPct) < 0.2 &&
-    Math.abs(prev.rootCauseSignal - next.rootCauseSignal) < 0.2 &&
-    !next.eventTag
-  ) {
-    return history;
+  if (prev && prev.tick === next.tick) {
+    const mergedTag = next.eventTag ?? prev.eventTag;
+    const sameValues =
+      Math.abs(prev.riskPct - next.riskPct) < 0.1 &&
+      Math.abs(prev.rootCauseSignal - next.rootCauseSignal) < 0.1 &&
+      Math.abs(prev.symptomSignal - next.symptomSignal) < 0.1 &&
+      prev.eventTag === mergedTag;
+    if (sameValues) {
+      return history;
+    }
+    const updatedTail: DiagnosticTimelinePoint = {
+      ...next,
+      eventTag: mergedTag,
+    };
+    return [...history.slice(0, -1), updatedTail];
   }
   const merged = [...history, next];
   if (merged.length > maxPoints) {

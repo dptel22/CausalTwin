@@ -1,4 +1,9 @@
-import { useEffect, useMemo, type KeyboardEvent } from "react";
+import {
+  useEffect,
+  useMemo,
+  type KeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import type {
   FactoryAnalysisReport,
   FactoryManifest,
@@ -42,6 +47,14 @@ export interface BottomAnalyticsTrayProps {
   onResetIntervention: (assetId: string) => void;
   onResetAll: () => void;
   onHighlightAsset: (assetId: string | null) => void;
+  // Optional bounded drag-resize handle wiring
+  trayHeight?: number;
+  trayMinHeight?: number;
+  trayMaxHeight?: number;
+  isResizing?: boolean;
+  onResizePointerDown?: (e: ReactPointerEvent<HTMLDivElement>) => void;
+  onResizeKeyDown?: (e: KeyboardEvent<HTMLDivElement>) => void;
+  onResizeReset?: () => void;
 }
 
 const TAB_ORDER: AnalyticsTrayTab[] = ["setpoints", "timeline", "warroom"];
@@ -70,6 +83,13 @@ export function BottomAnalyticsTray({
   onResetIntervention,
   onResetAll,
   onHighlightAsset,
+  trayHeight = 264,
+  trayMinHeight = 180,
+  trayMaxHeight = 460,
+  isResizing = false,
+  onResizePointerDown,
+  onResizeKeyDown,
+  onResizeReset,
 }: BottomAnalyticsTrayProps) {
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
@@ -97,21 +117,21 @@ export function BottomAnalyticsTray({
     }
   };
 
-  const conformalForecast = useMemo(
-    () =>
-      report?.conformal_forecast_12tick && report.conformal_forecast_12tick.length > 0
-        ? report.conformal_forecast_12tick
-        : computeConformal12TickForecast(baselineRisk, simulatedRisk, -6, true),
-    [report?.conformal_forecast_12tick, baselineRisk, simulatedRisk]
-  );
+  const conformalForecast = useMemo(() => {
+    if (!open || activeTab !== "timeline") return [];
+    return report?.conformal_forecast_12tick && report.conformal_forecast_12tick.length > 0
+      ? report.conformal_forecast_12tick
+      : computeConformal12TickForecast(baselineRisk, simulatedRisk, -6, true);
+  }, [open, activeTab, report?.conformal_forecast_12tick, baselineRisk, simulatedRisk]);
 
   const fftSpectrum = useMemo(() => {
+    if (!open || activeTab !== "timeline") return [];
     if (report?.fft_harmonics && report.fft_harmonics.length > 0) {
       return report.fft_harmonics;
     }
     const rootZ = report?.root_causes[0]?.z_score ?? 2.2;
     return computeFftVibrationSpectrum(baselineRisk, rootZ);
-  }, [report?.fft_harmonics, report?.root_causes, baselineRisk]);
+  }, [open, activeTab, report?.fft_harmonics, report?.root_causes, baselineRisk]);
 
   const plcProof = useMemo(
     () =>
@@ -120,22 +140,29 @@ export function BottomAnalyticsTray({
     [report?.symbolic_plc_proof, manifest.factory_id]
   );
 
-  const spoofAudit = useMemo(
-    () =>
+  const spoofAudit = useMemo(() => {
+    if (!open || activeTab !== "warroom") {
+      return {
+        spoof_detected: false,
+        spoofed_asset_ids: [] as string[],
+        dpcr_scores: {} as Record<string, number>,
+        parent_residuals: {} as Record<string, number>,
+        summary: "All sensor channels agree with connected equipment readings.",
+      };
+    }
+    return (
       report?.spoof_audit ??
       auditByzantineSensorSpoof(
         manifest,
         tick?.z_scores ?? {},
         report?.causal_graph ?? [],
         []
-      ),
-    [report?.spoof_audit, manifest, tick?.z_scores, report?.causal_graph]
-  );
+      )
+    );
+  }, [open, activeTab, report?.spoof_audit, manifest, tick?.z_scores, report?.causal_graph]);
 
-  const warRoomDebate = useMemo(() => {
-    if (report?.war_room_debate && report.war_room_debate.length > 0) {
-      return report.war_room_debate;
-    }
+  const safetyChecks = useMemo(() => {
+    if (!open || activeTab !== "warroom") return [];
     const currentVals: Record<string, number> = {};
     for (const a of manifest.assets) {
       currentVals[a.id] =
@@ -143,20 +170,47 @@ export function BottomAnalyticsTray({
     }
     const pareto = computeParetoFrontierAndEconomics(manifest, report, currentVals, []);
     return buildThreeAgentWarRoomDebate(manifest, report, pareto, plcProof, spoofAudit);
-  }, [report, manifest, tick?.values, plcProof, spoofAudit]);
+  }, [open, activeTab, report, manifest, tick?.values, plcProof, spoofAudit]);
 
   const tweakedCount = Object.keys(interventions).length;
   const simulatedPct = Math.round(simulatedRisk * 100);
   const horizon12 = conformalForecast[conformalForecast.length - 1];
+  const peakVibration = useMemo(
+    () =>
+      fftSpectrum.reduce(
+        (best, cur) => (!best || cur.amplitude_mm_s > best.amplitude_mm_s ? cur : best),
+        fftSpectrum[0] ?? null
+      ),
+    [fftSpectrum]
+  );
 
   return (
     <section
-      className={`analytics-tray ${open ? "analytics-tray--open" : ""} ${
+      className={`analytics-tray ${open ? "analytics-tray--open" : "analytics-tray--collapsed"} ${
         instantToggle ? "analytics-tray--instant" : ""
       }`}
-      aria-label="Safe setpoint simulation, conformal root-cause forecast, and 3-agent war room"
+      aria-label="Safe setpoints, root-cause timeline, and PLC safety verification"
       data-testid="bottom-analytics-tray"
     >
+      {open && onResizePointerDown && (
+        <div
+          role="separator"
+          tabIndex={0}
+          aria-orientation="horizontal"
+          aria-label="Resize bottom analytics tray"
+          aria-valuenow={trayHeight}
+          aria-valuemin={trayMinHeight}
+          aria-valuemax={trayMaxHeight}
+          data-active={isResizing ? "true" : "false"}
+          data-testid="resizer-tray"
+          title="Drag to resize tray (double-click to reset)"
+          className="workspace-resizer workspace-resizer--row"
+          onPointerDown={onResizePointerDown}
+          onKeyDown={onResizeKeyDown}
+          onDoubleClick={onResizeReset}
+        />
+      )}
+
       <div className="analytics-tray__bar">
         <div className="analytics-tray__left">
           <button
@@ -200,7 +254,7 @@ export function BottomAnalyticsTray({
               onKeyDown={handleTabKeyDown}
               data-testid="tray-tab-setpoints"
             >
-              Safe Setpoints &amp; $/hr Pareto
+              Safe Setpoints
               {tweakedCount > 0 && <span className="tray-tab__count measure">{tweakedCount}</span>}
             </button>
             <button
@@ -217,7 +271,7 @@ export function BottomAnalyticsTray({
               onKeyDown={handleTabKeyDown}
               data-testid="tray-tab-timeline"
             >
-              Root-Cause &amp; 12-Tick Forecast
+              Root-Cause Timeline
             </button>
             <button
               type="button"
@@ -233,7 +287,7 @@ export function BottomAnalyticsTray({
               onKeyDown={handleTabKeyDown}
               data-testid="tray-tab-warroom"
             >
-              3-Agent War Room &amp; PLC Proof
+              Safety &amp; PLC Check
             </button>
           </div>
         </div>
@@ -289,7 +343,42 @@ export function BottomAnalyticsTray({
           )}
 
           {activeTab === "timeline" && (
-            <div style={{ display: "grid", gap: "10px" }}>
+            <div className="timeline-tray-shell">
+              <div className="timeline-meta-strip" data-testid="v6-conformal-fft-strip">
+                <div className="timeline-meta-strip__group">
+                  {horizon12 && (
+                    <>
+                      <span className="timeline-meta-chip">
+                        12-Step Outlook (No Action)
+                        <strong>{horizon12.unmitigated_risk_pct}%</strong>
+                      </span>
+                      <span className="timeline-meta-chip timeline-meta-chip--safe">
+                        With Safe Setpoints
+                        <strong>
+                          {horizon12.stabilized_risk_pct}% ({horizon12.conformal_lower95_pct}% to{" "}
+                          {horizon12.conformal_upper95_pct}%)
+                        </strong>
+                      </span>
+                    </>
+                  )}
+                </div>
+                <div className="timeline-meta-strip__group">
+                  {peakVibration && (
+                    <span
+                      className={`timeline-meta-chip ${
+                        baselineRisk >= 0.18 ? "timeline-meta-chip--warn" : "timeline-meta-chip--safe"
+                      }`}
+                      title={`Dominant harmonic ${peakVibration.freq_hz} Hz (${peakVibration.order_label}), normal ${peakVibration.nominal_mm_s} mm/s`}
+                    >
+                      Vibration
+                      <strong>
+                        {baselineRisk >= 0.18 ? "Elevated" : "Normal"} ({peakVibration.amplitude_mm_s} mm/s)
+                      </strong>
+                    </span>
+                  )}
+                </div>
+              </div>
+
               <DiagnosticTimelineChart
                 points={timelinePoints}
                 plantName={plantName}
@@ -298,99 +387,58 @@ export function BottomAnalyticsTray({
                 symptomAssetLabel={symptomAssetLabel}
                 symptomAssetUnit={symptomAssetUnit}
               />
-
-              {/* H=12 Split-Conformal 95% Prediction Cone + FFT Vibration Harmonics Strip */}
-              <div
-                className="v6-plc-cert-strip"
-                data-testid="v6-conformal-fft-strip"
-                style={{ alignItems: "flex-start" }}
-              >
-                <div style={{ display: "grid", gap: "2px" }}>
-                  <strong style={{ fontSize: "0.78rem" }}>
-                    12-Tick Split-Conformal Counterfactual Forecast (95% CI Fan: T+1 to T+12)
-                  </strong>
-                  {horizon12 && (
-                    <span className="label-muted measure" style={{ fontSize: "0.74rem" }}>
-                      At T+12: Unmitigated Drift {horizon12.unmitigated_risk_pct}% vs. Stabilized{" "}
-                      {horizon12.stabilized_risk_pct}% (95% Conformal Band:{" "}
-                      {horizon12.conformal_lower95_pct}% to {horizon12.conformal_upper95_pct}%) •
-                      Early T-6 Fork Reality B: {horizon12.forked_reality_b_pct}%
-                    </span>
-                  )}
-                </div>
-
-                <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
-                  {fftSpectrum.slice(0, 5).map((bin) => (
-                    <span
-                      key={bin.freq_hz}
-                      className={`chip measure ${bin.is_cavitation_band ? "chip--warn" : ""}`}
-                      title={`Nominal ${bin.nominal_mm_s} mm/s`}
-                    >
-                      {bin.freq_hz} Hz {bin.order_label}: {bin.amplitude_mm_s} mm/s
-                    </span>
-                  ))}
-                </div>
-              </div>
             </div>
           )}
 
           {activeTab === "warroom" && (
-            <div style={{ display: "grid", gap: "10px" }} data-testid="v6-warroom-panel">
+            <div className="timeline-tray-shell" data-testid="v6-warroom-panel">
               <div className="v6-warroom-grid">
-                {warRoomDebate.map((turn) => (
-                  <article
-                    key={turn.agent_id}
-                    className={`v6-warroom-card v6-warroom-card--${turn.agent_id}`}
-                    data-testid={`warroom-card-${turn.agent_id}`}
-                  >
-                    <div className="v6-warroom-card__head">
-                      <strong>{turn.agent_name}</strong>
-                      <span className="chip measure">{turn.verdict}</span>
-                    </div>
-                    <p style={{ margin: 0, fontSize: "0.76rem" }}>{turn.claim}</p>
-                    <p
-                      className="label-muted"
-                      style={{ margin: 0, fontSize: "0.73rem" }}
+                {safetyChecks.map((turn) => {
+                  const toneClass =
+                    turn.verdict === "REJECTED_TRAP"
+                      ? "v6-warroom-card--trap"
+                      : turn.verdict === "FORMALLY_VERIFIED"
+                        ? "v6-warroom-card--verified"
+                        : "v6-warroom-card--causal";
+                  const actionToneClass =
+                    turn.verdict === "REJECTED_TRAP"
+                      ? "v6-warroom-card__action--warn"
+                      : turn.verdict === "FORMALLY_VERIFIED"
+                        ? "v6-warroom-card__action--safe"
+                        : "";
+                  return (
+                    <article
+                      key={turn.agent_id}
+                      className={`v6-warroom-card ${toneClass}`}
+                      data-testid={`warroom-card-${turn.agent_id}`}
                     >
-                      {turn.mathematical_proof}
-                    </p>
-                    <div
-                      className="measure"
-                      style={{
-                        fontSize: "0.73rem",
-                        fontWeight: 600,
-                        color: "var(--accent)",
-                      }}
-                    >
-                      Action: {turn.recommended_action}
-                    </div>
-                  </article>
-                ))}
+                      <div className="v6-warroom-card__head">
+                        <strong className="v6-warroom-card__title">{turn.agent_name}</strong>
+                        <span className="chip">{turn.role_badge}</span>
+                      </div>
+                      <p className="v6-warroom-card__claim">{turn.claim}</p>
+                      <p className="v6-warroom-card__proof">{turn.mathematical_proof}</p>
+                      <div className={`v6-warroom-card__action ${actionToneClass}`}>
+                        {turn.recommended_action}
+                      </div>
+                    </article>
+                  );
+                })}
               </div>
 
               <div className="v6-plc-cert-strip" data-testid="v6-plc-cert-strip">
-                <div>
-                  <strong>
-                    100-Trace Symbolic IEC 61131-3 PLC Formal Verification ({plcProof.patch_id} on{" "}
-                    {plcProof.controller_id})
-                  </strong>
-                  <div className="label-muted measure" style={{ fontSize: "0.73rem" }}>
-                    DT-CBF Invariance: {plcProof.traces_passed}/{plcProof.traces_tested} traces •
-                    Min Barrier Margin +{plcProof.min_barrier_margin} • Max Overshoot{" "}
-                    {plcProof.max_overshoot_pct}% • Chattering:{" "}
-                    {plcProof.zero_chattering_passed ? "0 sign flips" : "Detected"} • Interlock
-                    Liveness: {plcProof.interlock_liveness_cycles} cycle
-                  </div>
-                </div>
-                <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-                  <span className="chip measure">{plcProof.verdict}</span>
-                  <span className="chip measure">{plcProof.certificate_hash}</span>
-                  <span className="chip measure">
-                    {spoofAudit.spoof_detected
-                      ? `DPCR Spoof Isolated: ${spoofAudit.spoofed_asset_ids.join(", ")}`
-                      : "DPCR Cyber Audit: 100% Authentic"}
-                  </span>
-                </div>
+                <span className="measure">
+                  <strong>Controller Safety Verification ({plcProof.controller_id}):</strong>{" "}
+                  {plcProof.traces_passed}/{plcProof.traces_tested} disturbance checks passed |
+                  Margin +{plcProof.min_barrier_margin} | Oscillation:{" "}
+                  {plcProof.zero_chattering_passed ? "None" : "Detected"} | Interlock:{" "}
+                  {plcProof.interlock_liveness_cycles}-cycle response
+                </span>
+                <span className="chip measure">
+                  {spoofAudit.spoof_detected
+                    ? "Stuck Sensor Isolated"
+                    : `Verified ${plcProof.certificate_hash}`}
+                </span>
               </div>
             </div>
           )}

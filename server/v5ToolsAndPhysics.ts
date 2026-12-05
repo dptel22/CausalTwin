@@ -337,7 +337,7 @@ export function buildProactiveIncidentBrief(opts: {
       tool_name: "simulate_counterfactual",
       status: "VERIFIED",
       latency_ms: 0.9,
-      summary: `DT-CBF verified safe ramp bounds; standard alarm yields ${incident.foil_relief_pct.toFixed(1)}% vs causal ${incident.causal_relief_pct.toFixed(1)}% relief.`,
+      summary: `Verified safe ramp bounds; passive alarm tweak yields ${incident.foil_relief_pct.toFixed(1)}% vs upstream control ${incident.causal_relief_pct.toFixed(1)}% risk relief.`,
     },
     ...(firstPatch
       ? [
@@ -476,7 +476,7 @@ export async function runSevenToolCopilotAsync(opts: {
     tool_name: "simulate_counterfactual",
     status: "VERIFIED",
     latency_ms: 0.9,
-    summary: `DT-CBF certified: ${(report.factual_failure_risk * 100).toFixed(1)}% -> ${(report.joint_predicted_risk * 100).toFixed(1)}% risk; foil "${report.correlation_foil.top_correlated_label}" yields ${(report.correlation_foil.causal_relief_delta * 100).toFixed(1)}% relief.`,
+    summary: `Safety limits verified: ${(report.factual_failure_risk * 100).toFixed(1)}% -> ${(report.joint_predicted_risk * 100).toFixed(1)}% risk; passive alarm "${report.correlation_foil.top_correlated_label}" yields ${(report.correlation_foil.causal_relief_delta * 100).toFixed(1)}% relief.`,
   });
 
   if (patches.length > 0) {

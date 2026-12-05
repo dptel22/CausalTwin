@@ -192,8 +192,8 @@ export function auditByzantineSensorSpoof(
     parent_residuals: parentResiduals,
     summary:
       spoofedIds.length > 0
-        ? `Byzantine Sensor Spoof / Stuck Gauge isolated on ${spoofLabels.join(", ")} (parent residual > 4.0σ, DPCR < 0.08). False shutdown blocked.`
-        : "All sensor channels pass structural parent-child innovation consistency (DPCR >= 0.35 on active paths).",
+        ? `Stuck or spoofed gauge detected on ${spoofLabels.join(", ")}. Connected downstream readings did not react, so automatic shutdown was blocked.`
+        : "All sensor channels agree with connected equipment readings.",
   };
 }
 
@@ -243,9 +243,9 @@ export function computeParetoFrontierAndEconomics(
     lambda_weight: number;
     blend: number;
   }> = [
-    { mode: "max_safety", label: "Max Safety Clamp", lambda_weight: 0.05, blend: 1.0 },
-    { mode: "balanced_yield", label: "Balanced $/hr Yield", lambda_weight: 0.25, blend: 0.78 },
-    { mode: "min_wear", label: "Min-Wear Gentle Slew", lambda_weight: 0.65, blend: 0.52 },
+    { mode: "max_safety", label: "Max Safety", lambda_weight: 0.05, blend: 1.0 },
+    { mode: "balanced_yield", label: "Balanced Output", lambda_weight: 0.25, blend: 0.78 },
+    { mode: "min_wear", label: "Gentle Wear", lambda_weight: 0.65, blend: 0.52 },
   ];
 
   return modes.map(({ mode, label, lambda_weight, blend }) => {
@@ -629,52 +629,124 @@ export function buildThreeAgentWarRoomDebate(
   plcProof: SymbolicPlcVerificationProof,
   spoofAudit: ByzantineSpoofAuditReport
 ): WarRoomAgentTurn[] {
-  const foilLabel = report?.correlation_foil?.top_correlated_label ?? "Downstream Vibration Alarm";
-  const foilCorr = report?.correlation_foil?.pearson_correlation ?? 0.89;
-  const foilRelief = (report?.correlation_foil?.causal_relief_delta ?? 0) * 100;
-  const rootItem = report?.root_causes[0];
-  const rootLabel = rootItem?.label ?? manifest.assets[0]?.label ?? "Primary Upstream Actuator";
-  const balanced = paretoOptions.find((p) => p.mode === "balanced_yield") ?? paretoOptions[0];
-  const setpointSummary = balanced
-    ? Object.entries(balanced.interventions)
-        .slice(0, 2)
-        .map(([k, v]) => `${k} → ${v}`)
-        .join(", ")
-    : "Maintain nominal setpoints";
+  const assetById = new Map(manifest.assets.map((a) => [a.id, a]));
+  const baselineRisk = report?.factual_failure_risk ?? 0;
+  const isNominal = baselineRisk < 0.15 && !spoofAudit.spoof_detected;
 
-  return [
-    {
-      agent_id: "foil_bot",
-      agent_name: "Agent 1 • Correlation Alarm Bot (Naive Foil)",
-      role_badge: "TreeSHAP + Pearson Baseline",
-      verdict: "REJECTED_TRAP",
-      claim: `Clamp "${foilLabel}" immediately because it has the highest correlation with failure risk (|r| = ${Math.abs(foilCorr).toFixed(2)}).`,
-      mathematical_proof: `Refuted by Structural Causal Model: "${foilLabel}" is a downstream sink with zero outgoing causal paths to ${manifest.target_metric}. Intervening do(${foilLabel}) yields ${foilRelief.toFixed(1)}% risk reduction.`,
-      recommended_action: "SUPPRESS_SYMPTOM_TRAP (Do not waste operator time on passive readout).",
-    },
-    {
-      agent_id: "causal_economist",
-      agent_name: "Agent 2 • Causal Physics & Pareto Economist",
-      role_badge: "PC-LiNGAM + SLSQP Pareto",
-      verdict: "CAUSAL_OPTIMAL",
-      claim: balanced?.using_backup_actuator
-        ? `Primary actuator is jammed; rerouting control authority to backup actuator (${balanced.backup_actuator_id}) isolates "${rootLabel}".`
-        : `"${rootLabel}" drives ${((rootItem?.attribution_share ?? 0.78) * 100).toFixed(0)}% of upstream structural variance. Balanced Pareto mode retains $${(balanced?.hourly_yield_retained_usd ?? 61200).toLocaleString()}/hr throughput.`,
-      mathematical_proof: `Counterfactual do(${setpointSummary}) reduces unit failure risk from ${((report?.factual_failure_risk ?? 0.42) * 100).toFixed(1)}% to ${((balanced?.predicted_risk ?? 0.04) * 100).toFixed(1)}% inside the 2% DT-CBF safety band.`,
-      recommended_action: `Apply Balanced Pareto Setpoint (${setpointSummary}) saving $${(balanced?.hourly_savings_vs_unmitigated_usd ?? 38400).toLocaleString()}/hr.`,
-    },
-    {
-      agent_id: "red_team_verifier",
-      agent_name: "Agent 3 • Red-Team Symbolic PLC & Cyber Auditor",
-      role_badge: "100-Trace ST + DPCR Audit",
-      verdict: "FORMALLY_VERIFIED",
-      claim: spoofAudit.spoof_detected
-        ? `Alert: Byzantine sensor spoof isolated on ${spoofAudit.spoofed_asset_ids.join(", ")} (DPCR < 0.08). Blocked spoofed channel from controller feedback loop.`
-        : `Audited IEC 61131-3 patch ${plcProof.patch_id} on ${plcProof.controller_id} across ${plcProof.traces_tested} disturbance trajectories and checked all sensor channels for cyber-spoofing.`,
-      mathematical_proof: `DT-CBF forward invariance passed (${plcProof.traces_passed}/${plcProof.traces_tested} traces, min margin +${plcProof.min_barrier_margin.toFixed(3)}), zero chattering, 1-cycle interlock liveness (${plcProof.certificate_hash}).`,
-      recommended_action: `Certificate ${plcProof.certificate_hash} signed — safe to deploy PLC patch & route LOTO.`,
-    },
-  ];
+  const foilAssetId = report?.correlation_foil?.top_correlated_asset ?? null;
+  const foilAsset = foilAssetId ? assetById.get(foilAssetId) ?? null : null;
+  const foilLabel =
+    foilAsset?.label ??
+    report?.correlation_foil?.top_correlated_label ??
+    "Downstream Sensor";
+  const foilCorr = report?.correlation_foil?.pearson_correlation ?? 0;
+  const foilRelief = (report?.correlation_foil?.causal_relief_delta ?? 0) * 100;
+
+  const hasOutgoingCausalPath = Boolean(
+    foilAssetId &&
+      ((report?.causal_graph ?? []).some((e) => e.source === foilAssetId) ||
+        manifest.pipes.some(([src]) => src === foilAssetId))
+  );
+  const foilIsPassiveSymptom =
+    foilAsset?.domain_type === "SYMPTOM_TRAP" || !hasOutgoingCausalPath;
+
+  const rootItem = report?.root_causes[0];
+  const rootAsset = rootItem ? assetById.get(rootItem.asset_id) ?? null : null;
+  const rootLabel =
+    rootAsset?.label ?? rootItem?.label ?? manifest.assets[0]?.label ?? "Primary Equipment";
+
+  const balanced = paretoOptions.find((p) => p.mode === "balanced_yield") ?? paretoOptions[0];
+  const backupLabel = balanced?.backup_actuator_id
+    ? assetById.get(balanced.backup_actuator_id)?.label ?? balanced.backup_actuator_id
+    : null;
+
+  const formatInterventionPair = ([id, val]: [string, number]): string => {
+    const asset = assetById.get(id);
+    const label = asset?.label ?? id;
+    const unit = asset?.unit ? ` ${asset.unit}` : "";
+    return `${label} -> ${val}${unit}`;
+  };
+
+  const interventionEntries = balanced ? Object.entries(balanced.interventions).slice(0, 2) : [];
+  const setpointSummary =
+    interventionEntries.length > 0
+      ? interventionEntries.map(formatInterventionPair).join(", ")
+      : "Keep current setpoints";
+
+  const spoofLabels = spoofAudit.spoofed_asset_ids.map(
+    (id) => assetById.get(id)?.label ?? id
+  );
+
+  // 1. False-Alarm Check
+  const falseAlarmTurn: WarRoomAgentTurn = isNominal
+    ? {
+        agent_id: "foil_bot",
+        agent_name: "1. False-Alarm Check",
+        role_badge: "No Active Alarms",
+        verdict: "FORMALLY_VERIFIED",
+        claim: `Unit risk is ${(baselineRisk * 100).toFixed(0)}% and all monitored sensors are within normal operating limits.`,
+        mathematical_proof: `No symptom traps or secondary alarms require suppression on ${manifest.factory_name}.`,
+        recommended_action: "No alarm action needed — continue normal monitoring.",
+      }
+    : foilIsPassiveSymptom
+      ? {
+          agent_id: "foil_bot",
+          agent_name: "1. False-Alarm Check",
+          role_badge: "Symptom Filtered",
+          verdict: "REJECTED_TRAP",
+          claim: `"${foilLabel}" shows the strongest correlation with the alert (r = ${Math.abs(foilCorr).toFixed(2)}), which often misleads standard alarm tools.`,
+          mathematical_proof: `"${foilLabel}" is a downstream readout with no upstream control authority. Adjusting it yields only ${foilRelief.toFixed(1)}% risk reduction.`,
+          recommended_action: `Do not adjust "${foilLabel}" — act on the upstream source instead.`,
+        }
+      : {
+          agent_id: "foil_bot",
+          agent_name: "1. False-Alarm Check",
+          role_badge: "Upstream Link Checked",
+          verdict: "CAUSAL_OPTIMAL",
+          claim: `"${foilLabel}" is strongly correlated with current risk (r = ${Math.abs(foilCorr).toFixed(2)}) and sits on an active upstream flow path.`,
+          mathematical_proof: `Verified against live unit topology: this control has direct downstream paths and delivers ${foilRelief.toFixed(1)}% standalone relief.`,
+          recommended_action: `Include "${foilLabel}" in the coordinated control plan rather than treating it as noise.`,
+        };
+
+  // 2. Recommended Control Plan
+  const controlPlanTurn: WarRoomAgentTurn = isNominal
+    ? {
+        agent_id: "causal_economist",
+        agent_name: "2. Control Plan",
+        role_badge: "Holding Steady",
+        verdict: "CAUSAL_OPTIMAL",
+        claim: `All upstream controls in ${manifest.factory_name} are tracking within safe operating bands at ${(baselineRisk * 100).toFixed(0)}% risk.`,
+        mathematical_proof: `Healthy control restraint active (threshold < 15% risk): unnecessary valve moves are paused to preserve equipment life.`,
+        recommended_action: "Hold current setpoints — inject a fault anytime to preview corrective plans.",
+      }
+    : {
+        agent_id: "causal_economist",
+        agent_name: "2. Control Plan",
+        role_badge: balanced?.using_backup_actuator ? "Backup Rerouted" : "Upstream Fix",
+        verdict: "CAUSAL_OPTIMAL",
+        claim: balanced?.using_backup_actuator && backupLabel
+          ? `Primary control is locked out; rerouting authority to backup control "${backupLabel}" stabilizes "${rootLabel}".`
+          : `"${rootLabel}" accounts for ${((rootItem?.attribution_share ?? 0.78) * 100).toFixed(0)}% of the current fault. Balanced Output preserves $${(balanced?.hourly_yield_retained_usd ?? 61200).toLocaleString()}/hr.`,
+        mathematical_proof: `Applying ${setpointSummary} lowers projected risk from ${(baselineRisk * 100).toFixed(1)}% to ${((balanced?.predicted_risk ?? 0.04) * 100).toFixed(1)}% inside equipment safety limits.`,
+        recommended_action: `Apply ${setpointSummary} (est. +$${(balanced?.hourly_savings_vs_unmitigated_usd ?? 38400).toLocaleString()}/hr protected).`,
+      };
+
+  // 3. PLC & Sensor Safety Verification
+  const plcSafetyTurn: WarRoomAgentTurn = {
+    agent_id: "red_team_verifier",
+    agent_name: "3. PLC & Sensor Safety",
+    role_badge: spoofAudit.spoof_detected ? "Gauge Isolated" : "Interlocks Verified",
+    verdict: "FORMALLY_VERIFIED",
+    claim: spoofAudit.spoof_detected
+      ? `Stuck or spoofed sensor isolated on ${spoofLabels.join(", ")}. Blocked bad reading from triggering a false trip.`
+      : `Controller ${plcProof.controller_id} logic checked across ${plcProof.traces_tested} disturbance scenarios with all sensors agreeing.`,
+    mathematical_proof: `Safety limits held on ${plcProof.traces_passed}/${plcProof.traces_tested} scenarios (min margin +${plcProof.min_barrier_margin.toFixed(3)}), zero control oscillation, 1-cycle interlock response.`,
+    recommended_action: spoofAudit.spoof_detected
+      ? `Inspect ${spoofLabels.join(", ")} sensor wiring before returning channel to auto.`
+      : `Verification ID ${plcProof.certificate_hash} passed — safe for operator approval.`,
+  };
+
+  return [falseAlarmTurn, controlPlanTurn, plcSafetyTurn];
 }
 
 // ---------------------------------------------------------------------------

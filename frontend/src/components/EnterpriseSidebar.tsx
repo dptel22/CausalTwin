@@ -255,8 +255,8 @@ export function EnterpriseSidebar({
                                 <span className="sidebar-item__role">
                                   {sum?.factory_name ?? fid}
                                   {tcn !== undefined && tcn >= 0.45 && (
-                                    <span className="sidebar-tcn-tag" title="Early anomaly detector score (CausalTCN)">
-                                      {" "}· Early alert {(tcn * 100).toFixed(0)}%
+                                    <span className="sidebar-tcn-tag" title="Early warning indicator">
+                                      {" "}— Early alert {(tcn * 100).toFixed(0)}%
                                     </span>
                                   )}
                                 </span>
@@ -330,7 +330,7 @@ export function EnterpriseSidebar({
               <span>Simulation Tools</span>
             </span>
             {demoMode === "live" && liveTickNumber !== null && (
-              <span className="label-muted measure">Tick {liveTickNumber}</span>
+              <span className="label-muted measure">Step {liveTickNumber}</span>
             )}
           </button>
 
@@ -359,8 +359,8 @@ export function EnterpriseSidebar({
                 <>
                   {onChangeScenarioPreset && (
                     <div className="sidebar-sim__scenario">
-                      <label htmlFor="sim-scenario-preset" className="label-muted">
-                        Fault scenario
+                      <label htmlFor="sim-scenario-preset" className="visually-hidden">
+                        Fault scenario preset
                       </label>
                       <select
                         id="sim-scenario-preset"
@@ -369,7 +369,7 @@ export function EnterpriseSidebar({
                         onChange={(e) => onChangeScenarioPreset(e.target.value as FaultScenarioPreset)}
                         data-testid="sim-scenario-select"
                       >
-                        <option value="compound_hw_fw">Hardware + Firmware Fault</option>
+                        <option value="compound_hw_fw">Hardware + Controller Fault</option>
                         <option value="dual_root_cascade">Two-Unit Plant Cascade</option>
                         <option value="hardware_loto">Mechanical Maintenance Fault</option>
                         <option value="plc_drift">Control Setpoint Drift</option>
@@ -398,46 +398,31 @@ export function EnterpriseSidebar({
                         onClick={onInjectRandomChaos}
                         data-testid="sim-inject-fault-btn"
                       >
-                        {busyAction === "chaos" ? "Simulating…" : "Simulate Fault"}
+                        {busyAction === "chaos" ? "Running…" : "Inject Fault"}
                       </button>
                     )}
                   </div>
 
-                  {onApplyCausalFix && (
-                    <button
-                      type="button"
-                      className="btn btn--sm btn--primary sidebar-sim__full"
-                      disabled={!hasActiveIncident || busyAction !== null}
-                      onClick={onApplyCausalFix}
-                      data-testid="sim-apply-fix-btn"
-                    >
-                      {busyAction === "causal" ? "Stabilizing…" : "Stabilize Controls"}
-                    </button>
-                  )}
-
                   {onChangeAutonomyMode && (
-                    <div className="sidebar-sim__row">
-                      <span className="label-muted">Dispatch mode</span>
-                      <div className="segmented" role="group" aria-label="Dispatch mode">
-                        <button
-                          type="button"
-                          className="segmented__btn"
-                          aria-pressed={autonomyMode === "supervised"}
-                          disabled={busyAction !== null}
-                          onClick={() => onChangeAutonomyMode("supervised")}
-                        >
-                          Supervised
-                        </button>
-                        <button
-                          type="button"
-                          className="segmented__btn"
-                          aria-pressed={autonomyMode === "autopilot"}
-                          disabled={busyAction !== null}
-                          onClick={() => onChangeAutonomyMode("autopilot")}
-                        >
-                          Auto-Pilot
-                        </button>
-                      </div>
+                    <div className="segmented segmented--full" role="group" aria-label="Control response mode">
+                      <button
+                        type="button"
+                        className="segmented__btn"
+                        aria-pressed={autonomyMode === "supervised"}
+                        disabled={busyAction !== null}
+                        onClick={() => onChangeAutonomyMode("supervised")}
+                      >
+                        Supervised
+                      </button>
+                      <button
+                        type="button"
+                        className="segmented__btn"
+                        aria-pressed={autonomyMode === "autopilot"}
+                        disabled={busyAction !== null}
+                        onClick={() => onChangeAutonomyMode("autopilot")}
+                      >
+                        Auto-Resolve
+                      </button>
                     </div>
                   )}
 
@@ -449,9 +434,9 @@ export function EnterpriseSidebar({
                         aria-pressed={spontaneousShocks}
                         disabled={busyAction !== null}
                         onClick={onToggleStochastic}
-                        title="Inject occasional unplanned equipment disturbances during live monitoring"
+                        title="Add occasional unplanned disturbances during live monitoring"
                       >
-                        {spontaneousShocks ? "Disturbances: On" : "Disturbances"}
+                        {spontaneousShocks ? "Shocks: On" : "Shocks: Off"}
                       </button>
                     )}
                     {onToggleFaultSandbox && (
@@ -460,24 +445,37 @@ export function EnterpriseSidebar({
                         className={`btn btn--sm ${faultSandboxMode ? "btn--danger" : ""}`}
                         aria-pressed={faultSandboxMode}
                         onClick={onToggleFaultSandbox}
-                        title="Unlock sensor sliders to simulate custom equipment faults"
+                        title="Unlock sensor sliders to test custom equipment faults"
                       >
-                        {faultSandboxMode ? "Sandbox: On" : "Fault Sandbox"}
+                        {faultSandboxMode ? "Sandbox: On" : "Sandbox"}
                       </button>
                     )}
                   </div>
 
-                  {onResetHealthy && (
-                    <button
-                      type="button"
-                      className="btn btn--sm sidebar-sim__full"
-                      disabled={busyAction !== null}
-                      onClick={onResetHealthy}
-                      data-testid="sim-reset-nominal-btn"
-                    >
-                      {busyAction === "reset" ? "Resetting…" : "Reset to Nominal"}
-                    </button>
-                  )}
+                  <div className="sidebar-sim__grid">
+                    {onApplyCausalFix && (
+                      <button
+                        type="button"
+                        className="btn btn--sm btn--primary"
+                        disabled={!hasActiveIncident || busyAction !== null}
+                        onClick={onApplyCausalFix}
+                        data-testid="sim-apply-fix-btn"
+                      >
+                        {busyAction === "causal" ? "Fixing…" : "Stabilize"}
+                      </button>
+                    )}
+                    {onResetHealthy && (
+                      <button
+                        type="button"
+                        className="btn btn--sm"
+                        disabled={busyAction !== null}
+                        onClick={onResetHealthy}
+                        data-testid="sim-reset-nominal-btn"
+                      >
+                        {busyAction === "reset" ? "Resetting…" : "Reset Normal"}
+                      </button>
+                    )}
+                  </div>
                 </>
               ) : (
                 <div className="sidebar-sim__replay-note">

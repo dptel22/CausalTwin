@@ -60,6 +60,7 @@ import {
 } from "../lib/analyticsHelpers";
 import { ACTIONABLE_DOMAINS, humanizeFixSummary } from "../lib/humanLabels";
 import { evaluateEnterpriseSnapshots } from "../lib/scmEvaluator";
+import { useWorkspaceResize, WORKSPACE_LIMITS } from "../lib/useWorkspaceResize";
 
 const LazyFactoryTwin3D = lazy(() => import("../components/FactoryTwin3D"));
 
@@ -162,6 +163,14 @@ export function TwinWorkspacePage() {
 
   const [importOpen, setImportOpen] = useState(false);
   const [workOrderOpen, setWorkOrderOpen] = useState(false);
+  const {
+    containerRef: workspaceRef,
+    sizes: panelSizes,
+    activeDrag: activeResizeDrag,
+    startResize,
+    resetPanel,
+    onHandleKeyDown,
+  } = useWorkspaceResize();
 
   const syncUrl = useCallback(
     (view: "overview" | "factory", fid: string, tIdx: number | null, assetId: string | null) => {
@@ -1302,7 +1311,12 @@ export function TwinWorkspacePage() {
       )}
 
       <div
-        className={`enterprise-workspace ${sidebarCollapsed ? "enterprise-workspace--collapsed" : ""} ${!drawerOpen || hudHidden ? "enterprise-workspace--no-right" : ""}`}
+        ref={workspaceRef}
+        className={`enterprise-workspace ${sidebarCollapsed ? "enterprise-workspace--collapsed" : ""} ${
+          !drawerOpen || hudHidden || !activeManifest ? "enterprise-workspace--no-right" : ""
+        } ${hudHidden ? "enterprise-workspace--hud-hidden" : ""} ${
+          activeResizeDrag ? "enterprise-workspace--resizing" : ""
+        }`}
       >
         {!hudHidden && (
           <EnterpriseSidebar
@@ -1353,6 +1367,25 @@ export function TwinWorkspacePage() {
                 />
               ) : undefined
             }
+          />
+        )}
+
+        {!hudHidden && !sidebarCollapsed && (
+          <div
+            role="separator"
+            tabIndex={0}
+            aria-orientation="vertical"
+            aria-label="Resize plant systems sidebar"
+            aria-valuenow={panelSizes.sidebarWidth}
+            aria-valuemin={WORKSPACE_LIMITS.sidebar.min}
+            aria-valuemax={WORKSPACE_LIMITS.sidebar.max}
+            data-active={activeResizeDrag === "sidebar" ? "true" : "false"}
+            data-testid="resizer-sidebar"
+            title="Drag to resize sidebar (double-click to reset)"
+            className="workspace-resizer workspace-resizer--col"
+            onPointerDown={startResize("sidebar")}
+            onKeyDown={onHandleKeyDown("sidebar")}
+            onDoubleClick={() => resetPanel("sidebar")}
           />
         )}
 
@@ -1558,9 +1591,35 @@ export function TwinWorkspacePage() {
               onResetIntervention={handleResetIntervention}
               onResetAll={handleResetAll}
               onHighlightAsset={setHighlightedAssetId}
+              trayHeight={panelSizes.trayHeight}
+              trayMinHeight={WORKSPACE_LIMITS.tray.min}
+              trayMaxHeight={WORKSPACE_LIMITS.tray.max}
+              isResizing={activeResizeDrag === "tray"}
+              onResizePointerDown={startResize("tray")}
+              onResizeKeyDown={onHandleKeyDown("tray")}
+              onResizeReset={() => resetPanel("tray")}
             />
           )}
         </main>
+
+        {!hudHidden && drawerOpen && activeManifest && (
+          <div
+            role="separator"
+            tabIndex={0}
+            aria-orientation="vertical"
+            aria-label="Resize inspector dock"
+            aria-valuenow={panelSizes.dockWidth}
+            aria-valuemin={WORKSPACE_LIMITS.dock.min}
+            aria-valuemax={WORKSPACE_LIMITS.dock.max}
+            data-active={activeResizeDrag === "dock" ? "true" : "false"}
+            data-testid="resizer-dock"
+            title="Drag to resize inspector dock (double-click to reset)"
+            className="workspace-resizer workspace-resizer--col"
+            onPointerDown={startResize("dock")}
+            onKeyDown={onHandleKeyDown("dock")}
+            onDoubleClick={() => resetPanel("dock")}
+          />
+        )}
 
         {!hudHidden && drawerOpen && activeManifest && (
           <div className="enterprise-right">

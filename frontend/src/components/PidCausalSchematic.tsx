@@ -114,14 +114,28 @@ export function PidCausalSchematic({
   const [spoofedAssetIds, setSpoofedAssetIds] = useState<string[]>([]);
   const [autoPilotStep, setAutoPilotStep] = useState<number | null>(null);
 
+  const topologySignature = useMemo(() => {
+    const edgeSig = (report?.causal_graph ?? [])
+      .map((e) => `${e.source}->${e.target}:${e.lag}`)
+      .sort()
+      .join("|");
+    return `${manifest.factory_id}::${manifest.assets.length}::${manifest.pipes.length}::${edgeSig}`;
+  }, [manifest.factory_id, manifest.assets.length, manifest.pipes.length, report?.causal_graph]);
+
   const layout = useMemo(
     () => computePidLayout(manifest, report?.causal_graph ?? []),
-    [manifest, report?.causal_graph]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [topologySignature]
   );
 
   const nodeMap = useMemo(
     () => new Map(layout.nodes.map((n) => [n.id, n])),
     [layout.nodes]
+  );
+
+  const assetLabelMap = useMemo(
+    () => new Map(manifest.assets.map((a) => [a.id, a.label])),
+    [manifest.assets]
   );
 
   const emergentCouplings = useMemo(
@@ -172,70 +186,96 @@ export function PidCausalSchematic({
       (balancedOption?.using_backup_actuator && balancedOption.backup_actuator_id) ||
       Object.keys(balancedOption?.interventions ?? {})[0] ||
       rootAssetId;
+    const activeActuatorLabel = assetLabelMap.get(activeActuatorId) ?? activeActuatorId;
+    const rootLabel = assetLabelMap.get(rootAssetId) ?? rootAssetId;
+    const trapLabel = assetLabelMap.get(trapAssetId) ?? trapAssetId;
     const kpiAssetId = manifest.target_metric;
 
     return [
       {
         step: 1,
         assetId: trapAssetId,
-        title: "Refute Correlation Foil & Check DPCR Spoof",
-        note: `Downstream alarm yields 0% causal relief; DPCR=${(spoofAudit.dpcr_scores[trapAssetId] ?? 0.42).toFixed(2)}.`,
+        title: "Check Downstream Alarm & Sensor Health",
+        note: `Checked "${trapLabel}" — confirmed sensor agreement and filtered secondary alarm noise.`,
       },
       {
         step: 2,
         assetId: rootAssetId,
-        title: "Lock Upstream Root Driver",
-        note: `Isolated primary structural driver (${((report?.root_causes[0]?.attribution_share ?? 0.78) * 100).toFixed(0)}% variance share).`,
+        title: "Pinpoint Upstream Fault Source",
+        note: `"${rootLabel}" drives ${((report?.root_causes[0]?.attribution_share ?? 0.78) * 100).toFixed(0)}% of the unit risk deviation.`,
       },
       {
         step: 3,
         assetId: activeActuatorId,
         title: balancedOption?.using_backup_actuator
-          ? `Reroute via Backup Actuator (${activeActuatorId})`
-          : "Slew Balanced $/hr Pareto Setpoint",
-        note: `Retains $${(balancedOption?.hourly_yield_retained_usd ?? 61200).toLocaleString()}/hr within 2% DT-CBF safety band.`,
+          ? `Reroute via Backup Control (${activeActuatorLabel})`
+          : "Preview Balanced Output Setpoint",
+        note: `Protects $${(balancedOption?.hourly_yield_retained_usd ?? 61200).toLocaleString()}/hr within safe equipment limits.`,
       },
       {
         step: 4,
         assetId: activeActuatorId,
-        title: "Verify 100-Trace Symbolic IEC 61131-3 PLC Patch",
-        note: `${symbolicProof.traces_passed}/${symbolicProof.traces_tested} traces invariant • 0 chattering (${symbolicProof.certificate_hash}).`,
+        title: "Verify Controller Interlocks & Safety Margins",
+        note: `${symbolicProof.traces_passed}/${symbolicProof.traces_tested} disturbance checks passed with zero oscillation (${symbolicProof.certificate_hash}).`,
       },
       {
         step: 5,
         assetId: kpiAssetId,
-        title: "Cite SOP, Save Episodic Memory & Pause at LOTO Gate",
-        note: `Risk stabilized to ${((balancedOption?.predicted_risk ?? 0.04) * 100).toFixed(1)}%. Physical maintenance queued for LOTO sign-off.`,
+        title: "Attach Operating Manual & Hold for Approval",
+        note: `Projected risk lowered to ${((balancedOption?.predicted_risk ?? 0.04) * 100).toFixed(1)}%. Physical maintenance waits for operator LOTO sign-off.`,
       },
     ];
-  }, [report, manifest, paretoOptions, spoofAudit.dpcr_scores, symbolicProof]);
+  }, [report, manifest, paretoOptions, symbolicProof, assetLabelMap]);
+
+  // Ref-stabilize walkthrough data so 1-second live telemetry ticks never reset the step timer
+  const walkthroughDataRef = useRef({
+    waypoints: autoPilotWaypoints,
+    paretoOptions,
+    onSelectAsset,
+    onChangeIntervention,
+    onCommitWhatIf,
+  });
+  walkthroughDataRef.current = {
+    waypoints: autoPilotWaypoints,
+    paretoOptions,
+    onSelectAsset,
+    onChangeIntervention,
+    onCommitWhatIf,
+  };
 
   useEffect(() => {
     if (autoPilotStep === null) return;
-    const wp = autoPilotWaypoints[autoPilotStep];
+    const {
+      waypoints,
+      paretoOptions: latestOptions,
+      onSelectAsset: selectAsset,
+      onChangeIntervention: changeInt,
+      onCommitWhatIf: commitWhatIf,
+    } = walkthroughDataRef.current;
+    const wp = waypoints[autoPilotStep];
     if (!wp) {
       setAutoPilotStep(null);
       return;
     }
-    onSelectAsset(wp.assetId);
+    selectAsset(wp.assetId);
     if (wp.step === 3) {
-      const balanced = paretoOptions.find((p) => p.mode === "balanced_yield") ?? paretoOptions[0];
+      const balanced = latestOptions.find((p) => p.mode === "balanced_yield") ?? latestOptions[0];
       if (balanced && Object.keys(balanced.interventions).length > 0) {
         for (const [aid, val] of Object.entries(balanced.interventions)) {
-          onChangeIntervention(aid, val);
+          changeInt(aid, val);
         }
-        onCommitWhatIf(balanced.interventions);
+        commitWhatIf(balanced.interventions);
       }
     }
     const timer = window.setTimeout(() => {
-      if (autoPilotStep + 1 < autoPilotWaypoints.length) {
+      if (autoPilotStep + 1 < waypoints.length) {
         setAutoPilotStep(autoPilotStep + 1);
       } else {
         setAutoPilotStep(null);
       }
     }, 1550);
     return () => window.clearTimeout(timer);
-  }, [autoPilotStep, autoPilotWaypoints, onSelectAsset, paretoOptions, onChangeIntervention, onCommitWhatIf]);
+  }, [autoPilotStep]);
 
   const activeFocusNodeId = hoveredNodeId ?? highlightedAssetId;
   const causalFocusSet = useMemo(() => {
@@ -817,7 +857,7 @@ export function PidCausalSchematic({
                               title="Simulate mechanically jammed valve (do(Edge = 0)) and compute backup actuator reroute"
                               data-testid={`surgery-jam-${asset.id}`}
                             >
-                              {jammedAssetIds.includes(asset.id) ? "Valve Jammed" : "Jam Valve"}
+                              {jammedAssetIds.includes(asset.id) ? "Valve Locked" : "Lock Valve"}
                             </button>
                           ) : (
                             <button
@@ -830,10 +870,10 @@ export function PidCausalSchematic({
                                     : [...prev, asset.id]
                                 )
                               }
-                              title="Inject +5.2σ Byzantine sensor cyber-spoof to test DPCR innovation isolation"
+                              title="Simulate a stuck or spoofed gauge reading to test false-trip protection"
                               data-testid={`surgery-spoof-${asset.id}`}
                             >
-                              {spoofedAssetIds.includes(asset.id) ? "Spoofed +5σ" : "Spoof +5σ"}
+                              {spoofedAssetIds.includes(asset.id) ? "Stuck Gauge Active" : "Test Stuck Gauge"}
                             </button>
                           )}
                         </div>
@@ -1105,7 +1145,7 @@ export function PidCausalSchematic({
                     </div>
                     <div className="autopilot-cursor-badge">
                       <span className="autopilot-cursor-step">
-                        AI Auto-Pilot [{wp.step}/{autoPilotWaypoints.length}]
+                        Guided Walkthrough [{wp.step}/{autoPilotWaypoints.length}]
                       </span>
                       <span className="autopilot-cursor-title">{wp.title}</span>
                       <span className="autopilot-cursor-note">{wp.note}</span>
@@ -1116,33 +1156,46 @@ export function PidCausalSchematic({
             </div>
 
             {surgeryMode && (
-              <div className="surgery-banner-floating" role="region" aria-label="Causal surgery and cyber-spoof status">
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
-                  <strong>Causal Surgery &amp; Cyber-Spoof Sandbox Active</strong>
-                  {(jammedAssetIds.length > 0 || spoofedAssetIds.length > 0) && (
+              <div className="surgery-banner-floating" role="region" aria-label="Equipment and sensor test controls">
+                <div className="surgery-banner-floating__head">
+                  <strong>Equipment &amp; Sensor Test Active</strong>
+                  <div className="surgery-banner-floating__actions">
+                    {(jammedAssetIds.length > 0 || spoofedAssetIds.length > 0) && (
+                      <button
+                        type="button"
+                        className="btn btn--sm"
+                        onClick={() => {
+                          setJammedAssetIds([]);
+                          setSpoofedAssetIds([]);
+                        }}
+                      >
+                        Reset Test
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="btn btn--sm"
-                      onClick={() => {
-                        setJammedAssetIds([]);
-                        setSpoofedAssetIds([]);
-                      }}
+                      onClick={() => setSurgeryMode(false)}
                     >
-                      Clear Surgery
+                      Done
                     </button>
-                  )}
+                  </div>
                 </div>
                 {jammedAssetIds.length > 0 && paretoOptions[1]?.using_backup_actuator && (
-                  <span style={{ color: "var(--color-accent)" }}>
-                    Primary actuator ({jammedAssetIds.join(", ")}) mechanically jammed (do(Edge=0)) &rarr; Control authority rerouted to backup actuator{" "}
-                    <strong>{paretoOptions[1].backup_actuator_id}</strong> (predicted risk {(paretoOptions[1].predicted_risk * 100).toFixed(1)}%).
+                  <span className="surgery-banner-floating__alert">
+                    Locked valve ({jammedAssetIds.map((id) => assetLabelMap.get(id) ?? id).join(", ")}) &rarr; Backup control rerouted to{" "}
+                    <strong>
+                      {assetLabelMap.get(paretoOptions[1].backup_actuator_id ?? "") ??
+                        paretoOptions[1].backup_actuator_id}
+                    </strong>{" "}
+                    (projected risk {(paretoOptions[1].predicted_risk * 100).toFixed(1)}%).
                   </span>
                 )}
                 {spoofAudit.spoof_detected ? (
-                  <span style={{ color: "var(--color-accent-2)" }}>{spoofAudit.summary}</span>
+                  <span className="surgery-banner-floating__spoof">{spoofAudit.summary}</span>
                 ) : (
                   <span className="label-muted">
-                    Click &ldquo;Jam Valve&rdquo; on any actuator to test backup rerouting, or &ldquo;Spoof +5&sigma;&rdquo; on any sensor to verify DPCR cyber-spoof isolation. Emergent physics arcs (FDR p&lt;0.005) shown in dashed cyan.
+                    Use &ldquo;Lock Valve&rdquo; on any control to test backup routing, or &ldquo;Test Stuck Gauge&rdquo; on any sensor to verify false-trip protection.
                   </span>
                 )}
               </div>
@@ -1157,14 +1210,14 @@ export function PidCausalSchematic({
                 <div
                   className="timemachine-dvr-bar"
                   role="region"
-                  aria-label="Causal Time-Machine and Parallel-Reality DVR"
+                  aria-label="History Scrubber and Early-Action Preview"
                   data-testid="timemachine-dvr-bar"
                 >
                   <div className="timemachine-dvr-head">
-                    <div>
-                      <strong>Causal Time-Machine &amp; Parallel-Reality Branching DVR</strong>
-                      <span className="label-muted" style={{ marginLeft: "8px" }}>
-                        Scrub cascade history and fork a counterfactual early-intercept reality
+                    <div className="timemachine-dvr-title">
+                      <strong>History Scrubber</strong>
+                      <span className="label-muted">
+                        Rewind recent steps and compare an early corrective adjustment
                       </span>
                     </div>
                     <button
@@ -1176,14 +1229,14 @@ export function PidCausalSchematic({
                     </button>
                   </div>
                   <div className="timemachine-dvr-controls">
-                    <span className="measure label-muted">T{dvrTickOffset === 0 ? " (Now)" : dvrTickOffset}</span>
+                    <span className="measure label-muted">Step {dvrTickOffset === 0 ? "Now" : dvrTickOffset}</span>
                     <input
                       type="range"
                       min={-12}
                       max={0}
                       step={1}
                       value={dvrTickOffset}
-                      aria-label="Causal Time-Machine tick offset"
+                      aria-label="History scrubber step offset"
                       onChange={(e) => setDvrTickOffset(Number(e.target.value))}
                     />
                     <button
@@ -1201,21 +1254,21 @@ export function PidCausalSchematic({
                       }}
                       data-testid="btn-fork-reality"
                     >
-                      {timeForkActive ? "Reality Forked at T-6" : "Fork Reality at T-6"}
+                      {timeForkActive ? "Early Fix Active (T-6)" : "Test Early Fix (T-6)"}
                     </button>
                   </div>
                   <div className="timemachine-reality-split">
                     <div className="reality-card">
-                      <span>Reality A (Unmitigated Cascade)</span>
-                      <strong className="measure" style={{ color: "var(--color-accent)" }}>
+                      <span>Without Intervention</span>
+                      <strong className="measure reality-card__val--warn">
                         {realityARiskPct}% trip risk
                       </strong>
                     </div>
                     <div className={`reality-card ${timeForkActive ? "reality-card--forked" : ""}`}>
                       <span>
-                        Reality B ({timeForkActive ? "Early Intercept at T-6" : "Standard Intercept"})
+                        {timeForkActive ? "Early Fix at T-6" : "Current Safe Adjustment"}
                       </span>
-                      <strong className="measure" style={{ color: "var(--color-success)" }}>
+                      <strong className="measure reality-card__val--safe">
                         {realityBRiskPct}% risk (${(savedUsd / 1000).toFixed(1)}k/hr saved)
                       </strong>
                     </div>
@@ -1225,8 +1278,8 @@ export function PidCausalSchematic({
             })()}
           </div>
 
-          <div className="canvas-bottom-bar" role="toolbar" aria-label="Schematic view and zoom controls">
-            <div className="flow-legend hud-glass" aria-label="Data flow legend">
+          <div className="canvas-bottom-bar" role="toolbar" aria-label="Schematic tools, display view, and zoom">
+            <div className="flow-legend hud-glass" aria-label="Flow timing legend">
               <span className="flow-legend__item measure">
                 <svg className="flow-legend__line" viewBox="0 0 20 6" aria-hidden="true">
                   <line x1="0" y1="3" x2="20" y2="3" className="pid-edge-flow pid-edge-flow--causal pid-edge-flow--lag-0" />
@@ -1251,37 +1304,52 @@ export function PidCausalSchematic({
               </span>
             </div>
 
-            {renderViewSwitcher()}
-
-            <div className="hud-zoom-controls hud-glass" role="group" aria-label="Interactive AI and zoom controls">
+            <div className="canvas-toolbar-cluster hud-glass" role="group" aria-label="Interactive diagnostic tools">
               <button
                 type="button"
-                className={autoPilotStep !== null ? "btn btn--primary btn--sm" : "btn btn--secondary btn--sm"}
-                onClick={() => setAutoPilotStep((prev) => (prev === null ? 0 : null))}
-                title="Watch the Autonomous AI Operator Cursor diagnose, verify 100 PLC traces, and stabilize the unit"
+                className={autoPilotStep !== null ? "btn btn--primary btn--sm" : "btn btn--sm"}
+                onClick={() => {
+                  setTimeMachineOpen(false);
+                  setSurgeryMode(false);
+                  setAutoPilotStep((prev) => (prev === null ? 0 : null));
+                }}
+                title="Step through a guided 5-step diagnosis and safe setpoint preview"
                 data-testid="btn-autopilot-cursor"
               >
-                {autoPilotStep !== null ? `AI Co-Pilot (${autoPilotStep + 1}/5)` : "Watch AI Auto-Pilot"}
+                {autoPilotStep !== null ? `Walkthrough (${autoPilotStep + 1}/5)` : "Auto Walkthrough"}
               </button>
               <button
                 type="button"
                 className={timeMachineOpen ? "btn btn--primary btn--sm" : "btn btn--sm"}
-                onClick={() => setTimeMachineOpen((prev) => !prev)}
-                title="Scrub cascade history and fork a parallel counterfactual reality at T-6"
+                onClick={() => {
+                  setAutoPilotStep(null);
+                  setSurgeryMode(false);
+                  setTimeMachineOpen((prev) => !prev);
+                }}
+                title="Rewind recent steps and compare early intervention impact"
                 data-testid="btn-timemachine-dvr"
               >
-                Time-Machine
+                History Scrubber
               </button>
               <button
                 type="button"
                 className={surgeryMode ? "btn btn--primary btn--sm" : "btn btn--sm"}
-                onClick={() => setSurgeryMode((prev) => !prev)}
-                title="Jam valves to test backup actuator rerouting, inject +5σ sensor cyber-spoofs, and reveal emergent physics arcs"
+                onClick={() => {
+                  setAutoPilotStep(null);
+                  setTimeMachineOpen(false);
+                  setSurgeryMode((prev) => !prev);
+                }}
+                title="Lock a valve to verify backup routing or simulate a stuck sensor reading"
                 data-testid="btn-causal-surgery"
               >
-                Causal Surgery
+                Equipment Test
               </button>
               {analyzing && <span className="chip chip--cool">Updating</span>}
+            </div>
+
+            {renderViewSwitcher()}
+
+            <div className="hud-zoom-controls hud-glass" role="group" aria-label="Schematic zoom">
               <button
                 type="button"
                 className="btn btn--sm"
@@ -1290,9 +1358,14 @@ export function PidCausalSchematic({
               >
                 -
               </button>
-              <span className="label-muted measure" style={{ paddingInline: "6px" }}>
+              <button
+                type="button"
+                className="btn btn--sm measure"
+                aria-label="Reset zoom to 100 percent"
+                onClick={resetZoom100}
+              >
                 {Math.round(zoom * 100)}%
-              </span>
+              </button>
               <button
                 type="button"
                 className="btn btn--sm"
@@ -1302,10 +1375,7 @@ export function PidCausalSchematic({
                 +
               </button>
               <button type="button" className="btn btn--sm" onClick={fitToViewport}>
-                Fit All
-              </button>
-              <button type="button" className="btn btn--sm" onClick={resetZoom100}>
-                100%
+                Fit
               </button>
             </div>
           </div>

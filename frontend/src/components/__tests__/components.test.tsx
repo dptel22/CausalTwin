@@ -1217,9 +1217,9 @@ describe("Human-First Control Room Components (v5.0)", () => {
     fireEvent.click(screen.getByTestId("sidebar-sim-toggle"));
     fireEvent.click(screen.getByRole("button", { name: "Supervised" }));
     expect(onChangeAutonomyMode).toHaveBeenCalledWith("supervised");
-    fireEvent.click(screen.getByRole("button", { name: "Disturbances: On" }));
+    fireEvent.click(screen.getByRole("button", { name: "Shocks: On" }));
     expect(onToggleStochastic).toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Simulate Fault" }));
+    fireEvent.click(screen.getByRole("button", { name: "Inject Fault" }));
     expect(onInjectRandomChaos).toHaveBeenCalled();
 
     vi.spyOn(apiClient, "runEnterpriseStressTest").mockResolvedValue({

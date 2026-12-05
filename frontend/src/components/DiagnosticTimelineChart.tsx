@@ -107,7 +107,7 @@ export function DiagnosticTimelineChart({
       </div>
 
       <div className="timeline-chart-wrap" role="img" aria-label={`Root-cause diagnostic timeline for ${plantName}`}>
-        <ResponsiveContainer width="100%" height={178}>
+        <ResponsiveContainer width="100%" height={156} minHeight={120}>
           <ComposedChart data={points} margin={{ top: 10, right: 16, left: -12, bottom: 2 }}>
             <CartesianGrid
               stroke="var(--color-rule)"
@@ -117,6 +117,8 @@ export function DiagnosticTimelineChart({
             />
             <XAxis
               dataKey="label"
+              interval="preserveStartEnd"
+              minTickGap={22}
               tick={{ fill: "var(--color-muted)", fontSize: 11, fontFamily: "var(--font-outlier)" }}
               axisLine={{ stroke: "var(--color-rule)" }}
               tickLine={false}

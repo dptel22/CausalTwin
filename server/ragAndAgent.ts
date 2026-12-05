@@ -522,11 +522,11 @@ export function runFactoryAnalysis(
   const factualYield = ym && row[ym] !== undefined ? Number(row[ym].toFixed(2)) : null;
   const nActionable = actions.filter((a) => a.action_kind !== "SUPPRESSED_SYMPTOM").length;
   const nSuppressed = actions.filter((a) => a.action_kind === "SUPPRESSED_SYMPTOM").length;
-  const cbfTag = (joint.cbf_certified ?? true) ? "DT-CBF certified" : "DT-CBF soft-slack warning";
+  const cbfTag = (joint.cbf_certified ?? true) ? "safety-limit verified" : "near operating limit";
   const execSummary =
     nActionable === 0
-      ? `${manifest.factory_name} is operating normally (failure risk ${(factualRisk * 100).toFixed(1)}%). No corrective interventions required.`
-      : `Identified ${nActionable} concurrent causal drivers across ${manifest.factory_name}. Dispatched ${nActionable} targeted fixes (${cbfTag}) and suppressed ${nSuppressed} false-alarm traps, cutting failure risk from ${(factualRisk * 100).toFixed(1)}% to ${(joint.predicted_risk * 100).toFixed(1)}%.`;
+      ? `${manifest.factory_name} is operating normally (unit risk ${(factualRisk * 100).toFixed(1)}%). No adjustments required.`
+      : `Identified ${nActionable} upstream fault driver(s) in ${manifest.factory_name}. Prepared ${nActionable} targeted adjustment(s) (${cbfTag}) and filtered ${nSuppressed} false alarm(s), cutting unit risk from ${(factualRisk * 100).toFixed(1)}% to ${(joint.predicted_risk * 100).toFixed(1)}%.`;
 
   const snap = scm.exportScmSnapshot(row);
   const zScores: Record<string, number> = {};
@@ -1879,7 +1879,7 @@ export class LiveEnterpriseSimulator {
       ? ragEngine.queryPlantGraph(primaryFactoryId, `${primaryAssetId ?? ""} fault cascade LOTO remediation`, this.enterprise, 3)
       : [];
     const citeNote = graphCits[0] ? ` Grounded in [${graphCits[0].doc_name} p.${graphCits[0].page_number}].` : "";
-    const synthesis = `Blackboard PAVE coordinated ${this.enterprise.factory_ids.length} plants (root ${primaryFactoryId ?? "enterprise"}:${primaryAssetId ?? "driver"}, risk ${(overallRisk * 100).toFixed(1)}%, ${allCbfOk ? "DT-CBF certified" : "DT-CBF soft-slack"}, min margin ${minMargin ?? "n/a"}).${citeNote}`;
+    const synthesis = `Coordinated ${this.enterprise.factory_ids.length} plant units (primary source ${primaryFactoryId ?? "plant"}:${primaryAssetId ?? "driver"}, plant risk ${(overallRisk * 100).toFixed(1)}%, ${allCbfOk ? "all safety limits verified" : "near safety buffer"}, min margin ${minMargin ?? "n/a"}).${citeNote}`;
 
     const inc = this.recordAutonomousDiagnosis(
       epochSnap,
@@ -2424,10 +2424,10 @@ export class LiveEnterpriseSimulator {
         this.latestIncident.status = anyLoto ? "AWAITING_LOTO" : "DIAGNOSED";
         this.latestIncident.overall_risk = afterTick.overall_risk;
       }
-      summary = `PLC containment ramp active (${Object.keys(applied).length} lever(s), ${maxRampSteps || 4}-tick DT-CBF slew): plant risk ${(riskBefore * 100).toFixed(1)}% -> ${(afterTick.overall_risk * 100).toFixed(1)}%. ${isCompound ? "Residual risk remains until Firmware Patch and Department LOTO repair complete." : `Hardware LOTO pending for ${lotoBlocked.join(", ")}.`}`;
+      summary = `PLC safe ramp active (${Object.keys(applied).length} control(s), ${maxRampSteps || 4}-step transition): plant risk ${(riskBefore * 100).toFixed(1)}% -> ${(afterTick.overall_risk * 100).toFixed(1)}%. ${isCompound ? "Residual risk remains until Controller Update and Maintenance LOTO complete." : `Maintenance LOTO pending for ${lotoBlocked.join(", ")}.`}`;
     } else {
-      const tag = fromAutopilot ? "Auto-Pilot DT-CBF" : "Rootline DT-CBF";
-      summary = `${tag} initiated ${maxRampSteps || 4}-tick safe ramp on ${Object.keys(applied).length} root lever(s) across ${fidsToFix.length} plant(s): risk ${(riskBefore * 100).toFixed(1)}% -> ${(afterTick.overall_risk * 100).toFixed(1)}%.`;
+      const tag = fromAutopilot ? "Auto-Resolve" : "Safe Control";
+      summary = `${tag} started a ${maxRampSteps || 4}-step safe ramp on ${Object.keys(applied).length} upstream control(s) across ${fidsToFix.length} unit(s): risk ${(riskBefore * 100).toFixed(1)}% -> ${(afterTick.overall_risk * 100).toFixed(1)}%.`;
     }
 
     const ep = this.recordEpisode(
