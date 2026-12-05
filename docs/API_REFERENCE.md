@@ -17,7 +17,8 @@ Every stateful endpoint isolates factories, replay ticks, fitted SCM caches, tok
   - Server emits standard unnamed `message` frames: `data: <TelemetryTick JSON>\n\n` (parsed via `EventSource.onmessage`).
   - Once `max_ticks` or `total_ticks - 1` is reached, `[M4B.1]` emits a terminal frame: `event: done\ndata: {"reason":"completed"}\n\n`.
   - **Client termination rule:** Frontend attaches `es.addEventListener("done", () => es.close())` AND calls `es.close()` when received count reaches `max_ticks` or `tick.tick_index >= tick.total_ticks - 1` so `EventSource` never auto-reconnects into a loop.
-- **CORS (`[M4B.1]`):** Allowed methods include `GET`, `POST`, `DELETE`, `OPTIONS`. Keep Uvicorn `--workers 1` while `SESSION_STORE` is process-local.
+- **CORS (`[M4B.1]` + `v6.2`):** Allowed methods include `GET`, `POST`, `DELETE`, `OPTIONS`; configure `CORS_ORIGINS` (comma-separated, e.g. `https://<app>.vercel.app`) for cross-origin cloud deployments. Keep Uvicorn `--workers 1` while `SESSION_STORE` is process-local.
+- **SSE-Safe GZip Compression (`v6.2`):** Both `server.ts` and `backend/main.py` automatically GZip JSON responses `>= 1024 B` when the client sends `Accept-Encoding: gzip` (`-83.2%` wire savings on `/bootstrap`), while **strictly bypassing** SSE paths (`/api/stream/*`, `*/stream`, `*/live-monitor`) and `Accept: text/event-stream` so live events flush without buffering.
 
 ---
 
@@ -57,6 +58,7 @@ Every stateful endpoint isolates factories, replay ticks, fitted SCM caches, tok
 | :--- | :--- | :--- | :--- | :--- |
 | `GET` | `/api/enterprises` | List session enterprises (`apex_industrial_corp`) and member factory summaries | Header `X-Session-ID` | `200` |
 | `GET` | `/api/enterprises/{enterprise_id}` | Return `EnterpriseManifest` + member `FactoryManifest` map | Path `enterprise_id` | `400`, `404` |
+| `GET` | `/api/enterprises/{enterprise_id}/bootstrap` | Single-round-trip `/app` mount bundle returning `{ session_id, enterprise, manifests, factory_summaries, live_tick, enterprise_report }` (`v6.2`) | Path `enterprise_id`, Query `mode` (`"live" \| "historical"`) | `400`, `404` |
 | `GET` | `/api/enterprises/{enterprise_id}/tick` | Synchronized enterprise historical snapshot at offset-aligned tick | Query `tick`, `history` (`1..30`) | `400`, `404` |
 | `GET` | `/api/enterprises/{enterprise_id}/stream` | Historical enterprise SSE (`EnterpriseTick` JSON) | Query `session_id`, `start_tick`, `max_ticks`, `interval_ms` | `400`, `404` |
 | `POST` | `/api/enterprises/{enterprise_id}/analyze` | Parallel cross-factory causal diagnosis + cascade tracing (`mode: "historical" \| "live"`) | JSON `EnterpriseAnalyzeRequest` | `400`, `404`, `422` |

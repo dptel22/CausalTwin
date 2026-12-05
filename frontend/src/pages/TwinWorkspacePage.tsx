@@ -6,6 +6,7 @@ import {
   analyzeSchematicUpgrade,
   applyLiveEnterpriseFix,
   attachSystemToEnterprise,
+  bootstrapEnterprise,
   clearEnterpriseChaos,
   deleteFactory,
   getEnterprise,
@@ -49,10 +50,8 @@ import {
 import { EnterpriseSidebar } from "../components/EnterpriseSidebar";
 import { EnterpriseTopologyCanvas } from "../components/EnterpriseTopologyCanvas";
 import { FloatingIncidentDrawer } from "../components/FloatingIncidentDrawer";
-import { ImportFactoryModal } from "../components/ImportFactoryModal";
 import { PidCausalSchematic } from "../components/PidCausalSchematic";
 import { RiskSparklineScrubber } from "../components/RiskSparklineScrubber";
-import { WorkOrderModal } from "../components/WorkOrderModal";
 import {
   appendDiagnosticPoint,
   normalizeSignalPct,
@@ -64,6 +63,12 @@ import { evaluateEnterpriseSnapshots } from "../lib/scmEvaluator";
 import { useWorkspaceResize, WORKSPACE_LIMITS } from "../lib/useWorkspaceResize";
 
 const LazyFactoryTwin3D = lazy(() => import("../components/FactoryTwin3D"));
+const LazyImportFactoryModal = lazy(() =>
+  import("../components/ImportFactoryModal").then((m) => ({ default: m.ImportFactoryModal }))
+);
+const LazyWorkOrderModal = lazy(() =>
+  import("../components/WorkOrderModal").then((m) => ({ default: m.WorkOrderModal }))
+);
 
 type WorkspaceViewMode = "schematic" | "3d" | "table";
 
@@ -357,6 +362,42 @@ export function TwinWorkspacePage() {
       setLastFixMessage(null);
 
       try {
+        const resolvedMode = modeOverride ?? demoMode;
+        if (resolvedMode === "live" && requestedTick === undefined) {
+          try {
+            const boot = await bootstrapEnterprise(eid, "live");
+            setFactorySummaries(boot.factory_summaries);
+            setEnterprise(boot.enterprise);
+            setManifests(boot.manifests);
+            const targetFactory =
+              focusFactory && boot.enterprise.factory_ids.includes(focusFactory)
+                ? focusFactory
+                : boot.enterprise.factory_ids[0] ?? "apex_utilities";
+            setActiveFactoryId(targetFactory);
+            if (boot.live_tick) {
+              setActiveIncident(boot.live_tick.latest_incident);
+              applyLiveTickSnapshot(boot.live_tick, { resetRiskHistory: true });
+            }
+            if (boot.enterprise_report) {
+              setEnterpriseReport(boot.enterprise_report);
+              if (boot.enterprise_report.primary_root_asset_id) {
+                setSelectedAssetId((cur) => cur ?? boot.enterprise_report!.primary_root_asset_id);
+              }
+            }
+            setLoading(false);
+            if (!boot.enterprise_report && boot.live_tick) {
+              await runLiveDiagnosis(eid, boot.live_tick.live_tick);
+            }
+            startLiveMonitor(eid);
+            return;
+          } catch (bootErr) {
+            // Fall back cleanly to legacy multi-endpoint sequence if server lacks /bootstrap
+            if (!(bootErr instanceof ApiError && bootErr.status === 404)) {
+              throw bootErr;
+            }
+          }
+        }
+
         const [listRes, detailRes] = await Promise.all([
           listEnterprises(),
           getEnterprise(eid),
@@ -371,7 +412,6 @@ export function TwinWorkspacePage() {
             : detailRes.enterprise.factory_ids[0] ?? "apex_utilities";
         setActiveFactoryId(targetFactory);
 
-        const resolvedMode = modeOverride ?? demoMode;
         if (resolvedMode === "live" && requestedTick === undefined) {
           const initialLive = await clearEnterpriseChaos(eid);
           setActiveIncident(initialLive.latest_incident);
@@ -1732,47 +1772,55 @@ export function TwinWorkspacePage() {
         )}
       </div>
 
-      <ImportFactoryModal
-        open={importOpen}
-        aiTier={aiTier}
-        onChangeAiTier={setAiTier}
-        onClose={() => setImportOpen(false)}
-        onImported={(newId) => {
-          void (async () => {
-            try {
-              await attachSystemToEnterprise(enterpriseId, {
-                factory_id: newId,
-                role: "Custom Unit",
-                links: [],
-              });
-            } catch {
-              // If already attached or standalone, reload gracefully
-            }
-            await loadEnterprise(enterpriseId, undefined, newId, demoMode);
-            setActiveView("factory");
-            setActiveFactoryId(newId);
-          })();
-        }}
-      />
+      {importOpen && (
+        <Suspense fallback={null}>
+          <LazyImportFactoryModal
+            open={importOpen}
+            aiTier={aiTier}
+            onChangeAiTier={setAiTier}
+            onClose={() => setImportOpen(false)}
+            onImported={(newId) => {
+              void (async () => {
+                try {
+                  await attachSystemToEnterprise(enterpriseId, {
+                    factory_id: newId,
+                    role: "Custom Unit",
+                    links: [],
+                  });
+                } catch {
+                  // If already attached or standalone, reload gracefully
+                }
+                await loadEnterprise(enterpriseId, undefined, newId, demoMode);
+                setActiveView("factory");
+                setActiveFactoryId(newId);
+              })();
+            }}
+          />
+        </Suspense>
+      )}
 
-      <WorkOrderModal
-        open={workOrderOpen}
-        factoryId={
-          demoMode === "live" && activeView === "overview"
-            ? liveTick?.remediation_plan?.cascade_hops[0]?.factory_id ??
-              activeIncident?.diagnosed_root_factory_id ??
-              activeFactoryId
-            : activeFactoryId
-        }
-        tickIndex={activeTick?.tick_index ?? null}
-        mode={demoMode}
-        enterpriseId={enterpriseId}
-        liveTickets={liveTick?.department_tickets ?? []}
-        livePatches={liveTick?.firmware_patches ?? []}
-        liveActionBusy={liveActionBusy !== null}
-        onDispatchAction={(strategy, opts) => void handleApplyLiveFix(strategy, opts)}
-        onClose={() => setWorkOrderOpen(false)}
-      />
+      {workOrderOpen && (
+        <Suspense fallback={null}>
+          <LazyWorkOrderModal
+            open={workOrderOpen}
+            factoryId={
+              demoMode === "live" && activeView === "overview"
+                ? liveTick?.remediation_plan?.cascade_hops[0]?.factory_id ??
+                  activeIncident?.diagnosed_root_factory_id ??
+                  activeFactoryId
+                : activeFactoryId
+            }
+            tickIndex={activeTick?.tick_index ?? null}
+            mode={demoMode}
+            enterpriseId={enterpriseId}
+            liveTickets={liveTick?.department_tickets ?? []}
+            livePatches={liveTick?.firmware_patches ?? []}
+            liveActionBusy={liveActionBusy !== null}
+            onDispatchAction={(strategy, opts) => void handleApplyLiveFix(strategy, opts)}
+            onClose={() => setWorkOrderOpen(false)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

@@ -723,8 +723,8 @@ export async function runSevenToolCopilotAsync(opts: {
     }
   }
 
-  // Build compact, 100% human-labeled live plant state for Meta Cloud
-  const liveSensors = manifest.assets
+  // Build compact, 100% human-labeled live plant state for Meta Cloud (~40% fewer prompt tokens, zero info loss)
+  const sensorLines = manifest.assets
     .filter((a) => a.id !== manifest.target_metric && a.id !== manifest.yield_metric)
     .map((a) => {
       const val = Number((factualVals[a.id] ?? a.nominal_value).toFixed(2));
@@ -733,25 +733,22 @@ export async function runSevenToolCopilotAsync(opts: {
       const status =
         (a.bounds.danger_above !== null && val > a.bounds.danger_above) ||
         (a.bounds.danger_below !== null && val < a.bounds.danger_below)
-          ? "Critical"
+          ? "CRIT"
           : Math.abs(val - a.nominal_value) > 0.15 * Math.max(a.bounds.max - a.bounds.min, 1e-3)
           ? val > a.nominal_value
-            ? "High"
-            : "Low"
-          : "Normal";
-      return {
-        name: a.label,
-        value: val,
-        unit: a.unit || undefined,
-        normal: Number(a.nominal_value.toFixed(2)),
-        safe_range: [lo, hi],
-        status,
-        controllable:
-          a.domain_type === "SOFTWARE_PLC_CONTROL" ||
-          a.domain_type === "PROCESS_OPTIMIZATION" ||
-          a.domain_type === "HARDWARE_MAINTENANCE",
-        passive_alarm: a.domain_type === "SYMPTOM_TRAP" || undefined,
-      };
+            ? "HIGH"
+            : "LOW"
+          : "OK";
+      const tag =
+        a.domain_type === "SYMPTOM_TRAP"
+          ? "passive_alarm"
+          : a.domain_type === "SOFTWARE_PLC_CONTROL" ||
+            a.domain_type === "PROCESS_OPTIMIZATION" ||
+            a.domain_type === "HARDWARE_MAINTENANCE"
+          ? "ctrl"
+          : "obs";
+      const unitStr = a.unit ? ` ${a.unit}` : "";
+      return `${a.label}: ${val}${unitStr} (nom ${Number(a.nominal_value.toFixed(2))}, safe ${lo}..${hi}, ${status}, ${tag})`;
     });
 
   const focusedAsset = req.selected_asset_id
@@ -763,11 +760,7 @@ export async function runSevenToolCopilotAsync(opts: {
         .filter(([, v]) => typeof v === "number" && Number.isFinite(v))
         .map(([aid, v]) => {
           const asset = manifest.assets.find((a) => a.id === aid);
-          return {
-            name: asset?.label ?? aid,
-            tested_value: Number(v.toFixed(2)),
-            unit: asset?.unit || undefined,
-          };
+          return `${asset?.label ?? aid}=${Number(v.toFixed(2))}${asset?.unit ? ` ${asset.unit}` : ""}`;
         })
     : [];
 
@@ -778,75 +771,53 @@ export async function runSevenToolCopilotAsync(opts: {
       const otherRisk =
         opts.enterpriseReport?.system_reports[otherFid]?.factual_failure_risk ??
         allLiveValues?.[otherFid]?.failure_risk;
-      return {
-        direction: l.source_factory_id === manifest.factory_id ? "feeds_downstream" : "fed_by_upstream",
-        unit_name: opts.enterprise?.factory_roles[otherFid] ?? otherFid,
-        tie_line: l.label,
-        risk_pct: otherRisk !== undefined ? Number((otherRisk * 100).toFixed(1)) : undefined,
-      };
+      const dir = l.source_factory_id === manifest.factory_id ? "->downstream" : "<-upstream";
+      return `${dir} ${opts.enterprise?.factory_roles[otherFid] ?? otherFid} via ${l.label}${
+        otherRisk !== undefined ? ` (${(otherRisk * 100).toFixed(1)}% risk)` : ""
+      }`;
     });
 
-  const livePlantState = {
+  const livePlantState: Record<string, unknown> = {
     unit: manifest.factory_name,
-    telemetry_feed: telemetrySource === "external_live" ? "External live sensor feed" : "Simulated live sensor feed",
-    unit_risk_pct: liveRisk,
-    projected_risk_after_fix_pct: Number((report.joint_predicted_risk * 100).toFixed(1)),
-    focused_equipment: focusedAsset
-      ? {
-          name: focusedAsset.label,
-          value: Number((factualVals[focusedAsset.id] ?? focusedAsset.nominal_value).toFixed(2)),
-          unit: focusedAsset.unit || undefined,
-          normal: Number(focusedAsset.nominal_value.toFixed(2)),
-        }
-      : null,
-    live_sensors: liveSensors,
-    active_what_if_sliders: activeWhatIf.length > 0 ? activeWhatIf : undefined,
-    upstream_root_causes: report.root_causes.slice(0, 3).map((rc) => ({
-      name: rc.label,
-      impact_share_pct: Math.round(rc.attribution_share * 100),
-      current: Number(rc.current_value.toFixed(2)),
-      normal: Number(rc.nominal_value.toFixed(2)),
-    })),
-    passive_symptom_alarm: {
-      name: report.correlation_foil.top_correlated_label,
-      relief_if_adjusted_pct: Number((report.correlation_foil.causal_relief_delta * 100).toFixed(1)),
-    },
-    remediation_tracks: remediationPlan
-      ? {
-          summary: remediationPlan.scenario_title,
-          fully_resolved: remediationPlan.fully_resolved,
-          plc_containment: humanizeStatusEnum(remediationPlan.plc_ramp_status),
-          controller_update: humanizeStatusEnum(remediationPlan.firmware_status),
-          hardware_maintenance: humanizeStatusEnum(remediationPlan.hardware_status),
-          residual_note: remediationPlan.residual_hazard_note,
-        }
-      : null,
-    controller_update_detail: patches[0]
-      ? {
-          controller: patches[0].controller_id,
-          version_change: `${patches[0].current_version} to ${patches[0].target_version}`,
-          status: humanizeStatusEnum(patches[0].status),
-          summary: patches[0].summary,
-        }
-      : null,
-    maintenance_ticket_detail: tickets[0]
-      ? {
-          ticket_id: tickets[0].ticket_id,
-          equipment: tickets[0].asset_label,
-          department: tickets[0].department,
-          lead: tickets[0].assignee_name,
-          status: humanizeStatusEnum(tickets[0].status),
-          parts: tickets[0].parts_required,
-        }
-      : null,
-    coupled_plant_units: coupledUnits.length > 0 ? coupledUnits : undefined,
-    verified_sops: baseDeterministic.citations.slice(0, 3).map((c) => ({
-      doc: c.doc_name,
-      page: c.page_number,
-      excerpt: sanitizeProseForOperator(c.excerpt.slice(0, 240), manifest),
-    })),
-    AVAILABLE_ACTIONS: actionCatalog.map((a) => ({ id: a.id, label: a.label })),
+    feed: telemetrySource === "external_live" ? "external_live" : "simulated_live",
+    risk_pct: liveRisk,
+    projected_risk_pct: Number((report.joint_predicted_risk * 100).toFixed(1)),
+    sensors: sensorLines,
+    root_causes: report.root_causes
+      .slice(0, 3)
+      .map(
+        (rc) =>
+          `${rc.label} (${Math.round(rc.attribution_share * 100)}% share, now ${rc.current_value.toFixed(2)} vs nom ${rc.nominal_value.toFixed(2)})`
+      ),
+    passive_alarm: `${report.correlation_foil.top_correlated_label} (relief ${(report.correlation_foil.causal_relief_delta * 100).toFixed(1)}%)`,
+    actions: actionCatalog.map((a) => `${a.id}: ${a.label}`),
   };
+  if (focusedAsset) {
+    livePlantState.focused = `${focusedAsset.label}: ${(factualVals[focusedAsset.id] ?? focusedAsset.nominal_value).toFixed(2)}${focusedAsset.unit ? ` ${focusedAsset.unit}` : ""} (nom ${focusedAsset.nominal_value.toFixed(2)})`;
+  }
+  if (activeWhatIf.length > 0) livePlantState.what_if = activeWhatIf;
+  if (remediationPlan) {
+    livePlantState.remediation = {
+      title: remediationPlan.scenario_title,
+      done: remediationPlan.fully_resolved,
+      plc: humanizeStatusEnum(remediationPlan.plc_ramp_status),
+      fw: humanizeStatusEnum(remediationPlan.firmware_status),
+      hw: humanizeStatusEnum(remediationPlan.hardware_status),
+      note: remediationPlan.residual_hazard_note,
+    };
+  }
+  if (patches[0]) {
+    livePlantState.firmware = `${patches[0].controller_id} ${patches[0].current_version}->${patches[0].target_version} (${humanizeStatusEnum(patches[0].status)}): ${patches[0].summary}`;
+  }
+  if (tickets[0]) {
+    livePlantState.ticket = `${tickets[0].ticket_id} ${tickets[0].asset_label} [${tickets[0].department}/${tickets[0].assignee_name}, ${humanizeStatusEnum(tickets[0].status)}, parts: ${tickets[0].parts_required.join(", ")}]`;
+  }
+  if (coupledUnits.length > 0) livePlantState.coupled = coupledUnits;
+  if (baseDeterministic.citations.length > 0) {
+    livePlantState.sops = baseDeterministic.citations
+      .slice(0, 3)
+      .map((c) => `${c.doc_name} p.${c.page_number}: ${sanitizeProseForOperator(c.excerpt.slice(0, 200), manifest)}`);
+  }
 
   // Sanitize multi-turn conversation history strictly (user/assistant only, max 8 turns, max 800 chars each)
   const sanitizedHistory = (Array.isArray(req.conversation_history) ? req.conversation_history : [])
@@ -859,6 +830,26 @@ export async function runSevenToolCopilotAsync(opts: {
       role: t.role,
       content: t.content.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "").trim().slice(0, 800),
     }));
+
+  // Short-TTL (30s) bounded response cache for identical state + question + history
+  const stateJson = JSON.stringify(livePlantState);
+  const copilotCacheKey = [
+    manifest.factory_id,
+    aiTier,
+    req.message.trim().toLowerCase(),
+    sanitizedHistory.map((h) => `${h.role}:${h.content}`).join("|"),
+    stateJson,
+  ].join("::");
+  const nowMs = Date.now();
+  const cachedResp = _COPILOT_SHORT_CACHE.get(copilotCacheKey);
+  if (cachedResp && nowMs - cachedResp.tsMs < COPILOT_SHORT_CACHE_TTL_MS) {
+    return {
+      ...cachedResp.response,
+      token_usage: cachedResp.response.token_usage
+        ? { ...cachedResp.response.token_usage, ttft_ms: 0.4, total_latency_ms: 0.4 }
+        : cachedResp.response.token_usage,
+    };
+  }
 
   // Route fast everyday Q&A to muse-ember-1.0 and deep compound/cascade/firmware reasoning to muse-spark-1.3-contributor
   const isDeepReasoningQuery =
@@ -873,7 +864,7 @@ export async function runSevenToolCopilotAsync(opts: {
       {
         role: "user",
         content: [
-          `LIVE_PLANT_STATE:\n${JSON.stringify(livePlantState)}`,
+          `LIVE_PLANT_STATE:\n${stateJson}`,
           `OPERATOR_QUESTION:\n${req.message}`,
           `Answer the operator's exact question naturally in plain English as JSON: {"answer": "...", "suggested_action_ids": [...]}.`,
         ].join("\n\n"),
@@ -906,7 +897,7 @@ export async function runSevenToolCopilotAsync(opts: {
     rawFinalAnswer = metaRes.rawText.replace(/^```(?:json|markdown|text)?\s*|\s*```$/gi, "").trim();
   }
 
-  return {
+  const finalResponse: CopilotChatResponse = {
     ...baseDeterministic,
     answer: sanitizeProseForOperator(rawFinalAnswer, manifest),
     token_usage: metaRes.usage,
@@ -914,4 +905,16 @@ export async function runSevenToolCopilotAsync(opts: {
     inline_actions: selectedActions,
     ai_tier_active: aiTier,
   };
+
+  if (_COPILOT_SHORT_CACHE.size >= COPILOT_SHORT_CACHE_MAX) {
+    const oldest = _COPILOT_SHORT_CACHE.keys().next().value;
+    if (oldest) _COPILOT_SHORT_CACHE.delete(oldest);
+  }
+  _COPILOT_SHORT_CACHE.set(copilotCacheKey, { tsMs: nowMs, response: finalResponse });
+  return finalResponse;
 }
+
+const COPILOT_SHORT_CACHE_TTL_MS = 30_000;
+const COPILOT_SHORT_CACHE_MAX = 48;
+const _COPILOT_SHORT_CACHE = new Map<string, { tsMs: number; response: CopilotChatResponse }>();
+

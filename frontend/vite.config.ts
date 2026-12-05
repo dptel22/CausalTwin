@@ -1,4 +1,3 @@
-import path from "node:path";
 import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 
@@ -7,11 +6,35 @@ const apiTarget = process.env.VITE_API_BASE_URL || "http://127.0.0.1:8000";
 export default defineConfig({
   plugins: [react()],
   build: {
+    target: "es2022",
     rollupOptions: {
       output: {
         manualChunks(id) {
-          if (id.includes("node_modules/three")) {
+          const normalized = id.replace(/\\/g, "/");
+          if (normalized.includes("/node_modules/three/")) {
             return "three-vendor";
+          }
+          if (
+            normalized.includes("/node_modules/recharts/") ||
+            normalized.includes("/node_modules/d3-") ||
+            normalized.includes("/node_modules/victory-vendor/")
+          ) {
+            return "charts-vendor";
+          }
+          if (
+            normalized.includes("/node_modules/@dagrejs/") ||
+            normalized.includes("/node_modules/dagre/") ||
+            normalized.includes("/node_modules/graphlib/")
+          ) {
+            return "graph-vendor";
+          }
+          if (
+            normalized.includes("/node_modules/react/") ||
+            normalized.includes("/node_modules/react-dom/") ||
+            normalized.includes("/node_modules/react-router") ||
+            normalized.includes("/node_modules/scheduler/")
+          ) {
+            return "react-vendor";
           }
           return undefined;
         },
@@ -33,8 +56,8 @@ export default defineConfig({
   test: {
     root: __dirname,
     include: ["src/**/*.{test,spec}.{ts,tsx}"],
-    environment: path.resolve(__dirname, "src/test/jsdom-env.ts"),
+    environment: "jsdom",
     globals: true,
-    setupFiles: path.resolve(__dirname, "src/test/setup.ts"),
+    setupFiles: ["./src/test/setup.ts"],
   },
 });

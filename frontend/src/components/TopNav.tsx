@@ -42,6 +42,19 @@ export function RootlineMark({ size = 22 }: { size?: number }) {
   );
 }
 
+const prefetchedRoutes = new Set<string>();
+function prefetchRoute(route: "app" | "validation" | "contact"): void {
+  if (prefetchedRoutes.has(route)) return;
+  prefetchedRoutes.add(route);
+  if (route === "app") {
+    void import("../pages/TwinWorkspacePage");
+  } else if (route === "validation") {
+    void import("../pages/AboutEvalPage");
+  } else {
+    void import("../pages/ContactPage");
+  }
+}
+
 export function TopNav({ fullWidth = false }: TopNavProps) {
   const { pathname } = useLocation();
   const { theme, toggleTheme } = useTheme();
@@ -63,17 +76,31 @@ export function TopNav({ fullWidth = false }: TopNavProps) {
           <Link to="/" className="nav-link" aria-current={isHome ? "page" : undefined}>
             Home
           </Link>
-          <Link to="/app" className="nav-link" aria-current={isSimulator ? "page" : undefined}>
+          <Link
+            to="/app"
+            className="nav-link"
+            aria-current={isSimulator ? "page" : undefined}
+            onMouseEnter={() => prefetchRoute("app")}
+            onFocus={() => prefetchRoute("app")}
+          >
             Simulator
           </Link>
           <Link
             to="/validation"
             className="nav-link"
             aria-current={isBenchmarks ? "page" : undefined}
+            onMouseEnter={() => prefetchRoute("validation")}
+            onFocus={() => prefetchRoute("validation")}
           >
             Benchmarks
           </Link>
-          <Link to="/contact" className="nav-link" aria-current={isContact ? "page" : undefined}>
+          <Link
+            to="/contact"
+            className="nav-link"
+            aria-current={isContact ? "page" : undefined}
+            onMouseEnter={() => prefetchRoute("contact")}
+            onFocus={() => prefetchRoute("contact")}
+          >
             Contact
           </Link>
         </nav>
@@ -109,7 +136,12 @@ export function TopNav({ fullWidth = false }: TopNavProps) {
             <span>{theme === "dark" ? "Light" : "Dark"}</span>
           </button>
           {!isSimulator && (
-            <Link to="/app" className="btn btn--primary btn--sm">
+            <Link
+              to="/app"
+              className="btn btn--primary btn--sm"
+              onMouseEnter={() => prefetchRoute("app")}
+              onFocus={() => prefetchRoute("app")}
+            >
               Launch Simulator
             </Link>
           )}

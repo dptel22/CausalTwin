@@ -1,4 +1,6 @@
 import {
+  lazy,
+  Suspense,
   useEffect,
   useMemo,
   type KeyboardEvent,
@@ -18,8 +20,11 @@ import {
   computeParetoFrontierAndEconomics,
   verifySymbolicPlcPatch,
 } from "../lib/v6AutonomousCore";
-import { DiagnosticTimelineChart } from "./DiagnosticTimelineChart";
 import { SafeSetpointPanel } from "./SafeSetpointPanel";
+
+const LazyDiagnosticTimelineChart = lazy(() =>
+  import("./DiagnosticTimelineChart").then((m) => ({ default: m.DiagnosticTimelineChart }))
+);
 
 export type AnalyticsTrayTab = "setpoints" | "timeline" | "warroom";
 
@@ -379,14 +384,16 @@ export function BottomAnalyticsTray({
                 </div>
               </div>
 
-              <DiagnosticTimelineChart
-                points={timelinePoints}
-                plantName={plantName}
-                rootAssetLabel={rootAssetLabel}
-                rootAssetUnit={rootAssetUnit}
-                symptomAssetLabel={symptomAssetLabel}
-                symptomAssetUnit={symptomAssetUnit}
-              />
+              <Suspense fallback={<div className="label-muted" style={{ padding: "12px" }}>Loading timeline chart…</div>}>
+                <LazyDiagnosticTimelineChart
+                  points={timelinePoints}
+                  plantName={plantName}
+                  rootAssetLabel={rootAssetLabel}
+                  rootAssetUnit={rootAssetUnit}
+                  symptomAssetLabel={symptomAssetLabel}
+                  symptomAssetUnit={symptomAssetUnit}
+                />
+              </Suspense>
             </div>
           )}
 

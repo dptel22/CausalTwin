@@ -78,7 +78,7 @@ Use the workspace-local `.venv` (`CausalTwin/.venv/Scripts/python.exe` on Window
 # 2. Run evaluation scorecard & schema parity suite
 .\.venv\Scripts\python.exe -m scripts.run_eval_harness
 
-# 3. Start local FastAPI backend (single worker required for TTLCache)
+# 3. Start local FastAPI backend (single worker required for TTLCache; open http://localhost:8000/docs on Windows)
 .\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 0.0.0.0 --port 8000 --workers 1
 
 # 4. Master full-stack verification harness (Node + Vitest + Python static parity + Build + Live API)
@@ -92,9 +92,11 @@ npx vitest run --root frontend --config vite.config.ts
 ```
 
 ### Environment Variables
-- **RAG & Cache:**
-  - `CAUSALTWIN_RAG_MODE`: `auto` (uses `FastEmbed` ONNX when cached or `huggingface.co:443` reachable; falls back to `BM25Okapi + TF-IDF`) or `bm25_tfidf` (fast deterministic offline lexical retrieval used in unit tests).
-  - `FASTEMBED_CACHE_PATH`: ONNX model cache directory (defaults to `<tempdir>/causaltwin_fastembed_cache`; pre-baked at `/app/.fastembed_cache` in `Dockerfile` during `M4B.1`).
+- **RAG, CORS & Cache (`v6.2`):**
+  - `CAUSALTWIN_RAG_MODE`: Defaults to `bm25_tfidf` (instant boot, pure-NumPy pre-indexed `BM25Okapi + TF-IDF`, zero startup HuggingFace downloads). Set `auto` or `fastembed` to opt into neural `FastEmbed` ONNX + Cross-Encoder.
+  - `FASTEMBED_CACHE_PATH`: ONNX model cache directory (defaults to `<tempdir>/causaltwin_fastembed_cache`; opt-in Docker pre-bake via `--build-arg PREBAKE_FASTEMBED=1`).
+  - `CORS_ORIGINS`: Comma-separated allowed browser origins (e.g., `https://<app>.vercel.app`) merged with localhost defaults (`3000`, `5173`, `8000`).
+  - `CAUSALTWIN_SERVE_DIST`: Set `1` (or `NODE_ENV=production`) to serve immutable built `frontend/dist` directly from `server.ts` without Vite dev middleware.
 - **Official Meta Llama API & Optional Local GGUF Server (`[M4B]`):**
   - `LLAMA_API_KEY`: Meta Model API secret key. **NEVER** log, print in stdout/chat, or commit `.env` secrets.
   - `LLAMA_API_BASE_URL`: Defaults to `https://api.llama.com/compat/v1/`.

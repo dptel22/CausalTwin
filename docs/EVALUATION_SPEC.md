@@ -88,6 +88,9 @@ Every call to Meta Model API or local `Q4_K_M` GGUF endpoint records a **`TokenU
 | **Track B QLoRA Training Peak VRAM & Time** | `< 12 GB` / `< 45 min` | **`10.414 GB` / `1405.46 s` (`23.42 min`)** on Colab `Tesla T4` (`train_loss=0.1329`, `best_eval_loss=0.0008`) |
 | **3-Scenario Live Meta `muse-ember-1.0` Usage** | Metered live | **`5,390` tokens** (`2,984` prompt + `2,406` completion, **`$0.001501`** total across `@t350`, `@t80`, `@t650`) |
 | **SFT `500`-Row Test Split (`n=50`) Firewall Audit** | `100%` | **`100.0%`** (`JSON validity`, `SLSQP fidelity`, `LOTO refusal`, `0.0%` false refusal, `SOP grounding`) |
+| **`v6.2` Single-Call `/bootstrap` Latency & Wire Size** | `< 100 ms` / GZip | **`41–49.5 ms`** cold / **`6.4 ms`** warm; **`107.0 KB -> 17.9 KB`** (`-83.2%` SSE-safe GZip); live SSE `Content-Encoding: none` (`47.1 ms` first tick) |
+| **`v6.2` 5-Plant Simulator Init & Analysis (Node)** | Cached template | Simulator init **`138.45 ms -> 22.27 ms`** (`6.2x`); 5-unit analyze **`62.39 ms -> 13.58 ms`** (`4.6x`); RAG fork **`0.10 ms`** / warm query **`0.022 ms`** |
+| **`v6.2` Frontend Bundle Split (Zero Animations Removed)** | Lean `/` entry | Initial `/` JS **`499.3 KB` raw / `146.9 KB` gzip** (`-67%` vs `1.5 MB` monolith); `three-vendor` (`562.1 KB`) & `charts-vendor` (`454.8 KB`) strictly lazy |
 
 ---
 

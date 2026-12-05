@@ -82,8 +82,15 @@ interface DocChunk {
   pageNumber: number;
   text: string;
   tokens: string[];
+  tf: Map<string, number>;
   ngrams: Map<string, number>;
   ngramNorm: number;
+}
+
+interface ScopeIndex {
+  chunks: readonly DocChunk[];
+  avgLen: number;
+  df: ReadonlyMap<string, number>;
 }
 
 function tokenize(text: string): string[] {
@@ -104,8 +111,25 @@ function computeSubwordNgrams(tokens: string[]): { ngrams: Map<string, number>; 
   return { ngrams, norm: Math.sqrt(Math.max(sq, 1e-8)) };
 }
 
+function buildScopeIndex(chunks: DocChunk[]): ScopeIndex {
+  const n = chunks.length;
+  let totalLen = 0;
+  const df = new Map<string, number>();
+  for (const ch of chunks) {
+    totalLen += ch.tokens.length;
+    for (const tok of ch.tf.keys()) {
+      df.set(tok, (df.get(tok) ?? 0) + 1);
+    }
+  }
+  return {
+    chunks,
+    avgLen: totalLen / Math.max(1, n),
+    df,
+  };
+}
+
 export class HybridRagEngine {
-  private chunks: DocChunk[] = [];
+  private byFactory = new Map<string, ScopeIndex>();
   private queryCache = new Map<string, RagCitation[]>();
 
   constructor(preloadSops = true) {
@@ -121,7 +145,10 @@ export class HybridRagEngine {
 
   forkForSession(): HybridRagEngine {
     const clone = new HybridRagEngine(false);
-    clone.chunks = [...this.chunks];
+    // Share immutable ScopeIndex objects by reference; copy-on-write on ingestText/removeFactory
+    for (const [fid, scope] of this.byFactory.entries()) {
+      clone.byFactory.set(fid, scope);
+    }
     return clone;
   }
 
@@ -161,6 +188,8 @@ export class HybridRagEngine {
       if (!ent.body) continue;
       const tokens = tokenize(`${ent.section} ${ent.body}`);
       if (tokens.length === 0) continue;
+      const tf = new Map<string, number>();
+      for (const tok of tokens) tf.set(tok, (tf.get(tok) ?? 0) + 1);
       const { ngrams, norm } = computeSubwordNgrams(tokens);
       newChunks.push({
         factoryId,
@@ -169,19 +198,22 @@ export class HybridRagEngine {
         pageNumber: Math.max(1, ent.page),
         text: ent.body,
         tokens,
+        tf,
         ngrams,
         ngramNorm: norm,
       });
     }
 
-    this.chunks = this.chunks.filter((c) => !(c.factoryId === factoryId && c.docName === filename));
-    this.chunks.push(...newChunks);
+    const existing = this.byFactory.get(factoryId)?.chunks ?? [];
+    const merged = existing.filter((c) => c.docName !== filename);
+    merged.push(...newChunks);
+    this.byFactory.set(factoryId, buildScopeIndex(merged));
     this.queryCache.clear();
     return newChunks.length;
   }
 
   removeFactory(factoryId: string): void {
-    this.chunks = this.chunks.filter((c) => c.factoryId !== factoryId);
+    this.byFactory.delete(factoryId);
     this.queryCache.clear();
   }
 
@@ -191,37 +223,32 @@ export class HybridRagEngine {
     const cached = this.queryCache.get(cacheKey);
     if (cached) return cached;
 
-    const scoped = this.chunks.filter((c) => c.factoryId === factoryId);
-    if (scoped.length === 0) return [];
+    const scope = this.byFactory.get(factoryId);
+    if (!scope || scope.chunks.length === 0) return [];
 
     const qTokens = tokenize(queryText);
     if (qTokens.length === 0) return [];
 
+    const scoped = scope.chunks;
     const N = scoped.length;
-    const avgLen = scoped.reduce((acc, c) => acc + c.tokens.length, 0) / Math.max(1, N);
-    const df = new Map<string, number>();
-    for (const ch of scoped) {
-      for (const tok of new Set(ch.tokens)) {
-        df.set(tok, (df.get(tok) ?? 0) + 1);
-      }
-    }
+    const avgLen = scope.avgLen;
+    const df = scope.df;
 
     const k1 = 1.5;
     const b = 0.75;
     const qSet = new Set(qTokens);
     const qNgram = computeSubwordNgrams(qTokens);
 
-    const lexScores: number[] = [];
-    const denseScores: number[] = [];
-    const overlaps: number[] = [];
+    const lexScores = new Float64Array(N);
+    const denseScores = new Float64Array(N);
+    const overlaps = new Int32Array(N);
 
-    for (const ch of scoped) {
-      const tf = new Map<string, number>();
-      for (const t of ch.tokens) tf.set(t, (tf.get(t) ?? 0) + 1);
+    for (let i = 0; i < N; i++) {
+      const ch = scoped[i];
       let bm25 = 0;
       let overlap = 0;
       for (const qt of qSet) {
-        const f = tf.get(qt) ?? 0;
+        const f = ch.tf.get(qt) ?? 0;
         if (f > 0) {
           overlap += 1;
           const docFreq = df.get(qt) ?? 0;
@@ -234,22 +261,22 @@ export class HybridRagEngine {
         const dv = ch.ngrams.get(g) ?? 0;
         if (dv > 0) dot += qv * dv;
       }
-      const cosine = dot / (qNgram.norm * ch.ngramNorm);
-      lexScores.push(bm25);
-      denseScores.push(cosine);
-      overlaps.push(overlap);
+      lexScores[i] = bm25;
+      denseScores[i] = dot / (qNgram.norm * ch.ngramNorm);
+      overlaps[i] = overlap;
     }
 
-    const bm25Order = scoped.map((_, i) => i).sort((a, bIdx) => lexScores[bIdx] - lexScores[a]);
-    const denseOrder = scoped.map((_, i) => i).sort((a, bIdx) => denseScores[bIdx] - denseScores[a]);
-    const rrf = new Array<number>(scoped.length).fill(0);
+    const indices = Array.from({ length: N }, (_, i) => i);
+    const bm25Order = [...indices].sort((a, bIdx) => lexScores[bIdx] - lexScores[a]);
+    const denseOrder = [...indices].sort((a, bIdx) => denseScores[bIdx] - denseScores[a]);
+    const rrf = new Float64Array(N);
 
-    bm25Order.forEach((idx, rank) => {
-      if (lexScores[idx] > 0) rrf[idx] += 1.0 / (60.0 + rank + 1.0);
-    });
-    denseOrder.forEach((idx, rank) => {
-      if (denseScores[idx] > 0.02) rrf[idx] += 1.0 / (60.0 + rank + 1.0);
-    });
+    for (let rank = 0; rank < N; rank++) {
+      const bIdx = bm25Order[rank];
+      if (lexScores[bIdx] > 0) rrf[bIdx] += 1.0 / (60.0 + rank + 1.0);
+      const dIdx = denseOrder[rank];
+      if (denseScores[dIdx] > 0.02) rrf[dIdx] += 1.0 / (60.0 + rank + 1.0);
+    }
 
     // Cross-Encoder exact token & bigram reranking on RRF candidates
     const scored = scoped.map((ch, idx) => {
@@ -346,6 +373,60 @@ function safePctChange(delta: number, curVal: number, nominalVal: number, asset:
   return Number(((delta / denom) * 100.0).toFixed(2));
 }
 
+// Process-wide immutable DAG + SCM fit cache keyed by factory + exact window fingerprint.
+// Never mutates fitted SCMs; strictly bypassed for non-deterministic/custom shapes if cache overflows.
+const SCM_FIT_CACHE_MAX = 48;
+const _SCM_FIT_CACHE = new Map<
+  string,
+  { graph: ReturnType<typeof discoverCausalDag>; scm: LagAlignedInvertibleSCM }
+>();
+
+function computeWindowFingerprint(manifest: FactoryManifest, windowRows: Record<string, number>[]): string {
+  const n = windowRows.length;
+  const first = windowRows[0] ?? {};
+  const mid = windowRows[Math.floor(n / 2)] ?? {};
+  const last = windowRows[n - 1] ?? {};
+  const tKey = manifest.target_metric;
+  const a0 = manifest.assets[0]?.id ?? "";
+  const a1 = manifest.assets[manifest.assets.length - 1]?.id ?? "";
+  return [
+    manifest.factory_id,
+    manifest.assets.length,
+    manifest.pipes.length,
+    n,
+    (first[tKey] ?? 0).toFixed(5),
+    (mid[tKey] ?? 0).toFixed(5),
+    (last[tKey] ?? 0).toFixed(5),
+    (first[a0] ?? 0).toFixed(4),
+    (last[a0] ?? 0).toFixed(4),
+    (last[a1] ?? 0).toFixed(4),
+  ].join("|");
+}
+
+function getOrFitCausalScm(
+  manifest: FactoryManifest,
+  windowRows: Record<string, number>[]
+): { graph: ReturnType<typeof discoverCausalDag>; scm: LagAlignedInvertibleSCM } {
+  const key = computeWindowFingerprint(manifest, windowRows);
+  const hit = _SCM_FIT_CACHE.get(key);
+  if (hit) {
+    // Refresh LRU order
+    _SCM_FIT_CACHE.delete(key);
+    _SCM_FIT_CACHE.set(key, hit);
+    return hit;
+  }
+  const graph = discoverCausalDag(windowRows, manifest, 2);
+  const scm = new LagAlignedInvertibleSCM(manifest.target_metric, manifest.yield_metric);
+  scm.fit(graph, windowRows);
+  const entry = { graph, scm };
+  if (_SCM_FIT_CACHE.size >= SCM_FIT_CACHE_MAX) {
+    const oldest = _SCM_FIT_CACHE.keys().next().value;
+    if (oldest) _SCM_FIT_CACHE.delete(oldest);
+  }
+  _SCM_FIT_CACHE.set(key, entry);
+  return entry;
+}
+
 export function runFactoryAnalysis(
   manifest: FactoryManifest,
   windowRows: Record<string, number>[],
@@ -358,9 +439,7 @@ export function runFactoryAnalysis(
   const assetMap = new Map(manifest.assets.map((a) => [a.id, a]));
 
   const tDiag = performance.now();
-  const graph = discoverCausalDag(windowRows, manifest, 2);
-  const scm = new LagAlignedInvertibleSCM(manifest.target_metric, manifest.yield_metric);
-  scm.fit(graph, windowRows);
+  const { graph, scm } = getOrFitCausalScm(manifest, windowRows);
   const rootCauses = scm.decomposeRootCauses(row, manifest);
   const foil = evaluateCorrelationFoil(windowRows, row, scm, manifest);
   const diagMs = performance.now() - tDiag;
@@ -1088,6 +1167,18 @@ interface RampState {
   totalSteps: number;
 }
 
+interface BundledSimTemplate {
+  scm: LagAlignedInvertibleSCM;
+  baselines: Record<string, [number, number]>;
+  nomRow: Record<string, number>;
+  nominalSnapshot: ReturnType<LagAlignedInvertibleSCM["exportScmSnapshot"]>;
+  sensorCols: string[];
+  faultTargets: Record<string, number>;
+  ancestors: string[];
+}
+
+const _BUNDLED_SIM_TEMPLATE_CACHE = new Map<string, BundledSimTemplate>();
+
 export class LiveEnterpriseSimulator {
   readonly enterprise: EnterpriseManifest;
   readonly manifests: Record<string, FactoryManifest> = {};
@@ -1177,57 +1268,65 @@ export class LiveEnterpriseSimulator {
       const refWin = rep.getWindow(fitEnd, Math.min(260, rep.totalTicks));
       this.referenceWindows[fid] = refWin;
 
-      const graph = discoverCausalDag(refWin, man, 2);
-      const scm = new LagAlignedInvertibleSCM(man.target_metric, man.yield_metric);
-      scm.fit(graph, refWin);
-      this.scms[fid] = scm;
+      const tmplKey = !man.is_auto_inferred ? `${fid}:${fitEnd}:${refWin.length}:${loaded.rows.length}` : null;
+      let tmpl = tmplKey ? _BUNDLED_SIM_TEMPLATE_CACHE.get(tmplKey) : undefined;
+      if (!tmpl) {
+        const { scm } = getOrFitCausalScm(man, refWin);
+        const healthyRows = loaded.rows.filter((r) => (r[man.target_metric] ?? 0) < 0.2);
+        const baseRows = healthyRows.length >= 15 ? healthyRows : loaded.rows.slice(0, Math.min(80, loaded.rows.length));
+        const baselines: Record<string, [number, number]> = {};
+        const nomRow: Record<string, number> = {};
+        for (const a of man.assets) {
+          const [med, scale] = computeRobustBaseline(baseRows.map((r) => r[a.id] ?? a.nominal_value));
+          const safeScale = Math.max(scale, 0.02 * Math.max(a.bounds.max - a.bounds.min, 1e-4), 1e-4);
+          baselines[a.id] = [med, safeScale];
+          nomRow[a.id] = scm.baselineMedians[a.id] ?? med;
+        }
+        nomRow[man.target_metric] = 0.024;
+        const nominalSnapshot = scm.exportScmSnapshot(nomRow);
+        const sensorCols = man.assets
+          .filter((a) => a.id !== man.target_metric && a.id !== man.yield_metric)
+          .map((a) => a.id);
 
-      const healthyRows = loaded.rows.filter((r) => (r[man.target_metric] ?? 0) < 0.2);
-      const baseRows = healthyRows.length >= 15 ? healthyRows : loaded.rows.slice(0, Math.min(80, loaded.rows.length));
-      const baselines: Record<string, [number, number]> = {};
-      const nomRow: Record<string, number> = {};
-      for (const a of man.assets) {
-        const [med, scale] = computeRobustBaseline(baseRows.map((r) => r[a.id] ?? a.nominal_value));
-        const safeScale = Math.max(scale, 0.02 * Math.max(a.bounds.max - a.bounds.min, 1e-4), 1e-4);
-        baselines[a.id] = [med, safeScale];
-        nomRow[a.id] = scm.baselineMedians[a.id] ?? med;
-        this.wearState[fid][a.id] = 0;
-      }
-      nomRow[man.target_metric] = 0.024;
-      this.healthyBaselines[fid] = baselines;
-      this.nominalRows[fid] = nomRow;
-      this.nominalSnapshots[fid] = scm.exportScmSnapshot(nomRow);
-      this.sensorCols[fid] = man.assets
-        .filter((a) => a.id !== man.target_metric && a.id !== man.yield_metric)
-        .map((a) => a.id);
-
-      const targets: Record<string, number> = {};
-      const baseRisk = nomRow[man.target_metric];
-      for (const a of man.assets) {
-        if (a.id === man.target_metric || a.id === man.yield_metric) continue;
-        const span = Math.max(1e-6, a.bounds.max - a.bounds.min);
-        const loCand = Math.max(
-          a.bounds.min,
-          a.bounds.danger_below !== null ? a.bounds.danger_below - 0.05 * span : a.bounds.min + 0.1 * span
-        );
-        const hiCand = Math.min(
-          a.bounds.max,
-          a.bounds.danger_above !== null ? a.bounds.danger_above + 0.05 * span : a.bounds.max - 0.1 * span
-        );
-        const rLo = scm.evaluateCounterfactual({ [a.id]: loCand }, nomRow)[man.target_metric] ?? baseRisk;
-        const rHi = scm.evaluateCounterfactual({ [a.id]: hiCand }, nomRow)[man.target_metric] ?? baseRisk;
-        if (Math.max(rLo, rHi) > baseRisk + 0.08) {
-          targets[a.id] = rHi >= rLo ? hiCand : loCand;
+        const targets: Record<string, number> = {};
+        const baseRisk = nomRow[man.target_metric];
+        for (const a of man.assets) {
+          if (a.id === man.target_metric || a.id === man.yield_metric) continue;
+          const span = Math.max(1e-6, a.bounds.max - a.bounds.min);
+          const loCand = Math.max(
+            a.bounds.min,
+            a.bounds.danger_below !== null ? a.bounds.danger_below - 0.05 * span : a.bounds.min + 0.1 * span
+          );
+          const hiCand = Math.min(
+            a.bounds.max,
+            a.bounds.danger_above !== null ? a.bounds.danger_above + 0.05 * span : a.bounds.max - 0.1 * span
+          );
+          const rLo = scm.evaluateCounterfactual({ [a.id]: loCand }, nomRow)[man.target_metric] ?? baseRisk;
+          const rHi = scm.evaluateCounterfactual({ [a.id]: hiCand }, nomRow)[man.target_metric] ?? baseRisk;
+          if (Math.max(rLo, rHi) > baseRisk + 0.08) {
+            targets[a.id] = rHi >= rLo ? hiCand : loCand;
+          }
+        }
+        const anc = scm.getAncestors(man.target_metric);
+        anc.add(man.target_metric);
+        tmpl = { scm, baselines, nomRow, nominalSnapshot, sensorCols, faultTargets: targets, ancestors: [...anc] };
+        if (tmplKey) {
+          _BUNDLED_SIM_TEMPLATE_CACHE.set(tmplKey, tmpl);
         }
       }
-      this.faultTargets[fid] = targets;
+
+      this.scms[fid] = tmpl.scm;
+      for (const a of man.assets) this.wearState[fid][a.id] = 0;
+      this.healthyBaselines[fid] = { ...tmpl.baselines };
+      this.nominalRows[fid] = { ...tmpl.nomRow };
+      this.nominalSnapshots[fid] = tmpl.nominalSnapshot;
+      this.sensorCols[fid] = [...tmpl.sensorCols];
+      this.faultTargets[fid] = { ...tmpl.faultTargets };
       this.arNoise[fid] = Object.fromEntries(man.assets.map((a) => [a.id, 0]));
       this.buffers[fid] = [];
-      this.prevProcessState[fid] = { ...nomRow };
+      this.prevProcessState[fid] = { ...tmpl.nomRow };
       this.stictionHold[fid] = {};
-      const anc = scm.getAncestors(man.target_metric);
-      anc.add(man.target_metric);
-      this.ancestorSets[fid] = anc;
+      this.ancestorSets[fid] = new Set(tmpl.ancestors);
     }
 
     for (const lnk of enterprise.inter_system_links) {

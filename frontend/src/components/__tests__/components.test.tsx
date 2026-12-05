@@ -640,6 +640,11 @@ describe("Option A UI Components", () => {
       </MemoryRouter>
     );
 
+    const disclosure = await screen.findByText(/Raw engineering telemetry ledger/i);
+    await waitFor(() => {
+      expect(apiClient.getEvalSummary).toHaveBeenCalledTimes(1);
+    });
+
     expect(
       screen.getByRole("heading", { name: /Rootline benchmarks and safety proof/i })
     ).toBeInTheDocument();
@@ -652,7 +657,6 @@ describe("Option A UI Components", () => {
       screen.queryByText(/How does Rootline connect to existing plant historians, SCADA, or P&ID drawings\?/i)
     ).not.toBeInTheDocument();
 
-    const disclosure = screen.getByText(/Raw engineering telemetry ledger/i);
     expect(disclosure).toBeInTheDocument();
     fireEvent.click(disclosure);
 

@@ -1,9 +1,37 @@
+import { lazy, Suspense } from "react";
 import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation } from "react-router-dom";
 import { TopNav } from "./components/TopNav";
-import { AboutEvalPage } from "./pages/AboutEvalPage";
-import { ContactPage } from "./pages/ContactPage";
 import { LandingPage } from "./pages/LandingPage";
-import { TwinWorkspacePage } from "./pages/TwinWorkspacePage";
+
+const TwinWorkspacePage = lazy(() =>
+  import("./pages/TwinWorkspacePage").then((m) => ({ default: m.TwinWorkspacePage }))
+);
+const AboutEvalPage = lazy(() =>
+  import("./pages/AboutEvalPage").then((m) => ({ default: m.AboutEvalPage }))
+);
+const ContactPage = lazy(() =>
+  import("./pages/ContactPage").then((m) => ({ default: m.ContactPage }))
+);
+
+function RouteLoadingFallback() {
+  return (
+    <div
+      className="route-loading"
+      role="status"
+      aria-live="polite"
+      style={{
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        minHeight: "60vh",
+        color: "var(--color-ink-muted)",
+        fontSize: "0.9rem",
+      }}
+    >
+      Loading workspace…
+    </div>
+  );
+}
 
 export function SiteLayout() {
   const { pathname } = useLocation();
@@ -12,7 +40,9 @@ export function SiteLayout() {
   return (
     <div className={isRoom ? "app-shell app-shell--room" : "app-shell"}>
       <TopNav fullWidth={isRoom} />
-      <Outlet />
+      <Suspense fallback={<RouteLoadingFallback />}>
+        <Outlet />
+      </Suspense>
     </div>
   );
 }

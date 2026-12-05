@@ -7,7 +7,6 @@ import math
 import networkx as nx
 import numpy as np
 import pandas as pd
-from scipy.optimize import minimize
 
 from backend.causal.scm_engine import ACTIONABLE_DOMAINS, LagAlignedInvertibleSCM, _logit
 from backend.models.schemas import AssetSpec, CbfMarginItem, CounterfactualResult, FactoryManifest
@@ -225,38 +224,73 @@ def _solve_slsqp_recourse(
         init_cbf_slacks.append(float(np.clip(max(0.0, rhs - h_cf), 0.0, 500.0)))
 
     x_init = np.concatenate([init_x, [init_risk_slack], init_cbf_slacks])
+    n_total = len(x_init)
+    inv_scales_sq = 1.0 / (scales ** 2)
 
-    def _to_interventions(vec: np.ndarray) -> dict[str, float]:
-        return {a.id: float(vec[idx]) for idx, a in enumerate(levers)}
+    # Exact 1-pass analytic sensitivity Jacobian: since SCM mechanisms are affine in state/logit space,
+    # delta_node(x) = delta_node(init_x) + sens[node] . (x - init_x)
+    sens = scm.compute_sensitivity_matrix([a.id for a in levers])
+    target_sens = sens.get(manifest.target_metric, np.zeros(n_levers, dtype=float))
+    base_target_logit = float(_logit(init_cf[manifest.target_metric]))
 
     def objective(vec: np.ndarray) -> float:
-        x_vals = vec[:n_levers]
+        dx = vec[:n_levers] - x_factual
         r_slack = float(vec[n_levers])
         c_slacks = vec[n_levers + 1 :]
-        cbf_pen = W_CBF_SLACK * float(np.sum(c_slacks ** 2)) if n_cbf > 0 else 0.0
-        return float(np.sum(((x_vals - x_factual) / scales) ** 2)) + 500.0 * (r_slack ** 2) + cbf_pen
+        cbf_pen = W_CBF_SLACK * float(np.dot(c_slacks, c_slacks)) if n_cbf > 0 else 0.0
+        return float(np.dot(dx * dx, inv_scales_sq)) + 500.0 * (r_slack * r_slack) + cbf_pen
+
+    def objective_jac(vec: np.ndarray) -> np.ndarray:
+        grad = np.zeros(n_total, dtype=float)
+        grad[:n_levers] = 2.0 * (vec[:n_levers] - x_factual) * inv_scales_sq
+        grad[n_levers] = 1000.0 * float(vec[n_levers])
+        if n_cbf > 0:
+            grad[n_levers + 1 :] = (2.0 * W_CBF_SLACK) * vec[n_levers + 1 :]
+        return grad
+
+    risk_jac_vec = np.zeros(n_total, dtype=float)
+    risk_jac_vec[:n_levers] = -target_sens
+    risk_jac_vec[n_levers] = 1.0
 
     def risk_constraint(vec: np.ndarray) -> float:
         r_slack = float(vec[n_levers])
-        cf = scm.evaluate_counterfactual(_to_interventions(vec), factual_row, exogenous_offsets=exogenous_offsets)
-        return (safe_logit + r_slack) - float(_logit(cf[manifest.target_metric]))
+        pred_logit = base_target_logit + float(np.dot(target_sens, vec[:n_levers] - init_x))
+        return (safe_logit + r_slack) - pred_logit
 
-    constraints: list[dict[str, object]] = [{"type": "ineq", "fun": risk_constraint}]
+    constraints: list[dict[str, object]] = [
+        {"type": "ineq", "fun": risk_constraint, "jac": lambda _v, j=risk_jac_vec: j}
+    ]
 
     for c_idx, (aid, side, limit_v, rhs) in enumerate(cbf_targets):
-        def _make_cbf_con(t_aid: str, t_side: str, t_lim: float, t_rhs: float, slack_pos: int):
+        base_val = float(init_cf[aid])
+        node_sens = sens.get(aid, np.zeros(n_levers, dtype=float))
+        sign = -1.0 if side == "hi" else 1.0
+        slack_pos = n_levers + 1 + c_idx
+        c_jac = np.zeros(n_total, dtype=float)
+        c_jac[:n_levers] = sign * node_sens
+        c_jac[slack_pos] = 1.0
+        base_h = (limit_v - base_val) if side == "hi" else (base_val - limit_v)
+
+        def _make_cbf_con(b_h: float, s_vec: np.ndarray, s_sign: float, t_rhs: float, s_pos: int):
             def _con(vec: np.ndarray) -> float:
-                cf = scm.evaluate_counterfactual(_to_interventions(vec), factual_row, exogenous_offsets=exogenous_offsets)
-                val = float(cf[t_aid])
-                h_cf = (t_lim - val) if t_side == "hi" else (val - t_lim)
-                return h_cf + float(vec[slack_pos]) - t_rhs
+                h_cf = b_h + s_sign * float(np.dot(s_vec, vec[:n_levers] - init_x))
+                return h_cf + float(vec[s_pos]) - t_rhs
             return _con
 
-        constraints.append({"type": "ineq", "fun": _make_cbf_con(aid, side, limit_v, rhs, n_levers + 1 + c_idx)})
+        constraints.append(
+            {
+                "type": "ineq",
+                "fun": _make_cbf_con(base_h, node_sens, sign, rhs, slack_pos),
+                "jac": lambda _v, j=c_jac: j,
+            }
+        )
+
+    from scipy.optimize import minimize
 
     res = minimize(
         objective,
         x0=x_init,
+        jac=objective_jac,
         method="SLSQP",
         bounds=bounds_list,
         constraints=constraints,

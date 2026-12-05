@@ -800,6 +800,15 @@ export interface EnterpriseDetailResponse {
   manifests: Record<string, FactoryManifest>;
 }
 
+export interface EnterpriseBootstrapResponse {
+  session_id: string;
+  enterprise: EnterpriseManifest;
+  manifests: Record<string, FactoryManifest>;
+  factory_summaries: Record<string, EnterpriseFactorySummary>;
+  live_tick: LiveEnterpriseTick | null;
+  enterprise_report: EnterpriseAnalysisReport | null;
+}
+
 export interface EnterpriseTick {
   enterprise_id: string;
   tick_index: number;

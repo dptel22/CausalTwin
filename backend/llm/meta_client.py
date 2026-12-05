@@ -5,15 +5,30 @@ from __future__ import annotations
 import json
 import logging
 import re
+import threading
 import time
 from typing import Any, Callable
-
-import httpx
 
 from backend.config import settings
 from backend.models.schemas import TokenUsageRecord
 
 logger = logging.getLogger(__name__)
+_HTTP_CLIENT_LOCK = threading.Lock()
+_HTTP_CLIENT: Any = None
+
+
+def _get_http_client() -> Any:
+    global _HTTP_CLIENT
+    if _HTTP_CLIENT is None:
+        with _HTTP_CLIENT_LOCK:
+            if _HTTP_CLIENT is None:
+                import httpx
+
+                _HTTP_CLIENT = httpx.Client(
+                    limits=httpx.Limits(max_connections=16, max_keepalive_connections=8, keepalive_expiry=60.0),
+                    timeout=15.0,
+                )
+    return _HTTP_CLIENT
 
 FORBIDDEN_META_PARAMS = frozenset({"n", "modalities", "audio", "verbosity", "web_search_options"})
 _RETRYABLE_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
@@ -133,12 +148,14 @@ def chat_completion_json(
         }
     clean_payload = scrub_meta_payload(payload)
 
+    import httpx
+
+    client = _get_http_client()
     t0 = time.perf_counter()
     data: dict[str, Any] | None = None
     for attempt in range(2):
         try:
-            with httpx.Client(timeout=timeout_sec) as client:
-                resp = client.post(target_url, headers=headers, json=clean_payload)
+            resp = client.post(target_url, headers=headers, json=clean_payload, timeout=timeout_sec)
             if resp.status_code in _RETRYABLE_STATUS_CODES and attempt == 0:
                 time.sleep(0.35)
                 continue

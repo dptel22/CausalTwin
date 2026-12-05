@@ -46,7 +46,26 @@ class Settings(BaseSettings):
         "http://localhost:4173",
         "http://127.0.0.1:4173",
         "http://localhost:3000",
+        "http://127.0.0.1:3000",
+        "http://localhost:8000",
+        "http://127.0.0.1:8000",
     ]
+    cors_origins_extra: str = ""
+
+    def resolved_cors_origins(self) -> list[str]:
+        import os
+
+        raw_extra = (os.environ.get("CORS_ORIGINS", "") or self.cors_origins_extra or "").strip()
+        if raw_extra == "*":
+            return ["*"]
+        extras = [o.strip().rstrip("/") for o in raw_extra.split(",") if o.strip()]
+        seen: set[str] = set()
+        merged: list[str] = []
+        for origin in [*self.cors_origins, *extras]:
+            if origin not in seen:
+                seen.add(origin)
+                merged.append(origin)
+        return merged
 
 
 settings = Settings()

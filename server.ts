@@ -1,8 +1,9 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import zlib from "node:zlib";
 import cors from "cors";
-import express, { type Request, type Response } from "express";
+import express, { type NextFunction, type Request, type Response } from "express";
 import multer from "multer";
 import type {
   AiDeploymentTier,
@@ -304,15 +305,63 @@ function sendError(res: Response, err: unknown): void {
   res.status(status).json({ detail });
 }
 
+function resolveCorsOrigin(): string | string[] {
+  const raw = (process.env.CORS_ORIGINS ?? "").trim();
+  if (!raw || raw === "*") return "*";
+  const list = raw
+    .split(",")
+    .map((o) => o.trim())
+    .filter(Boolean);
+  for (const local of ["http://localhost:3000", "http://127.0.0.1:3000", "http://localhost:5173", "http://127.0.0.1:5173"]) {
+    if (!list.includes(local)) list.push(local);
+  }
+  return list;
+}
+
+function isSseRequest(req: Request): boolean {
+  const accept = (req.headers.accept ?? "").toLowerCase();
+  if (accept.includes("text/event-stream")) return true;
+  const p = req.path;
+  return p.startsWith("/api/stream/") || p.endsWith("/stream") || p.endsWith("/live-monitor");
+}
+
+/** Lightweight built-in gzip compression for JSON payloads >= 1024 B that strictly skips SSE streams. */
+function sseSafeGzipJson(req: Request, res: Response, next: NextFunction): void {
+  if (isSseRequest(req)) {
+    next();
+    return;
+  }
+  const acceptEncoding = String(req.headers["accept-encoding"] ?? "");
+  if (!acceptEncoding.includes("gzip")) {
+    next();
+    return;
+  }
+  const origJson = res.json.bind(res);
+  res.json = ((body: unknown) => {
+    const serialized = JSON.stringify(body);
+    if (!serialized || serialized.length < 1024) {
+      return origJson(body);
+    }
+    const compressed = zlib.gzipSync(Buffer.from(serialized, "utf-8"), { level: 6 });
+    res.setHeader("Content-Type", "application/json; charset=utf-8");
+    res.setHeader("Content-Encoding", "gzip");
+    res.setHeader("Vary", "Accept-Encoding");
+    res.setHeader("Content-Length", String(compressed.length));
+    return res.send(compressed);
+  }) as Response["json"];
+  next();
+}
+
 const app = express();
 app.use(
   cors({
-    origin: "*",
+    origin: resolveCorsOrigin(),
     methods: ["GET", "POST", "DELETE", "OPTIONS"],
     allowedHeaders: ["Content-Type", "X-Session-ID"],
     exposedHeaders: ["X-Session-ID"],
   })
 );
+app.use(sseSafeGzipJson);
 app.use(express.json({ limit: "2mb" }));
 
 const upload = multer({
@@ -1169,6 +1218,106 @@ app.get("/api/enterprises/:enterpriseId", (req, res) => {
   }
 });
 
+app.get("/api/enterprises/:enterpriseId/bootstrap", (req, res) => {
+  try {
+    const ctx = getOrCreateSession(req, res);
+    const ent = ensureEnterpriseLoaded(ctx, req.params.enterpriseId);
+    const mode = req.query.mode === "historical" ? "historical" : "live";
+    const bundledFactoryIds = new Set(listBundledFactories().map((f) => f.factory_id));
+    const manifests: Record<string, FactoryManifest> = {};
+    const factorySummaries: Record<string, EnterpriseFactorySummary> = {};
+    for (const fid of ent.factory_ids) {
+      const { loaded } = ensureFactoryLoaded(ctx, fid);
+      manifests[fid] = loaded.manifest;
+      factorySummaries[fid] = {
+        factory_id: fid,
+        factory_name: loaded.manifest.factory_name,
+        role: ent.factory_roles[fid] ?? "",
+        description: loaded.manifest.description,
+        asset_count: loaded.manifest.assets.length,
+        target_metric: loaded.manifest.target_metric,
+        is_custom: !bundledFactoryIds.has(fid),
+      };
+    }
+
+    if (mode === "live") {
+      const sim = ensureLiveSimulator(ctx, ent.enterprise_id);
+      const liveTick = sim.currentSnapshot();
+      let entReport = sim.latestEnterpriseReport;
+      if (!entReport) {
+        const systemReports: Record<string, FactoryAnalysisReport> = {};
+        for (const fid of ent.factory_ids) {
+          systemReports[fid] = runFactoryAnalysis(
+            sim.manifests[fid],
+            sim.referenceWindows[fid],
+            sim.liveTick,
+            ctx.ragEngine,
+            sim.latestLiveRows[fid]
+          ).report;
+        }
+        const overallRisk = computeNoisyOrRisk(
+          Object.fromEntries(Object.entries(systemReports).map(([fid, r]) => [fid, r.factual_failure_risk]))
+        );
+        const { activeCascades, primaryFactoryId, primaryAssetId } = computeCrossFactoryCascades(ent, systemReports);
+        entReport = {
+          enterprise_id: ent.enterprise_id,
+          tick_index: sim.liveTick,
+          overall_risk: overallRisk,
+          primary_root_factory_id: primaryFactoryId,
+          primary_root_asset_id: primaryAssetId,
+          system_reports: systemReports,
+          inter_system_links: ent.inter_system_links,
+          active_cascades: activeCascades,
+        };
+        sim.latestEnterpriseReport = entReport;
+        sim.latestReports = { ...systemReports };
+      }
+      res.json({
+        session_id: ctx.sessionId,
+        enterprise: ent,
+        manifests,
+        factory_summaries: factorySummaries,
+        live_tick: liveTick,
+        enterprise_report: entReport,
+      });
+      return;
+    }
+
+    const totalTicks = enterpriseTotalTicks(ctx, ent);
+    const targetTick = Math.min(350, Math.max(0, totalTicks - 1));
+    const systemReports: Record<string, FactoryAnalysisReport> = {};
+    for (const fid of ent.factory_ids) {
+      const { replayer } = ensureFactoryLoaded(ctx, fid);
+      const ftick = resolveFactoryTick(ent, fid, targetTick, replayer.totalTicks);
+      systemReports[fid] = getOrRunReport(ctx, fid, ftick, 260).report;
+    }
+    const overallRisk = computeNoisyOrRisk(
+      Object.fromEntries(Object.entries(systemReports).map(([fid, r]) => [fid, r.factual_failure_risk]))
+    );
+    const { activeCascades, primaryFactoryId, primaryAssetId } = computeCrossFactoryCascades(ent, systemReports);
+    const entReport: EnterpriseAnalysisReport = {
+      enterprise_id: ent.enterprise_id,
+      tick_index: targetTick,
+      overall_risk: overallRisk,
+      primary_root_factory_id: primaryFactoryId,
+      primary_root_asset_id: primaryAssetId,
+      system_reports: systemReports,
+      inter_system_links: ent.inter_system_links,
+      active_cascades: activeCascades,
+    };
+    res.json({
+      session_id: ctx.sessionId,
+      enterprise: ent,
+      manifests,
+      factory_summaries: factorySummaries,
+      live_tick: null,
+      enterprise_report: entReport,
+    });
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
 app.get("/api/enterprises/:enterpriseId/tick", (req, res) => {
   try {
     const ctx = getOrCreateSession(req, res);
@@ -1633,36 +1782,69 @@ app.post("/api/enterprises/:enterpriseId/stress-test", (req, res) => {
 });
 
 // ---------------------------------------------------------------------------
-// Frontend Serving (Vite middleware in dev, static frontend/dist in prod)
+// Frontend Serving (Non-blocking instant API bind; async Vite warm-up in dev)
 // ---------------------------------------------------------------------------
 
 async function startServer(): Promise<void> {
-  const isProd = process.env.NODE_ENV === "production";
+  const isProd = process.env.NODE_ENV === "production" || process.env.CAUSALTWIN_SERVE_DIST === "1";
   const frontendRoot = path.resolve(process.cwd(), "frontend");
   const distDir = path.join(frontendRoot, "dist");
 
   if (!isProd) {
-    const { createServer } = await import("vite");
-    const vite = await createServer({
-      root: frontendRoot,
-      configFile: path.join(frontendRoot, "vite.config.ts"),
-      server: { middlewareMode: true, hmr: false },
-      appType: "spa",
+    // Warm Vite concurrently while Express binds the port immediately so /api/* responds in < 100ms
+    let viteHandler: express.RequestHandler | null = null;
+    const viteReady: Promise<express.RequestHandler> = (async () => {
+      const { createServer } = await import("vite");
+      const vite = await createServer({
+        root: frontendRoot,
+        configFile: path.join(frontendRoot, "vite.config.ts"),
+        server: { middlewareMode: true, hmr: false },
+        appType: "spa",
+      });
+      viteHandler = vite.middlewares as unknown as express.RequestHandler;
+      return viteHandler;
+    })();
+
+    app.use((req, res, next) => {
+      if (req.path.startsWith("/api")) {
+        next();
+        return;
+      }
+      if (viteHandler) {
+        viteHandler(req, res, next);
+        return;
+      }
+      viteReady
+        .then((handler) => handler(req, res, next))
+        .catch(next);
     });
-    app.use(vite.middlewares);
   } else if (fs.existsSync(path.join(distDir, "index.html"))) {
-    app.use(express.static(distDir));
+    app.use(
+      "/assets",
+      express.static(path.join(distDir, "assets"), {
+        maxAge: "365d",
+        immutable: true,
+        etag: true,
+      })
+    );
+    app.use(
+      express.static(distDir, {
+        maxAge: "5m",
+        etag: true,
+      })
+    );
     app.get("/{*splat}", (req, res) => {
       if (req.path.startsWith("/api")) {
         res.status(404).json({ detail: "Not found." });
         return;
       }
+      res.setHeader("Cache-Control", "no-cache");
       res.sendFile(path.join(distDir, "index.html"));
     });
   }
 
   app.listen(PORT, "0.0.0.0", () => {
-    console.log(`CausalTwin server listening on http://0.0.0.0:${PORT}`);
+    console.log(`CausalTwin server listening — open http://localhost:${PORT} (bound 0.0.0.0:${PORT})`);
   });
 }
 

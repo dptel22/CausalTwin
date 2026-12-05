@@ -10,6 +10,7 @@ import type {
   CounterfactualResult,
   DeleteFactoryResponse,
   EnterpriseAnalysisReport,
+  EnterpriseBootstrapResponse,
   EnterpriseDetailResponse,
   EnterpriseListResponse,
   EnterpriseManifest,
@@ -384,6 +385,16 @@ export function listEnterprises(): Promise<EnterpriseListResponse> {
 
 export function getEnterprise(enterpriseId: string): Promise<EnterpriseDetailResponse> {
   return apiFetch<EnterpriseDetailResponse>(`/api/enterprises/${encodeURIComponent(enterpriseId)}`);
+}
+
+export function bootstrapEnterprise(
+  enterpriseId: string,
+  mode: "live" | "historical" = "live"
+): Promise<EnterpriseBootstrapResponse> {
+  const qs = new URLSearchParams({ mode });
+  return apiFetch<EnterpriseBootstrapResponse>(
+    `/api/enterprises/${encodeURIComponent(enterpriseId)}/bootstrap?${qs.toString()}`
+  );
 }
 
 export function getEnterpriseTick(

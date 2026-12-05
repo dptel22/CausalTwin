@@ -1,0 +1,45 @@
+# Ultra-lean All-in-One Node 22 production container (serves built SPA + stateful /api/* + SSE)
+FROM node:22-slim AS builder
+
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci
+
+COPY tsconfig.json server.ts ./
+COPY server ./server
+COPY frontend ./frontend
+COPY backend/datasets ./backend/datasets
+COPY artifacts ./artifacts
+
+RUN npm run build
+
+FROM node:22-slim AS runtime
+
+ENV NODE_ENV=production \
+    PORT=3000
+
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev && \
+    npm install --no-save tsx
+
+COPY --from=builder /app/tsconfig.json ./
+COPY --from=builder /app/server.ts ./
+COPY --from=builder /app/server ./server
+COPY --from=builder /app/frontend/dist ./frontend/dist
+COPY --from=builder /app/frontend/src/api/types.ts ./frontend/src/api/types.ts
+COPY --from=builder /app/frontend/src/lib/v6AutonomousCore.ts ./frontend/src/lib/v6AutonomousCore.ts
+COPY --from=builder /app/backend/datasets ./backend/datasets
+COPY --from=builder /app/artifacts ./artifacts
+
+RUN adduser --disabled-password --gecos "" appuser && \
+    chown -R appuser:appuser /app
+
+USER appuser
+
+EXPOSE 3000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD node -e "fetch('http://127.0.0.1:' + (process.env.PORT || 3000) + '/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+
+CMD ["npx", "tsx", "server.ts"]

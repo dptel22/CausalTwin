@@ -1,23 +1,22 @@
-"""Hybrid Document RAG: PyPDF/Markdown ingestion, BM25 + dense RRF fusion, and Cross-Encoder reranking."""
+"""Fast pre-indexed Hybrid Document RAG: pure-NumPy BM25 + TF-IDF RRF (zero sklearn), lazy PyPDF & opt-in FastEmbed."""
 
 from __future__ import annotations
 
 import io
 import logging
+import math
 import os
 import re
 import socket
 import tempfile
 import threading
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import numpy as np
-from pypdf import PdfReader
 from rank_bm25 import BM25Okapi
-from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.metrics.pairwise import cosine_similarity
 
 from backend.config import settings
 from backend.models.schemas import RagCitation
@@ -25,10 +24,27 @@ from backend.models.schemas import RagCitation
 logger = logging.getLogger(__name__)
 
 _TOKEN_RE = re.compile(r"[a-zA-Z0-9_]+")
+_STOP_WORDS = frozenset(
+    {
+        "a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "has", "he",
+        "in", "is", "it", "its", "of", "on", "or", "that", "the", "to", "was", "were",
+        "will", "with", "this", "these", "those", "not", "but", "if", "into", "than",
+    }
+)
 
 
 def _tokenize(text: str) -> list[str]:
     return [t.lower() for t in _TOKEN_RE.findall(text)]
+
+
+def _tfidf_terms(tokens: list[str], drop_stop: bool = True) -> list[str]:
+    base = [t for t in tokens if (not drop_stop or t not in _STOP_WORDS)]
+    if not base:
+        base = tokens
+    if not base:
+        return []
+    bigrams = [f"{base[i]}_{base[i + 1]}" for i in range(len(base) - 1)]
+    return base + bigrams
 
 
 @dataclass(frozen=True)
@@ -39,10 +55,79 @@ class _DocChunk:
     page_number: int
     text: str
     tokens: tuple[str, ...]
+    token_set: frozenset[str]
+
+
+@dataclass(frozen=True)
+class _PureTfidfIndex:
+    vocab: dict[str, int]
+    idf: np.ndarray
+    doc_matrix: np.ndarray  # L2-normalized (N, V)
+    drop_stop: bool
+
+
+def _build_pure_tfidf(scoped: list[_DocChunk]) -> _PureTfidfIndex | None:
+    """Build L2-normalized unigram+bigram TF-IDF matrix in pure NumPy (zero scikit-learn import)."""
+    if not scoped:
+        return None
+    drop_stop = True
+    doc_terms = [_tfidf_terms(list(c.tokens), drop_stop=True) for c in scoped]
+    if not any(doc_terms):
+        drop_stop = False
+        doc_terms = [_tfidf_terms(list(c.tokens), drop_stop=False) for c in scoped]
+    if not any(doc_terms):
+        return None
+
+    vocab: dict[str, int] = {}
+    df: Counter[int] = Counter()
+    term_counts: list[Counter[int]] = []
+    for terms in doc_terms:
+        counts: Counter[int] = Counter()
+        for t in terms:
+            idx = vocab.get(t)
+            if idx is None:
+                idx = len(vocab)
+                vocab[t] = idx
+            counts[idx] += 1
+        for idx in counts:
+            df[idx] += 1
+        term_counts.append(counts)
+
+    n_docs = len(scoped)
+    n_vocab = len(vocab)
+    idf = np.empty(n_vocab, dtype=np.float32)
+    for idx in range(n_vocab):
+        idf[idx] = math.log((1.0 + n_docs) / (1.0 + df[idx])) + 1.0
+
+    mat = np.zeros((n_docs, n_vocab), dtype=np.float32)
+    for row_i, counts in enumerate(term_counts):
+        for idx, cnt in counts.items():
+            mat[row_i, idx] = float(cnt) * idf[idx]
+    norms = np.linalg.norm(mat, axis=1, keepdims=True)
+    norms = np.where(norms > 1e-8, norms, 1.0)
+    mat /= norms
+    return _PureTfidfIndex(vocab=vocab, idf=idf, doc_matrix=mat, drop_stop=drop_stop)
+
+
+def _score_pure_tfidf(index: _PureTfidfIndex, query_text: str) -> np.ndarray:
+    q_terms = _tfidf_terms(_tokenize(query_text), drop_stop=index.drop_stop)
+    if not q_terms:
+        return np.zeros(index.doc_matrix.shape[0], dtype=float)
+    q_vec = np.zeros(len(index.vocab), dtype=np.float32)
+    counts = Counter(q_terms)
+    for term, cnt in counts.items():
+        idx = index.vocab.get(term)
+        if idx is not None:
+            q_vec[idx] = float(cnt) * index.idf[idx]
+    q_norm = float(np.linalg.norm(q_vec))
+    if q_norm <= 1e-8:
+        return np.zeros(index.doc_matrix.shape[0], dtype=float)
+    q_vec /= q_norm
+    return (index.doc_matrix @ q_vec).astype(float)
 
 
 class _NeuralBackend:
-    """Thread-safe lazy singleton for FastEmbed dense embeddings and Cross-Encoder reranking."""
+    """Thread-safe lazy singleton for opt-in FastEmbed dense embeddings and Cross-Encoder reranking."""
 
     _lock = threading.Lock()
     _embedder: Any = None
@@ -52,8 +137,10 @@ class _NeuralBackend:
 
     @classmethod
     def is_available(cls, mode_override: str | None = None) -> bool:
-        mode = (mode_override or os.environ.get("CAUSALTWIN_RAG_MODE", "auto")).lower()
-        if mode == "bm25_tfidf":
+        # Fast deterministic lexical RAG is the default for instant local/cloud boot (zero 220 MB ONNX downloads).
+        # Opt into neural ONNX reranking via CAUSALTWIN_RAG_MODE=auto or CAUSALTWIN_RAG_MODE=fastembed.
+        mode = (mode_override or os.environ.get("CAUSALTWIN_RAG_MODE", "bm25_tfidf")).lower()
+        if mode in ("bm25_tfidf", "lexical", "fast"):
             return False
 
         with cls._lock:
@@ -103,7 +190,7 @@ class _NeuralBackend:
 
 
 class HybridRagEngine:
-    """Thread-safe hybrid document retriever scoped strictly by factory_id."""
+    """Thread-safe pre-indexed hybrid document retriever scoped strictly by factory_id."""
 
     def __init__(self, preload_sops: bool = True, force_mode: str | None = None) -> None:
         self._lock = threading.RLock()
@@ -112,15 +199,16 @@ class HybridRagEngine:
         self._bm25_by_scope: dict[str, BM25Okapi] = {}
         self._chunks_by_scope: dict[str, list[_DocChunk]] = {}
         self._dense_by_scope: dict[str, np.ndarray] = {}
-        self._tfidf_by_scope: dict[str, tuple[TfidfVectorizer, Any]] = {}
+        self._tfidf_by_scope: dict[str, _PureTfidfIndex] = {}
         self._scope_neural: dict[str, bool] = {}
+        self._query_cache: dict[tuple[str, str, int], list[RagCitation]] = {}
         self.neural_enabled: bool = False
 
         if preload_sops and settings.sops_dir.exists():
             self._preload_bundled_sops(settings.sops_dir)
 
     def fork_for_session(self) -> HybridRagEngine:
-        """Create a lightweight session-isolated copy sharing immutable bundled chunks/indices."""
+        """Create a lightweight zero-copy session-isolated fork sharing immutable bundled indices."""
         with self._lock:
             clone = HybridRagEngine(preload_sops=False, force_mode=self._force_mode)
             clone._chunks = list(self._chunks)
@@ -171,6 +259,8 @@ class HybridRagEngine:
         if not raw_bytes:
             raise ValueError("Uploaded PDF file is empty.")
         try:
+            from pypdf import PdfReader
+
             reader = PdfReader(io.BytesIO(raw_bytes))
             entries: list[tuple[int, str, str]] = []
             for idx, page in enumerate(reader.pages, start=1):
@@ -226,6 +316,7 @@ class HybridRagEngine:
                         page_number=max(1, page_num),
                         text=chunk_str,
                         tokens=tokens,
+                        token_set=frozenset(tokens),
                     )
                 )
 
@@ -233,6 +324,7 @@ class HybridRagEngine:
             self._chunks = [c for c in self._chunks if not (c.factory_id == factory_id and c.doc_name == filename)]
             self._chunks.extend(new_chunks)
             self._rebuild_scope_locked(factory_id)
+            self._query_cache.clear()
         return len(new_chunks)
 
     def remove_factory(self, factory_id: str) -> None:
@@ -240,6 +332,7 @@ class HybridRagEngine:
         with self._lock:
             self._chunks = [c for c in self._chunks if c.factory_id != factory_id]
             self._rebuild_scope_locked(factory_id)
+            self._query_cache.clear()
 
     def _rebuild_scope_locked(self, factory_id: str) -> None:
         scoped = [c for c in self._chunks if c.factory_id == factory_id]
@@ -263,17 +356,11 @@ class HybridRagEngine:
         else:
             self._scope_neural[factory_id] = False
             self._dense_by_scope.pop(factory_id, None)
-            try:
-                vec = TfidfVectorizer(ngram_range=(1, 2), stop_words="english")
-                mat = vec.fit_transform(texts)
-                self._tfidf_by_scope[factory_id] = (vec, mat)
-            except ValueError:
-                try:
-                    vec = TfidfVectorizer(token_pattern=r"(?u)\b\w+\b")
-                    mat = vec.fit_transform(texts)
-                    self._tfidf_by_scope[factory_id] = (vec, mat)
-                except ValueError:
-                    self._tfidf_by_scope.pop(factory_id, None)
+            tfidf_idx = _build_pure_tfidf(scoped)
+            if tfidf_idx is not None:
+                self._tfidf_by_scope[factory_id] = tfidf_idx
+            else:
+                self._tfidf_by_scope.pop(factory_id, None)
         self.neural_enabled = any(self._scope_neural.values())
 
     def query(self, factory_id: str, query_text: str, top_k: int = 3) -> list[RagCitation]:
@@ -281,14 +368,18 @@ class HybridRagEngine:
         if top_k <= 0 or not query_text.strip():
             return []
 
+        cache_key = (factory_id, query_text.strip().lower(), top_k)
         with self._lock:
+            cached = self._query_cache.get(cache_key)
+            if cached is not None:
+                return list(cached)
             scoped = list(self._chunks_by_scope.get(factory_id, []))
             if not scoped:
                 return []
             bm25 = self._bm25_by_scope[factory_id]
             neural = self._scope_neural.get(factory_id, False) and factory_id in self._dense_by_scope
             dense_vecs = self._dense_by_scope.get(factory_id)
-            tfidf_pair = self._tfidf_by_scope.get(factory_id)
+            tfidf_idx = self._tfidf_by_scope.get(factory_id)
 
         q_tokens = _tokenize(query_text)
         bm25_scores = bm25.get_scores(q_tokens) if q_tokens else np.zeros(len(scoped))
@@ -298,10 +389,8 @@ class HybridRagEngine:
             q_vec = _NeuralBackend.embed([query_text])[0]
             norms = np.linalg.norm(dense_vecs, axis=1) * max(float(np.linalg.norm(q_vec)), 1e-8)
             dense_scores = (dense_vecs @ q_vec) / np.maximum(norms, 1e-8)
-        elif tfidf_pair is not None:
-            vec, mat = tfidf_pair
-            q_mat = vec.transform([query_text])
-            dense_scores = cosine_similarity(mat, q_mat).ravel()
+        elif tfidf_idx is not None:
+            dense_scores = _score_pure_tfidf(tfidf_idx, query_text)
         else:
             dense_scores = np.zeros(len(scoped))
         dense_order = np.argsort(-dense_scores)
@@ -325,7 +414,7 @@ class HybridRagEngine:
             q_set = set(q_tokens)
             rerank_scores = []
             for idx in positive_indices:
-                overlap = len(q_set & set(scoped[idx].tokens)) / max(len(q_set), 1)
+                overlap = len(q_set & scoped[idx].token_set) / max(len(q_set), 1)
                 rerank_scores.append(float(rrf_scores[idx] * 10.0 + 0.5 * overlap))
 
         ranked_cands = sorted(
@@ -347,6 +436,10 @@ class HybridRagEngine:
                     excerpt=excerpt,
                 )
             )
+        with self._lock:
+            if len(self._query_cache) >= 256:
+                self._query_cache.clear()
+            self._query_cache[cache_key] = list(citations)
         return citations
 
     def query_plant_graph(

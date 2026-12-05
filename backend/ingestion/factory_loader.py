@@ -138,9 +138,21 @@ def _apply_yield_auto_detect(manifest: FactoryManifest) -> None:
                 break
 
 
+_SAFE_ID_RE = re.compile(r"\A[a-zA-Z0-9_-]+\Z")
+_BUNDLED_CACHE_LOCK = threading.Lock()
+_BUNDLED_CACHE: dict[tuple[str, str], tuple[FactoryManifest, pd.DataFrame, str, dict[str, Any] | None]] = {}
+_BUNDLED_LIST_CACHE: dict[str, list[dict[str, Any]]] = {}
+
+
 def list_bundled_factories(datasets_dir: Path | None = None) -> list[dict[str, Any]]:
-    """Return metadata summaries for all bundled factories under backend/datasets."""
-    root = datasets_dir or settings.datasets_dir
+    """Return cached metadata summaries for all bundled factories under backend/datasets."""
+    root = (datasets_dir or settings.datasets_dir).resolve()
+    key = str(root)
+    with _BUNDLED_CACHE_LOCK:
+        cached = _BUNDLED_LIST_CACHE.get(key)
+    if cached is not None:
+        return [dict(item) for item in cached]
+
     summaries: list[dict[str, Any]] = []
     for manifest_path in sorted(root.glob("*/factory.json")):
         data = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
@@ -153,12 +165,9 @@ def list_bundled_factories(datasets_dir: Path | None = None) -> list[dict[str, A
                 "target_metric": data["target_metric"],
             }
         )
-    return summaries
-
-
-_SAFE_ID_RE = re.compile(r"\A[a-zA-Z0-9_-]+\Z")
-_BUNDLED_CACHE_LOCK = threading.Lock()
-_BUNDLED_CACHE: dict[tuple[str, str], tuple[FactoryManifest, pd.DataFrame, str, dict[str, Any] | None]] = {}
+    with _BUNDLED_CACHE_LOCK:
+        _BUNDLED_LIST_CACHE[key] = summaries
+    return [dict(item) for item in summaries]
 
 
 def load_bundled_factory(factory_id: str, datasets_dir: Path | None = None) -> LoadedFactory:

@@ -5,14 +5,12 @@ from __future__ import annotations
 import hashlib
 import operator
 import re
+import threading
 import time
 from typing import Annotated, Any, TypedDict
 
 import numpy as np
 import pandas as pd
-from langgraph.cache.memory import InMemoryCache
-from langgraph.graph import END, START, StateGraph
-from langgraph.types import CachePolicy, Send
 
 from backend.causal import (
     LagAlignedInvertibleSCM,
@@ -129,7 +127,9 @@ def _diagnose_factory_node(state: WorkflowState) -> dict[str, Any]:
     }
 
 
-def _fan_out_workers(state: WorkflowState) -> list[Send] | str:
+def _fan_out_workers(state: WorkflowState) -> list[Any] | str:
+    from langgraph.types import Send
+
     manifest: FactoryManifest = state["manifest"]
     scm: LagAlignedInvertibleSCM = state["scm"]
     factual_row: pd.Series = state["factual_row"]
@@ -486,6 +486,10 @@ class _InProcessCacheSerde:
 
 
 def _build_workflow_graph(use_cache: bool = True):
+    from langgraph.cache.memory import InMemoryCache
+    from langgraph.graph import END, START, StateGraph
+    from langgraph.types import CachePolicy
+
     builder = StateGraph(WorkflowState)
     if use_cache:
         builder.add_node(
@@ -513,8 +517,24 @@ def _build_workflow_graph(use_cache: bool = True):
     return builder.compile(cache=InMemoryCache(serde=_InProcessCacheSerde()) if use_cache else None)
 
 
-_COMPILED_WORKFLOW = _build_workflow_graph(use_cache=True)
-_UNCACHED_WORKFLOW = _build_workflow_graph(use_cache=False)
+_WORKFLOW_LOCK = threading.Lock()
+_COMPILED_WORKFLOW: Any = None
+_UNCACHED_WORKFLOW: Any = None
+
+
+def _get_workflow(bypass_cache: bool = False) -> Any:
+    global _COMPILED_WORKFLOW, _UNCACHED_WORKFLOW
+    if bypass_cache:
+        if _UNCACHED_WORKFLOW is None:
+            with _WORKFLOW_LOCK:
+                if _UNCACHED_WORKFLOW is None:
+                    _UNCACHED_WORKFLOW = _build_workflow_graph(use_cache=False)
+        return _UNCACHED_WORKFLOW
+    if _COMPILED_WORKFLOW is None:
+        with _WORKFLOW_LOCK:
+            if _COMPILED_WORKFLOW is None:
+                _COMPILED_WORKFLOW = _build_workflow_graph(use_cache=True)
+    return _COMPILED_WORKFLOW
 
 
 def _compute_row_fingerprint(
@@ -555,7 +575,7 @@ def run_factory_analysis(
     eff_win = window_size if window_size is not None else len(window_df)
     row_fp = _compute_row_fingerprint(window_df, row, manifest, exogenous_offsets=exogenous_offsets)
     fp = f"{data_fingerprint}:{row_fp}" if data_fingerprint else row_fp
-    graph = _UNCACHED_WORKFLOW if bypass_cache else _COMPILED_WORKFLOW
+    graph = _get_workflow(bypass_cache=bypass_cache)
     result = graph.invoke(
         {
             "session_id": session_id,

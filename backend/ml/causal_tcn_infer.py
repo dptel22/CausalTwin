@@ -5,10 +5,9 @@ from __future__ import annotations
 import logging
 import threading
 from pathlib import Path
-from typing import Sequence
+from typing import Any, Sequence
 
 import numpy as np
-import onnxruntime as ort
 import pandas as pd
 
 from backend.ingestion.factory_loader import compute_robust_baseline
@@ -21,11 +20,11 @@ MIN_CHANNELS_FOR_TCN = 2
 DEFAULT_ONNX_PATH = Path(__file__).resolve().parent / "causal_tcn.onnx"
 
 _SESSION_LOCK = threading.Lock()
-_SESSION_CACHE: dict[tuple[str, int], tuple[ort.InferenceSession, str]] = {}
-_DEFAULT_SESSION_CACHE: dict[str, tuple[ort.InferenceSession, str]] = {}
+_SESSION_CACHE: dict[tuple[str, int], tuple[Any, str]] = {}
+_DEFAULT_SESSION_CACHE: dict[str, tuple[Any, str]] = {}
 
 
-def _get_session_cached(model_path: Path) -> tuple[ort.InferenceSession, str]:
+def _get_session_cached(model_path: Path) -> tuple[Any, str]:
     key = str(model_path)
     with _SESSION_LOCK:
         hit = _DEFAULT_SESSION_CACHE.get(key)
@@ -123,7 +122,9 @@ def build_tcn_windows(
     return np.ascontiguousarray(np.stack([win_z, win_dz], axis=2), dtype=np.float32)
 
 
-def _get_session(model_path: Path) -> tuple[ort.InferenceSession, str]:
+def _get_session(model_path: Path) -> tuple[Any, str]:
+    import onnxruntime as ort
+
     resolved = model_path.resolve()
     mtime_ns = resolved.stat().st_mtime_ns
     key = (str(resolved), mtime_ns)

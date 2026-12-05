@@ -11,9 +11,10 @@ import os
 import re
 import threading
 import uuid
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pandas as pd
@@ -21,6 +22,7 @@ import psutil
 from cachetools import TTLCache
 from fastapi import FastAPI, File, Form, Header, HTTPException, Query, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
@@ -42,7 +44,6 @@ from backend.export import build_work_order
 from backend.ingestion import (
     CsvLimitExceededError,
     CsvValidationError,
-    LiveEnterpriseSimulator,
     LiveFactoryReplayer,
     LoadedFactory,
     get_factory_template,
@@ -53,6 +54,9 @@ from backend.ingestion import (
     load_bundled_factory,
     validate_enterprise_links,
 )
+
+if TYPE_CHECKING:
+    from backend.ingestion.live_signal import LiveEnterpriseSimulator
 from backend.llm import answer_copilot_query, import_pid_factory
 from backend.causal.recourse_optimizer import check_safety_violations, compute_cbf_margins
 from backend.models.schemas import (
@@ -111,20 +115,67 @@ _SAFE_ID_RE = re.compile(r"\A[a-zA-Z0-9_-]+\Z")
 
 @dataclass
 class SessionContext:
-    """Isolated per-judge state storing loaded factories, replayers, SCMs, reports, and isolated RAG."""
+    """Isolated per-judge state storing loaded factories, replayers, SCMs, reports, and lazy isolated RAG."""
 
     session_id: str
     lock: threading.RLock = field(default_factory=threading.RLock)
     factories: dict[str, LoadedFactory] = field(default_factory=dict)
     enterprises: dict[str, EnterpriseManifest] = field(default_factory=dict)
-    live_simulators: dict[str, LiveEnterpriseSimulator] = field(default_factory=dict)
+    live_simulators: dict[str, Any] = field(default_factory=dict)
     replayers: dict[str, LiveFactoryReplayer] = field(default_factory=dict)
     scms: dict[tuple[str, int, int], LagAlignedInvertibleSCM] = field(default_factory=dict)
     reports: dict[tuple[str, int, int], FactoryAnalysisReport] = field(default_factory=dict)
     data_fingerprints: dict[str, str] = field(default_factory=dict)
     token_totals: SessionTokenTotals = field(default_factory=SessionTokenTotals)
     stress_test_lock: threading.Lock = field(default_factory=threading.Lock)
-    rag_engine: HybridRagEngine = field(default_factory=lambda: get_rag_engine().fork_for_session())
+    _rag_engine: HybridRagEngine | None = field(default=None, repr=False)
+
+    @property
+    def rag_engine(self) -> HybridRagEngine:
+        if self._rag_engine is None:
+            with self.lock:
+                if self._rag_engine is None:
+                    self._rag_engine = get_rag_engine().fork_for_session()
+        return self._rag_engine
+
+    @rag_engine.setter
+    def rag_engine(self, value: HybridRagEngine) -> None:
+        self._rag_engine = value
+
+
+class _SseSafeGZipMiddleware:
+    """Apply GZip compression to JSON/static responses while strictly bypassing SSE streams (zero buffering)."""
+
+    def __init__(self, app_asgi: Any, minimum_size: int = 1024) -> None:
+        self._app = app_asgi
+        self._gzip = GZipMiddleware(app_asgi, minimum_size=minimum_size)
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope.get("type") != "http":
+            await self._app(scope, receive, send)
+            return
+        req_path = str(scope.get("path", ""))
+        accept_hdr = ""
+        for k, v in scope.get("headers") or []:
+            if k.lower() == b"accept":
+                accept_hdr = v.decode("latin-1", errors="ignore").lower()
+                break
+        if (
+            "text/event-stream" in accept_hdr
+            or req_path.startswith("/api/stream/")
+            or req_path.endswith("/stream")
+            or req_path.endswith("/live-monitor")
+        ):
+            await self._app(scope, receive, send)
+            return
+        await self._gzip(scope, receive, send)
+
+
+@asynccontextmanager
+async def _app_lifespan(_app: FastAPI):
+    port = os.environ.get("PORT", "8000")
+    logger.info("CausalTwin FastAPI ready — open http://localhost:%s (do not use 0.0.0.0 in Windows browsers)", port)
+    yield
 
 
 _STORE_LOCK = threading.Lock()
@@ -137,11 +188,13 @@ app = FastAPI(
     title=settings.app_name,
     version=settings.app_version,
     description="CausalTwin (SNH-AI-01) Backend: Causal Discovery, Lag-Aligned SCM, SLSQP Recourse & Parallel Agent Dispatch",
+    lifespan=_app_lifespan,
 )
 
+app.add_middleware(_SseSafeGZipMiddleware, minimum_size=1024)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=settings.cors_origins,
+    allow_origins=settings.resolved_cors_origins(),
     allow_credentials=False,
     allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
     allow_headers=["Content-Type", "X-Session-ID"],
@@ -1011,6 +1064,61 @@ async def stream_enterprise_ticks(
     )
 
 
+@app.get("/api/enterprises/{enterprise_id}/bootstrap")
+async def bootstrap_enterprise(
+    enterprise_id: str,
+    response: Response,
+    mode: str = Query(default="live"),
+    x_session_id: str | None = Header(default=None, alias="X-Session-ID"),
+) -> dict[str, Any]:
+    """Single-round-trip workspace bootstrap returning enterprise, manifests, summaries, initial tick, and diagnosis."""
+    sid, ctx = _get_or_create_session(x_session_id, response)
+    ent = _ensure_enterprise_loaded(ctx, enterprise_id)
+    bundled_ids = {f["factory_id"] for f in list_bundled_factories()}
+    manifests: dict[str, Any] = {}
+    summaries: dict[str, Any] = {}
+    for fid in ent.factory_ids:
+        loaded, _ = _ensure_factory_loaded(ctx, fid)
+        man = loaded.manifest
+        manifests[fid] = man.model_dump()
+        summaries[fid] = EnterpriseFactorySummary(
+            factory_id=fid,
+            factory_name=man.factory_name,
+            role=ent.factory_roles.get(fid, ""),
+            description=man.description,
+            asset_count=len(man.assets),
+            target_metric=man.target_metric,
+            is_custom=fid not in bundled_ids,
+        ).model_dump()
+
+    if mode == "live":
+        sim = await asyncio.to_thread(_ensure_live_simulator, ctx, enterprise_id)
+        initial_live = await asyncio.to_thread(sim.clear_chaos)
+        report = await analyze_enterprise(
+            enterprise_id,
+            EnterpriseAnalyzeRequest(mode="live", tick_index=initial_live.live_tick),
+            response,
+            x_session_id=sid,
+        )
+        return {
+            "session_id": sid,
+            "enterprise": ent.model_dump(),
+            "manifests": manifests,
+            "factory_summaries": summaries,
+            "live_tick": initial_live.model_dump(),
+            "enterprise_report": report.model_dump(),
+        }
+
+    return {
+        "session_id": sid,
+        "enterprise": ent.model_dump(),
+        "manifests": manifests,
+        "factory_summaries": summaries,
+        "live_tick": None,
+        "enterprise_report": None,
+    }
+
+
 @app.post("/api/enterprises/{enterprise_id}/analyze", response_model=EnterpriseAnalysisReport)
 async def analyze_enterprise(
     enterprise_id: str,
@@ -1198,11 +1306,13 @@ def attach_system_to_enterprise(
 # ---------------------------------------------------------------------------
 
 
-def _ensure_live_simulator(ctx: SessionContext, enterprise_id: str) -> LiveEnterpriseSimulator:
+def _ensure_live_simulator(ctx: SessionContext, enterprise_id: str) -> Any:
     ent = _ensure_enterprise_loaded(ctx, enterprise_id)
     with ctx.lock:
         sim = ctx.live_simulators.get(enterprise_id)
         if sim is None:
+            from backend.ingestion.live_signal import LiveEnterpriseSimulator
+
             loaded_map = {fid: _ensure_factory_loaded(ctx, fid)[0] for fid in ent.factory_ids}
             sim = LiveEnterpriseSimulator(ent, loaded_map)
             ctx.live_simulators[enterprise_id] = sim
