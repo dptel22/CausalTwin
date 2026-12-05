@@ -1,4 +1,4 @@
-# CausalTwin (`SNH-AI-01`) — Inbuilt Production AI Engineering Evaluation Specification
+# Rootline — CausalTwin (`SNH-AI-01`) — Inbuilt Production AI Engineering Evaluation Specification
 
 CausalTwin treats **evaluation as first-class runtime and CI infrastructure**. Verified claims in the SNH'26 submission deck are emitted by automated scripts (`scripts/run_eval_harness.py`, `scripts/train_causal_tcn.py`, `scripts/eval_finetuned_copilot.py`, `scripts/eval_live_meta_api.py`). `scripts/run_eval_harness.py --write-artifact --include-neural` exports **`artifacts/eval_scorecard.json`**, and `backend/main.py` serves **`GET /api/eval/summary`** so `/about` renders live telemetry inside the product UI.
 

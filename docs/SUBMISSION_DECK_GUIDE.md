@@ -1,6 +1,6 @@
-# CausalTwin (`SNH-AI-01`) — Official SNH'26 Presentation Deck, Live Demo Script & AI Track Checklist Guide
+# Rootline — CausalTwin (`SNH-AI-01`) — Official SNH'26 Presentation Deck, Live Demo Script & AI Track Checklist Guide
 
-This document maps our **complete, verified v6.1 CausalTwin platform** onto the official **SpectoV National Hackathon 2026 (`SNH'26`) PPT Format**, **3-Minute Judge Live Demo Script**, and **10-Item AI Track Checklist**.
+This document maps our **complete, verified v6.2 Rootline (CausalTwin) platform** onto the official **SpectoV National Hackathon 2026 (`SNH'26`) PPT Format**, **3-Minute Judge Live Demo Script**, and **10-Item AI Track Checklist**.
 
 > **Verification & Honesty Rule:** Every single metric below is directly observed from verified runs of `npm run verify:live` (`7/7` gates), `npm run test` (`14/14` Node tests), `vitest` (`36/36` frontend tests), `pytest -v` (`45/45` Python tests), `scripts/run_v6_eval_harness.ts`, `scripts/train_causal_tcn.py`, `scripts/eval_finetuned_copilot.py`, `scripts/eval_live_meta_api.py`, and live Meta Cloud HTTP probes. Zero metrics are estimated or fabricated.
 
@@ -11,8 +11,8 @@ This document maps our **complete, verified v6.1 CausalTwin platform** onto the 
 ### Slide 01 — Title & Project Identity
 - **Track Name:** `AI Track`
 - **Project ID:** `SNH-AI-01`
-- **Project Title:** `CausalTwin — Active Causal Root-Cause Discovery, Zero-Leakage Digital Twin & Counterfactual Recourse Engine`
-- **One-Line Hook:** *When ten factory sensors alarm together, correlation ML blames the loudest symptom (`~0%` recovery). CausalTwin finds the true upstream root cause, proves the safe multi-lever fix mathematically, and lets operators ask a firewalled multi-turn AI Copilot what to do next in plain English.*
+- **Project Title:** `Rootline — CausalTwin: AI That Discovers Why a System Is Failing`
+- **One-Line Hook:** *When ten factory sensors alarm together, correlation ML blames the loudest symptom (`~0%` recovery). Rootline (CausalTwin) finds the true upstream root cause, proves the safe multi-lever fix mathematically, and lets operators ask a firewalled multi-turn AI Copilot what to do next in plain English.*
 
 ---
 
@@ -30,7 +30,7 @@ This document maps our **complete, verified v6.1 CausalTwin platform** onto the 
 - **Architecture Visual:** Include the Mermaid GitDiagram from [README.md](../README.md) and the Multi-Turn Firewall Sequence Diagram from [ARCHITECTURE.md](ARCHITECTURE.md).
 - **4 Core Innovations Built End-to-End:**
   1. **Peer-Reviewed Causal Math Core:**
-     - **Lag-Conditioned PCMCI + Bartlett $N_{\text{eff}}$ Significance:** Conditions candidate parent edges on autoregressive lags and adjusts Fisher-$z$ p-values for serial autocorrelation (Pyper & Peterman, 1998), eliminating false edges between independent AR(1) loops.
+     - **Lag-Conditioned PCMCI + Bartlett $N_{\text{eff}}$ Significance:** Conditions candidate parent edges on autoregressive lags and adjusts Fisher-z p-values for serial autocorrelation (Pyper & Peterman, 1998), eliminating false edges between independent AR(1) loops.
      - **Budhathoki et al. (ICML 2022) Exact $O(|V|)$ Exogenous-Noise Shapley Attribution:** Abducts structural noise residuals $u_i$ and neutralizes $u_i \to 0$ in logit space—assigning `>= 90%` attribution to the true upstream root and `0%` to passive mediators or symptom traps.
      - **Coupled-Lever Exact-Jacobian Projected LM / SLSQP + DT-CBF Safety Barriers:** Computes coupled multi-actuator adjustments inside two-sided shifted Discrete-Time Control Barrier Functions with exact client-server safety parity (`<= 4e-07` `<2 KB` `ScmSnapshot`, `<0.2 ms` browser sliders).
   2. **Zero-Leakage Realistic Live Physics + Real External Sensor Push:**

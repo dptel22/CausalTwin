@@ -1,6 +1,6 @@
-# CausalTwin Build & Release Ledger (SNH'26 — `M0–M6`, `v3.2–v6.1`)
+# Rootline — CausalTwin (`SNH-AI-01`) Build & Release Ledger (`M0–M6`, `v3.2–v6.2`)
 
-All engineering milestones, verification gates, and adversarial audit fixes for **CausalTwin (`SNH-AI-01`)** are complete and verified end-to-end (`7/7` automated gates via `npm run verify:live`, `14/14` Node server tests, `36/36` frontend Vitest tests, `45/45` Python pytest, and live Meta Cloud multi-turn & security checks).
+All engineering milestones, verification gates, and adversarial audit fixes for **Rootline — CausalTwin (`SNH-AI-01`)** are complete and verified end-to-end (`7/7` automated gates via `npm run verify:live`, `14/14` Node server tests, `36/36` frontend Vitest tests, `45/45` Python pytest, and live Meta Cloud multi-turn & security checks).
 
 ---
 

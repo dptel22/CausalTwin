@@ -1,6 +1,6 @@
-# CausalTwin Architecture, Zero-Leakage Physics & Human-First Control Room Specification
+# Rootline — CausalTwin (`SNH-AI-01`) Architecture, Zero-Leakage Physics & Human-First Control Room Specification
 
-This document describes the complete **CausalTwin (`v6.1`)** architecture spanning the **peer-reviewed causal core**, **zero-leakage live plant physics simulator & external SCADA ingestion**, **multi-turn firewalled Meta Cloud Assistant**, and **Hallmark `Rim: night` B2B Industrial Control Room (`frontend/`)**.
+This document describes the complete **Rootline (`SNH-AI-01` CausalTwin, `v6.2`)** architecture spanning the **peer-reviewed causal core**, **zero-leakage live plant physics simulator & external SCADA ingestion**, **multi-turn firewalled Meta Cloud Assistant**, and **Hallmark `Rim: night` B2B Industrial Control Room (`frontend/`)**.
 
 ---
 
@@ -63,7 +63,7 @@ sequenceDiagram
 ### 3.1 Peer-Reviewed Causal Math Core (`server/causalEngine.ts` & `backend/causal/`)
 - **Lag-Conditioned PCMCI Discovery + Bartlett $N_{\text{eff}}$ Significance:**
   - Tests candidate parent links $(X_{t-\tau} \to Y_t)$ for $\tau \in \{0, 1, 2\}$ by computing partial correlation conditioned on $Y_{t-1}$ and $X_{t-1}$ rather than raw marginal Pearson correlation.
-  - Computes two-sided Fisher-$z$ p-values using Pyper & Peterman (1998) effective sample size $N_{\text{eff}} = \text{clip}\!\left(N \cdot \frac{1 - r_x r_y}{1 + r_x r_y},\, 4,\, N\right)$ to prevent false-positive edges between independent autocorrelated AR(1) loops.
+  - Computes two-sided Fisher-z p-values using Pyper & Peterman (1998) effective sample size $N_{\text{eff}} = \text{clip}\!\left(N \cdot \frac{1 - r_x r_y}{1 + r_x r_y},\, 4,\, N\right)$ to prevent false-positive edges between independent autocorrelated AR(1) loops.
   - Exposes `inferDataDrivenPipes()` so uploaded unlabeled CSVs infer directed physical topology from lag-conditioned data instead of naively chaining adjacent CSV columns.
 - **Budhathoki et al. (ICML 2022) Exact $O(|V|)$ Exogenous-Noise Shapley Attribution:**
   - Fits standardized lag-aligned Ridge (and logistic target) structural equations with equilibrium damping $\gamma_j$ and tracks per-node structural residual standard deviations (`residualStds`).

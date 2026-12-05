@@ -1,15 +1,15 @@
-# CausalTwin (`SNH-AI-01`) — Active Causal Root-Cause, Zero-Leakage Digital Twin & Counterfactual Recourse Engine
+# Rootline — CausalTwin (`SNH-AI-01`): AI That Discovers Why a System Is Failing
 
-**CausalTwin** discovers *why* interconnected industrial systems fail rather than only predicting *that* they will fail. When ten sensors alarm together during a cascading upset, correlation-based machine learning blames whichever downstream gauge moves most strongly—delivering `~0%` real recovery.
+**Rootline** *(built for `SNH-AI-01` — CausalTwin)* is an active Causal Digital Twin and counterfactual recourse platform that discovers *why* interconnected industrial systems fail rather than only predicting *that* they will fail. When ten sensors alarm together during a cascading upset, correlation-based machine learning blames whichever downstream gauge moves most strongly—delivering `~0%` real recovery.
 
-CausalTwin isolates true upstream drivers from passive downstream alarms using **lag-conditioned PCMCI causal discovery** with **Bartlett autocorrelation-adjusted $N_{\text{eff}}$ significance tests**, attributes root causes via **Budhathoki et al. (ICML 2022) exact $O(|V|)$ exogenous-noise Shapley attribution** (zero mediator double-counting), computes **coupled-lever DT-CBF safety-certified multi-lever interventions** via projected Levenberg-Marquardt / SciPy SLSQP, exports a `<2 KB` **Structural Causal Model (`ScmSnapshot`)** for `<0.2 ms` browser What-If sliders (`<= 4e-07` parity), and pairs a **Zero-Leakage Live Plant Physics Simulator + External SCADA Push** with a **Human-First Multi-Turn Meta Cloud Assistant** governed by a **Deterministic Pre-LLM Safety Firewall**.
+Rootline isolates true upstream drivers from passive downstream alarms using **lag-conditioned PCMCI causal discovery** with **Bartlett autocorrelation-adjusted $N_{\text{eff}}$ significance tests**, attributes root causes via **Budhathoki et al. (ICML 2022) exact $O(|V|)$ exogenous-noise Shapley attribution** (zero mediator double-counting), computes **coupled-lever DT-CBF safety-certified multi-lever interventions** via projected Levenberg-Marquardt / SciPy SLSQP, exports a `<2 KB` **Structural Causal Model (`ScmSnapshot`)** for `<0.2 ms` browser What-If sliders (`<= 4e-07` parity), and pairs a **Zero-Leakage Live Plant Physics Simulator + External SCADA Push** with a **Human-First Multi-Turn Meta Cloud Assistant** governed by a **Deterministic Pre-LLM Safety Firewall**.
 
 ---
 
 ## Core Innovations At a Glance
 
 1. **Peer-Reviewed Causal Math (Not Correlation Heuristics):**
-   - **PCMCI + Bartlett $N_{\text{eff}}$ Discovery:** Conditions candidate parent edges on autoregressive lags and adjusts Fisher-$z$ p-values for serial autocorrelation (Pyper & Peterman, 1998) so independent AR(1) loops never trigger spurious edges.
+   - **PCMCI + Bartlett $N_{\text{eff}}$ Discovery:** Conditions candidate parent edges on autoregressive lags and adjusts Fisher-z p-values for serial autocorrelation (Pyper & Peterman, 1998) so independent AR(1) loops never trigger spurious edges.
    - **Exact $O(|V|)$ Exogenous-Noise Shapley Attribution (Budhathoki et al., ICML 2022):** Abducts structural noise residuals $u_i$ and neutralizes each $u_i \to 0$ in logit space—assigning `>= 90%` credit to the true upstream root and `0%` to passive mediators or symptom traps.
    - **Coupled-Lever Exact-Jacobian DT-CBF Recourse:** Solves coupled multi-actuator adjustments with two-sided shifted Discrete-Time Control Barrier Function (`DT-CBF`) safety margins and unified client/server safety violation checks across both `[min, max]` and `[danger_below, danger_above]`.
 2. **Zero-Leakage Live Plant Physics & Honest Telemetry Transparency:**

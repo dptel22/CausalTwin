@@ -1,4 +1,4 @@
-# CausalTwin FastAPI & Client Mirror Reference
+# Rootline — CausalTwin (`SNH-AI-01`) FastAPI & Client Mirror Reference
 
 Base URL (local development): `http://127.0.0.1:8000`
 Interactive Swagger UI: `http://127.0.0.1:8000/docs`
