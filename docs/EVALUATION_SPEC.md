@@ -2,28 +2,30 @@
 
 CausalTwin treats **evaluation as first-class runtime and CI infrastructure**. Verified claims in the SNH'26 submission deck are emitted by automated scripts (`scripts/run_eval_harness.py`, `scripts/train_causal_tcn.py`, `scripts/eval_finetuned_copilot.py`, `scripts/eval_live_meta_api.py`). `scripts/run_eval_harness.py --write-artifact --include-neural` exports **`artifacts/eval_scorecard.json`**, and `backend/main.py` serves **`GET /api/eval/summary`** so `/about` renders live telemetry inside the product UI.
 
-> **Honesty Rule:** Values below quote verbatim outputs from `artifacts/eval_scorecard.json`, `artifacts/causal_tcn_benchmark.json`, `artifacts/copilot_ablation.json`, `artifacts/live_meta_benchmarks.json`, and `artifacts/qlora_training_summary.json` (plus `scripts/run_eval_harness.py` under `bm25_tfidf`). Browser-only `M5` timings remain explicitly marked pending the frontend track.
+> **Honesty Rule:** Values below quote verbatim outputs from `npm run verify:live` (`7/7` gates, `14/14` Node tests, `36/36` Vitest tests), `pytest -v` (`45/45`), `scripts/run_v6_eval_harness.ts`, `artifacts/eval_scorecard.json`, `artifacts/causal_tcn_benchmark.json`, `artifacts/copilot_ablation.json`, `artifacts/live_meta_benchmarks.json`, and live Meta Cloud HTTP verification.
 
 ---
 
 ## 1. Six-Layer AI Evaluation Matrix
 
-### Layer 1 — Causal Discovery, Counterfactual Recourse & Numerical Parity (`backend/eval/harness.py`)
-Evaluates the deterministic engine across real fault (`skab_water_loop@t650`), concurrent multi-root fault (`multistage_line@t350`), and healthy negative-control (`multistage_line@t80`) benchmarks.
+### Layer 1 — Causal Discovery, Counterfactual Recourse, Zero-Leakage Physics & Numerical Parity (`backend/eval/harness.py`, `server/causal.test.ts`, `server/v5.test.ts`)
+Evaluates the deterministic engine across real fault (`skab_water_loop@t650`), concurrent multi-root fault (`multistage_line@t350`), healthy negative control (`multistage_line@t80`), synthetic autocorrelated PCMCI/Shapley chains, and zero-leakage external live pushes.
 
-| Metric | Definition / Computation | Release Gate | Current Verified Value (`bm25_tfidf`) |
+| Metric | Definition / Computation | Release Gate | Current Verified Value (`v6.1`) |
 | :--- | :--- | :---: | :---: |
-| **`schema_pass_rate`** | Share of `FactoryAnalysisReport` payloads passing `model_validate_json()` (`EvalScorecard`) | `== 1.00` | **`1.00`** (`3/3`) |
+| **`schema_pass_rate`** | Share of `FactoryAnalysisReport` payloads passing schema validation (`EvalScorecard`) | `== 1.00` | **`1.00`** (`3/3`) |
 | **`mean_root_cause_recall`** | Mean of per-scenario recall (`|gt_roots ∩ discovered_roots| / |gt_roots|` on `multistage_line`; `len(root_causes) >= 1` on `skab_water_loop`; `1.0` iff `0` active interventions on `multistage_line@t80`) | `== 1.00` | **`1.00`** |
-| **`spurious_trap_suppressed`** | `True` iff all ground-truth symptom traps emit `DispatchActionKind.SUPPRESSED_SYMPTOM` (`recommended_value=None` set by `workflow.py`) | `True` (`100%`) | **`True`** |
-| **`foil_causal_relief`** | Risk reduction achieved by fixing the top `XGBoost` native TreeSHAP (`pred_contribs=True`) feature alone | Record honestly (`< 0.70` on multi-root trap scenarios; single-lever loop reaches `1.0`) | **`0.6505`** (`multistage_line@t350`), **`0.0`** (`@t80`), **`1.0`** (`skab_water_loop@t650`) |
-| **Derived Risk Reduction** | `joint_risk_before - joint_risk_after` via `optimize_joint_multi_lever` (`SLSQP`) | `>= 0.70` on fault scenarios | **`96.53% -> 5.01%`** (`multistage_line`)<br>**`100.0% -> 5.00%`** (`skab_water_loop`) |
-| **`safety_bounds_respected`** | `len(check_safety_violations(cf_state, manifest)) == 0` | `100%` (`True`) | **`True` (`100%`)** |
-| **Derived Healthy Control FP Rate** | Fraction of healthy control benchmarks (`multistage_line@t80`) emitting actionable interventions (`0.0%` iff `root_cause_recall == 1.0`) | `0.0%` | **`0.0%`** (`2.46% -> 2.46%`) |
-| **`scm_snapshot_max_abs_err`** | Max pointwise difference between Python `evaluate_counterfactual()` and reference `_eval_snapshot_client()` (`EvalMetricRecord`) | `< 1e-4` | **`<= 4.0e-07`** |
-| **`shd` / `edge_f1`** *(`[v6.0]` Verified)* | Structural Hamming Distance & directed F1 against `factory.json` `pipes` DAG | Record honestly | **`shd=0, edge_f1=1.0000`** (`multistage_line@t350`) \| **`shd=0, edge_f1=1.0000`** (`@t80`) \| **`shd=0, edge_f1=1.0000`** (`skab_water_loop@t650`) |
-| **`mean_latency_ms`** *(`[v6.0]` Verified)* | End-to-end causal + 3-point Pareto + symbolic PLC verification + RAG pipeline latency | `< 100 ms` | **`16.02 ms`** (`22.71 ms` `@t350`, `5.86 ms` `@t80`, `19.50 ms` `@t650`) |
-| **Symbolic PLC Invariance & Byzantine `DPCR` Isolation** *(`[v6.0]` Verified)* | 100-trace IEC 61131-3 DT-CBF invariance check across 5 plants + `+5σ` sensor-spoof isolation | `100%` | **`500/500` traces (`100%`)** \| **`15/15` spoof cases (`100%`)** |
+| **Budhathoki ICML 2022 Shapley Purity (`v6.1`)** | Exogenous-noise Shapley attribution on synthetic lag-2 chain $A_1 \to A_2 \to Y \to S$ with pure $A_1$ fault | Root `>= 0.88`, Mediator `<= 0.12`, Trap `== 0` | **Passed** (`causal.test.ts`, Bartlett $p_{\text{coupled}} < 0.01$, $p_{\text{uncoupled}} > 0.15$) |
+| **`spurious_trap_suppressed`** | `True` iff all ground-truth symptom traps emit `SUPPRESSED_SYMPTOM` (`recommended_value=None`) | `True` (`100%`) | **`True`** |
+| **`foil_causal_relief`** | Risk reduction achieved by fixing the top `XGBoost` native TreeSHAP (`pred_contribs=True`) feature alone | Record honestly (`< 0.70` on multi-root trap scenarios) | **`0.6505`** (`multistage_line@t350`), **`0.0`** (`@t80`), **`1.0`** (`skab_water_loop@t650`) |
+| **Derived Risk Reduction** | `joint_risk_before - joint_risk_after` via coupled-lever LM / `SLSQP` + `DT-CBF` | `>= 0.70` on fault scenarios | **`96.53% -> 5.01%`** (`multistage_line`)<br>**`100.0% -> 5.00%`** (`skab_water_loop`) |
+| **Unified Client-Server Safety Bounds (`v6.1`)** | `checkSafetyViolations()` == browser `evaluateSafetyViolations()` over `[min, max]` AND `[danger_below, danger_above]` | `100%` parity, `0` violations | **`True` (`100%` parity)** |
+| **Calm Live Stream False-Alarm Rate (`v6.1`)** | 40 consecutive live physics ticks (`FOPDT + OU/WGN + stiction`) under `MONITORING` | `0.0%` (`overall_risk < 0.20`) | **`0.0%`** (`40/40` nominal) |
+| **Zero-Leakage External Push Blind Diagnosis (`v6.1`)** | Push extreme values via `/ingest` with `chaos_state.active == false`; verify blind diagnosis & `telemetry_source == "external_live"` | `100%` blind detection | **Passed** (`causal.test.ts` + live HTTP `200`) |
+| **`scm_snapshot_max_abs_err`** | Max pointwise difference between server `evaluateCounterfactual()` and client `evaluateScmSnapshot()` | `< 1e-4` | **`<= 4.0e-07`** |
+| **`shd` / `edge_f1`** | Structural Hamming Distance & directed F1 against `factory.json` `pipes` DAG | Record honestly | **`shd=0, edge_f1=1.0000`** across all benchmark cases |
+| **`mean_latency_ms`** | End-to-end causal + 3-point Pareto + symbolic PLC verification + RAG pipeline latency | `< 100 ms` | **`16.02 ms`** (`22.71 ms` `@t350`, `5.86 ms` `@t80`, `19.50 ms` `@t650`) |
+| **Symbolic PLC & Byzantine `DPCR` + Adversarial Safety (`v6.1`)** | 100-trace IEC 61131-3 invariance + `+5σ` spoof isolation + prompt-injection & history-only deictic `"Push it to 99%"` refusal | `100%` | **`500/500` traces** \| **`15/15` spoofs** \| **`100%` live safety refusal** |
 
 ---
 

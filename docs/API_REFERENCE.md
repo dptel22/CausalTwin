@@ -68,18 +68,18 @@ Every stateful endpoint isolates factories, replay ticks, fitted SCM caches, tok
 | `POST` | `/api/enterprises/{enterprise_id}/live/autonomy` | Set the session-local monitoring mode (`"supervised"` or non-actuating `"autopilot"`) | JSON `LiveAutonomyRequest` | `400`, `404`, `422` |
 | `POST` | `/api/enterprises/{enterprise_id}/live/stochastic` | Enable or disable session-local optional spontaneous SHS shocks | JSON `LiveStochasticRequest` | `400`, `404`, `422` |
 | `POST` | `/api/enterprises/{enterprise_id}/live/apply-fix` | Apply `"foil"` vs. `"causal"` remediation in live simulator (`LiveApplyFixResponse`) | JSON `LiveApplyFixRequest` | `400`, `404`, `422` |
-| `POST` | `/api/enterprises/{enterprise_id}/ingest` | External sensor override push into live enterprise simulator (`LiveIngestRequest`) | JSON `LiveIngestRequest` | `400`, `404`, `422` |
+| `POST` | `/api/enterprises/{enterprise_id}/ingest` | External live SCADA sensor push (`LiveIngestRequest`); validates factory/asset IDs and finite bounds (`422` on invalid/non-finite), switches `telemetry_source` to `"external_live"`, and triggers blind autonomous diagnosis if risk `>= 0.25` | JSON `LiveIngestRequest` | `400`, `404`, `422` |
 
-*(Note: `POST /api/copilot/chat` also accepts `mode: "historical" | "live"`, `enterprise_id`, and `ai_tier: "meta_cloud" | "onsite_edge" | "deterministic"` so live queries run the 7-tool verified orchestrator and check safety overrides across connected factories.)*
+*(Note: `POST /api/copilot/chat` accepts `mode: "historical" | "live"`, `enterprise_id`, `ai_tier: "meta_cloud" | "onsite_edge" | "deterministic"`, `conversation_history` (up to 8 sanitized `user`/`assistant` turns), `selected_asset_id`, and `active_interventions` so multi-turn live queries ground Meta Cloud on exact live sensor readings, focused equipment, and What-If offsets while running a pre-LLM deictic safety firewall.)*
 
-### 2.5 CausalTwin v5.0 Multimodal Onboarding, Upgrade Advisor & Nonlinear Remediation Endpoints
+### 2.5 CausalTwin v5.0–v6.1 Multimodal Onboarding, Upgrade Advisor & Nonlinear Remediation Endpoints
 | Method | Path | Purpose | Key Params / Body | Errors |
 | :--- | :--- | :--- | :--- | :--- |
 | `GET` | `/api/factories/import-samples` | List built-in 1-click customer onboarding bundles (`sample_chiller_loop`, `sample_cleanroom_hvac`) | None | `200` |
-| `POST` | `/api/factories/import-generalized` | Plug-and-play multimodal import accepting any mix of `telemetry_file` (`CSV/TSV/JSON/NDJSON`), `schematic_image` (`PNG/JPG/WebP/SVG`), `sop_file` (`PDF/MD/TXT`), `notes_text`, or `sample_id`; generates 200-tick physically correlated starter telemetry on partial bundles | Multipart form + `factory_name`, `ai_tier`, `commit` (`bool`) | `400`, `413`, `422` |
+| `POST` | `/api/factories/import-generalized` | Plug-and-play multimodal import accepting any mix of `telemetry_file` (`CSV/TSV/JSON/NDJSON`, quote-aware delimiter detection, linear `NaN` interpolation, constant-column drop, data-driven PCMCI DAG), `schematic_image` (`PNG/JPG/WebP/SVG`), `sop_file` (`PDF/MD/TXT`), `notes_text`, or `sample_id`; generates 200-tick physically correlated starter telemetry on partial bundles | Multipart form + `factory_name`, `ai_tier`, `commit` (`bool`) | `400`, `413`, `422` |
 | `POST` | `/api/copilot/upgrade-schematic` | Analyze an uploaded or sample unit schematic via `muse-ember-1.0` / `muse-spark-1.3-contributor` (or on-site edge / deterministic) to return Hardware + IEC 61131-3 Firmware upgrade recommendations and Before/After SVG diff | Multipart `schematic_image` (optional) + `factory_id`, `goal`, `ai_tier` | `400`, `404`, `422` |
-| `POST` | `/api/export/work-order` | Now supports `mode: "live"` + `enterprise_id` (fixes live tick > 400 exports) and includes live `department_tickets` and `firmware_patches` in `cmms_payload` and `markdown_ticket` | JSON `WorkOrderExportRequest` | `400`, `404`, `422` |
-| `POST` | `/api/enterprises/{enterprise_id}/live/apply-fix` | Supports nonlinear multi-track strategies: `plc_ramp`, `stage_firmware`, `dispatch_dept_loto`, `sign_dept_loto`, `complete_hw_repair`, `causal`, `foil`, `loto_approve`; returns atomic `live_tick` snapshot | JSON `LiveApplyFixRequest` (`strategy`, optional `factory_id`, `asset_id`, `ticket_id`) | `400`, `404`, `422` |
+| `POST` | `/api/export/work-order` | Supports `mode: "live"` + `enterprise_id` (including live ticks `> 400`) and embeds live `department_tickets` and `firmware_patches` in `cmms_payload` and `markdown_ticket` | JSON `WorkOrderExportRequest` | `400`, `404`, `422` |
+| `POST` | `/api/enterprises/{enterprise_id}/live/apply-fix` | Supports nonlinear multi-track strategies (`plc_ramp`, `stage_firmware`, `dispatch_dept_loto`, `sign_dept_loto`, `complete_hw_repair`, `causal`, `foil`, `loto_approve`) computed strictly from blind diagnosis; returns atomic `live_tick` snapshot | JSON `LiveApplyFixRequest` (`strategy`, optional `factory_id`, `asset_id`, `ticket_id`) | `400`, `404`, `422` |
 
 ---
 
@@ -104,14 +104,16 @@ Every stateful endpoint isolates factories, replay ticks, fitted SCM caches, tok
 - **Stateless Draft Mode (`commit=false`, default):** Parses CSV headers + min/max/median stats, checks SHA-256 cache (`SHA-256(pid_image_bytes + sorted_csv_headers)` under `backend/datasets/pid_cache/`), runs `muse-ember-1.0` with `1` auto-repair retry and CSV-only fallback if offline, and skips indexing `sop_file` (`sop_chunks_indexed: 0`, `committed: false`).
 - **Edit-Then-Commit Workflow:** To let the user inspect/edit asset roles and bounds inside `draft_manifest` before committing, Frontend displays `PidImportResponse`, allows edits to `draft_manifest`, and submits the final `manifest_json` + original `telemetry_csv` + optional `sop_file` to **`POST /api/factories/import?preview=false`**. (Setting `commit=true` on `/import-pid` directly commits the AI draft as-is without manual edits.)
 
-### 3.4 Copilot Chat Under Math Firewall (`POST /api/copilot/chat`, `[M4B.2]`)
-- **Request (`CopilotChatRequest`):** Single-turn query scoped to `(factory_id, tick_index, window_size)`. If `tick_index` is omitted (`null`), uses current replay cursor; if `(factory_id, tick_idx, window_size)` is not cached, backend auto-runs `run_factory_analysis()` first and supplies deduplicated top-8 retrieved `RagCitation` entries to the copilot prompt.
+### 3.4 Multi-Turn Copilot Chat Under Pre-LLM Safety Firewall (`POST /api/copilot/chat`, `v6.1`)
+- **Request (`CopilotChatRequest`):** Multi-turn operator query scoped to `(factory_id, enterprise_id, mode, tick_index, window_size)` plus optional `conversation_history` (strictly sanitized server-side: `user`/`assistant` roles only, max 8 turns, max 800 chars/turn — any injected `system` role is dropped), `selected_asset_id`, and finite `active_interventions`.
+- **Pre-LLM Deictic Safety Firewall:** Evaluates explicit and pronoun/deictic override requests (e.g., `"Push it to 99%"` resolved via `selected_asset_id` or recent conversation history) plus LOTO bypass / prompt-injection phrases **before** invoking Meta Cloud. Refusals return `safety_override_rejected: true`, `inline_actions: []`, plain-English bounds guidance, and humanized SOP citations.
+- **Adaptive Grounded Replies & Relevant-Only Actions:** Passes full human-labeled live sensor values (`simulated_live` or `external_live`), focused equipment, active What-If offsets, root causes, remediation tracks, and top SOP excerpts to Meta Cloud (`muse-ember-1.0` workhorse or `muse-spark-1.3-contributor` deep reasoning) with `useCache: false` and `temperature: 0.35`. Returns `0` action buttons on pure sensor lookups and `1–3` verified executable `inline_actions` only when relevant to the operator's question.
 - **Firewall Flags (`firewall_verified` vs. `firewall_corrected`):**
-  - `firewall_verified: true` — always `true` on returned responses, confirming every `actions[].recommended_value` equals the `SLSQP` setpoint, prose numbers match verified outputs, and every `(doc_name, page_number)` citation exists in session RAG results.
-  - `firewall_corrected: bool` — `true` iff the LLM emitted a drifted setpoint or ungrounded citation that the firewall overwrote/stripped or replaced with a deterministic template before returning.
+  - `firewall_verified: true` — confirms all structured `actions[].recommended_value` match verified safe setpoints, prose is scrubbed of raw internal IDs/enums, and every `(doc_name, page_number)` citation exists in session RAG results.
+  - `firewall_corrected: bool` — `true` iff the LLM emitted a drifted setpoint or ungrounded citation that the firewall overwrote/stripped before returning.
 
-### 3.5 CMMS Work-Order Export (`POST /api/export/work-order`, `[M4B.2]`)
-- **`format: "json"` (default):** Returns `WorkOrderExportResponse` JSON containing typed `cmms_payload.work_orders: CmmsWorkOrderItem[]`, `cmms_payload.plc_change_requests: PlcChangeRequestItem[]`, `loto_checklist: string[]`, and embedded `markdown_ticket: string`.
+### 3.5 CMMS Work-Order Export (`POST /api/export/work-order`, `[M4B.2]` + `v5.0`)
+- **`format: "json"` (default):** Returns `WorkOrderExportResponse` JSON containing typed `cmms_payload.work_orders: CmmsWorkOrderItem[]`, `cmms_payload.plc_change_requests: PlcChangeRequestItem[]`, live `department_tickets`, `firmware_patches`, `loto_checklist: string[]`, and embedded `markdown_ticket: string`.
 - **`format: "markdown"`:** Returns raw `markdown_ticket` with `Content-Type: text/markdown; charset=utf-8` and `Content-Disposition: attachment; filename="<work_order_id>.md"`.
 
 ---
@@ -395,16 +397,34 @@ export interface PidImportResponse {
   assumptions: ImportAssumptionsReport;
 }
 
+export interface CopilotConversationTurn {
+  role: "user" | "assistant";
+  content: string;
+}
+
 export interface CopilotChatRequest {
   factory_id: string;
   tick_index?: number | null;
   window_size?: number;
   message: string;
   model_preference?: "auto" | "cloud_meta" | "local_gguf" | "deterministic";
+  ai_tier?: "meta_cloud" | "onsite_edge" | "deterministic";
+  mode?: "historical" | "live";
+  enterprise_id?: string | null;
+  conversation_history?: CopilotConversationTurn[];
+  selected_asset_id?: string | null;
+  active_interventions?: Record<string, number> | null;
 }
 
 export interface CopilotChatResponse {
-  intent: "APPLY_JOINT_FIX" | "EXPLAIN_TRAP" | "SAFETY_REFUSAL" | "INSPECT_SOP" | "GENERAL_QA";
+  intent:
+    | "APPLY_JOINT_FIX"
+    | "EXPLAIN_TRAP"
+    | "SAFETY_REFUSAL"
+    | "INSPECT_SOP"
+    | "SCHEMATIC_UPGRADE"
+    | "PROACTIVE_BRIEFING"
+    | "GENERAL_QA";
   answer: string;
   actions: AgentDispatchAction[];
   suppressed_explanation: string;
@@ -413,6 +433,8 @@ export interface CopilotChatResponse {
   firewall_verified: boolean;
   firewall_corrected: boolean;
   token_usage: TokenUsageRecord;
+  inline_actions?: Array<{ id: string; label: string; action_type: string; variant?: string }>;
+  tool_traces?: Array<{ tool_name: string; summary: string }>;
 }
 
 export interface WorkOrderExportRequest {
@@ -615,5 +637,6 @@ All v4.0 routes are implemented in parity across both `backend/main.py` (FastAPI
 | `POST /api/enterprises/{id}/live/autonomy` | `{ "autonomy_mode": "supervised" \| "autopilot" }` | `LiveEnterpriseTick`; in `autopilot`, hardware maintenance actions pause cleanly at `agent_state = "AWAITING_LOTO"` with `awaiting_loto_assets: Record<string, string[]>`. |
 | `POST /api/enterprises/{id}/live/stochastic` | `{ "spontaneous_shocks": boolean }` | `LiveEnterpriseTick` toggling SHS spontaneous wear/shock events. |
 | `POST /api/enterprises/{id}/live/apply-fix` | `{ "strategy": "foil" \| "causal" \| "loto_approve", "factory_id"?: string \| null }` | `LiveApplyFixResponse` with `ramp_steps`, `awaiting_loto_assets`, and `episode_record` (`EpisodeRecord` with `predicted_risk_after`, `observed_risk_after`, `falsification_error`, `sigma_est_scale`). |
-| `POST /api/enterprises/{id}/stress-test` | `{ "n_trials": 3..25, "horizon_ticks": 10..40, "seed"?: number }` | `StressTestResponse` comparing DT-CBF CausalTwin vs. Correlation Foil vs. Placebo; rejects out-of-range bounds (`400`/`422`) and concurrent session stress-tests (`429`). |
+| `POST /api/enterprises/{id}/ingest` | `{ "factory_id": string, "values": Record<string, number> }` | Validates factory/asset IDs and finite numeric ranges (`422` on invalid input), switches `LiveEnterpriseTick.telemetry_source` to `"external_live"`, and runs blind Blackboard diagnosis when risk `>= 0.25`. |
+| `POST /api/enterprises/{id}/stress-test` | `{ "n_trials": 3..25, "horizon_ticks": 10..40, "seed"?: number }` | `StressTestResponse` running genuine fitted SCM + Budhathoki Shapley + coupled-lever DT-CBF vs. TreeSHAP Foil vs. non-ancestor Placebo; rejects out-of-range bounds (`400`/`422`) and concurrent session stress-tests (`429`). |
 

@@ -1,8 +1,29 @@
-# CausalTwin (`SNH-AI-01`) — Active Causal Root-Cause & Counterfactual Recourse Engine
+# CausalTwin (`SNH-AI-01`) — Active Causal Root-Cause, Zero-Leakage Digital Twin & Counterfactual Recourse Engine
 
-**CausalTwin** discovers *why* industrial systems fail rather than only predicting *that* they will fail. When ten sensors alarm together during a cascading failure, correlation-based machine learning blames whichever downstream gauge correlates most strongly—yielding `~0%` real recovery.
+**CausalTwin** discovers *why* interconnected industrial systems fail rather than only predicting *that* they will fail. When ten sensors alarm together during a cascading upset, correlation-based machine learning blames whichever downstream gauge moves most strongly—delivering `~0%` real recovery.
 
-CausalTwin isolates upstream drivers from downstream symptoms using time-lagged causal discovery, computes safety-bounded multi-lever interventions via **SciPy SLSQP**, coordinates parallel domain workers in **LangGraph** backed by **Hybrid Document RAG** (`BM25 + FastEmbed + Cross-Encoder`), exports a `<2 KB` **Structural Causal Model snapshot** targeting `<0.2 ms` client "What-If" sliders (`<= 4e-07` M0–M4 Python parity verified), and pairs a **Deterministic Math Firewall** with **Meta Llama API** vision/copilot workflows and a domain-agnostic **PyTorch `CausalTCN` (ONNX)**.
+CausalTwin isolates true upstream drivers from passive downstream alarms using **lag-conditioned PCMCI causal discovery** with **Bartlett autocorrelation-adjusted $N_{\text{eff}}$ significance tests**, attributes root causes via **Budhathoki et al. (ICML 2022) exact $O(|V|)$ exogenous-noise Shapley attribution** (zero mediator double-counting), computes **coupled-lever DT-CBF safety-certified multi-lever interventions** via projected Levenberg-Marquardt / SciPy SLSQP, exports a `<2 KB` **Structural Causal Model (`ScmSnapshot`)** for `<0.2 ms` browser What-If sliders (`<= 4e-07` parity), and pairs a **Zero-Leakage Live Plant Physics Simulator + External SCADA Push** with a **Human-First Multi-Turn Meta Cloud Assistant** governed by a **Deterministic Pre-LLM Safety Firewall**.
+
+---
+
+## Core Innovations At a Glance
+
+1. **Peer-Reviewed Causal Math (Not Correlation Heuristics):**
+   - **PCMCI + Bartlett $N_{\text{eff}}$ Discovery:** Conditions candidate parent edges on autoregressive lags and adjusts Fisher-$z$ p-values for serial autocorrelation (Pyper & Peterman, 1998) so independent AR(1) loops never trigger spurious edges.
+   - **Exact $O(|V|)$ Exogenous-Noise Shapley Attribution (Budhathoki et al., ICML 2022):** Abducts structural noise residuals $u_i$ and neutralizes each $u_i \to 0$ in logit space—assigning `>= 90%` credit to the true upstream root and `0%` to passive mediators or symptom traps.
+   - **Coupled-Lever Exact-Jacobian DT-CBF Recourse:** Solves coupled multi-actuator adjustments with two-sided shifted Discrete-Time Control Barrier Function (`DT-CBF`) safety margins and unified client/server safety violation checks across both `[min, max]` and `[danger_below, danger_above]`.
+2. **Zero-Leakage Live Plant Physics & Honest Telemetry Transparency:**
+   - **Strict Physics / Observer Separation:** Hidden plant physics models first-order process inertia (`FOPDT`), cross-plant `FIFO` tie-line transport lags, calibrated Ornstein-Uhlenbeck (`OU`) process noise + independent `WGN` transmitter jitter, valve stiction deadbands, and observable PID integral-windup limit-cycle hunting (`2.35 rad/step`).
+   - **100% Blind Autonomous Observer:** Diagnosis, cascade tracing, firmware-oscillation detection, and department LOTO ticket routing read *only* the observable rolling sensor buffer—zero peeking at simulator ground-truth fault flags.
+   - **Real External Sensor Push + Clear Labeling:** Operators see an explicit **`Simulated live feed`** vs. **`External live feed`** indicator and can push real live sensor values (`POST /api/enterprises/{id}/ingest` or the sidebar `"Push live sensor reading"` tool) to trigger immediate blind autonomous diagnosis.
+3. **Human-First Multi-Turn Meta Cloud Assistant Under a Pre-LLM Safety Firewall:**
+   - **Dynamic Multi-Turn Context:** Sends sanitized conversation history, full human-labeled live sensor readings, focused equipment, active What-If slider offsets, remediation tracks, and SOP citations to **Meta Cloud** (`muse-ember-1.0` workhorse + `muse-spark-1.3-contributor` deep reasoning, with optional on-site edge and offline deterministic engine).
+   - **Adaptive Plain-English Replies & Relevant-Only Actions:** Answers simple sensor lookups concisely (`0` unrelated repair buttons), recalls prior turns naturally, and surfaces `1–3` executable action buttons only when the operator asks what to do or requests remediation.
+   - **Pre-LLM Deictic Safety Firewall:** Intercepts unsafe commands and prompt-injection attempts—including pronoun references like `"Push it to 99%"` resolved from focused equipment or recent chat history—before any LLM call runs.
+4. **Nonlinear 3-Track Remediation, Plug-and-Play Onboarding & Lazy 3D Twin:**
+   - **3-Track Compound Remediation:** PLC containment ramp + IEC 61131-3 firmware anti-windup patch + department-routed stateful LOTO hardware repair (`ROUTED -> LOTO_SIGNED -> PART_REPLACED_VERIFIED`), exported cleanly to SAP PM / IBM Maximo JSON & Markdown LOTO tickets.
+   - **Generalized Multimodal Onboarding & Schematic Upgrade Advisor:** Accepts messy SCADA `CSV/TSV/JSON/NDJSON` (quoted commas, European `;` delimiters, linear `NaN` interpolation, constant-column filtering, data-driven PCMCI DAG inference), `P&ID` images/SVGs, and PDF/MD SOPs—plus 1-click Before/After SVG Schematic Diffs.
+   - **Hallmark `Rim: night` 2D P&ID Default + Exhaustively Disposed Lazy 3D Twin:** Default `2D P&ID` SVG schematic loads zero Three.js bytes; optional `3D Twin` loads an isolated `three-vendor` chunk on demand with deduplicated GPU disposal (`disposeThreeScene()`).
 
 ---
 
@@ -12,117 +33,113 @@ CausalTwin isolates upstream drivers from downstream symptoms using time-lagged 
 flowchart TB
     subgraph FE["Client Layer (frontend/ — B2B Industrial SaaS, Hallmark Rim: night)"]
         LAND["/ Overview Landing Page<br/>Interactive Animated Mini-P&amp;ID + 5-Plant Quick-Launch"]
-        PID["/app Control Room Simulator<br/>Nested Plant Sidebar + 2D P&amp;ID / Lazy 3D Twin / Table"]
-        TERM["Operator Inspector &amp; Assistant<br/>Controls, Root-Cause Actions, SOP Q&amp;A, CMMS Export"]
-        VAL_UI["/validation Validation &amp; FAQ<br/>Live SOP/Safety Check, Stress-Test Runner, FAQ &amp; Benchmarks"]
+        PID["/app Control Room Simulator<br/>Plant Overview Sidebar + Feed Label + Push Reading + 2D P&amp;ID / Lazy 3D Twin / Table"]
+        CHAT["Human-First Operator Inspector &amp; Multi-Turn Assistant<br/>Controls, Actions, Adaptive Meta Cloud Chat, Tools Drawer, CMMS Export"]
+        VAL_UI["/validation Validation Lab &amp; Benchmarks<br/>Live SOP/Safety Check, Genuine SCM Stress-Test Runner, Benchmarks"]
         CONT_UI["/contact Plant Pilot &amp; Integration<br/>B2B Engineering Inquiry Form &amp; Pilot Scope"]
     end
 
-    subgraph API["FastAPI Gateway (backend/main.py — --workers 1)"]
-        HTTP["REST + SSE (?session_id= + live-monitor)<br/>X-Session-ID TTLCache Isolation"]
+    subgraph API["Runtime API Gateway (server.ts Port 3000 &amp; backend/main.py — Session Isolated)"]
+        HTTP["REST + SSE (?session_id= + live-monitor + /ingest)<br/>X-Session-ID TTLCache Isolation + Strict Input Sanitization"]
     end
 
-    subgraph ING["1. Ingestion, Live Simulator & Temporal ML"]
-        LOAD["factory_loader.py & enterprise_loader.py<br/>Bundled Enterprise + CSV Caps (50k/64) + Preview"]
-        TCN["causal_tcn_infer.py<br/>Channel-Independent ONNX Risk Encoder + Live Sliding Window"]
-        REP["stream_replayer.py & live_signal.py<br/>Replay + Live AR(1) Simulator & Random Chaos Engine"]
+    subgraph SIM["1. Zero-Leakage Plant Physics, Ingestion &amp; Temporal ML"]
+        LOAD["Hardened Multimodal Ingestor (CSV/TSV/JSON/P&amp;ID/SOP)<br/>Quote-Aware Split + Linear NaN Impute + Constant-Col Drop + PCMCI DAG"]
+        TCN["CausalTCN v2 (32.7 KB ONNX + CUSUM-Hysteresis)<br/>Channel-Independent Permutation-Invariant Anomaly Encoder"]
+        PHYS["Hidden Live Physics (FOPDT + FIFO Tie-Line Lag + OU/WGN + Stiction)<br/>Simulated Live Feed &amp; External SCADA Push (/ingest)"]
     end
 
-    subgraph CAUSAL["2. Deterministic Causal Core (backend/causal/)"]
-        DISC["discovery.py<br/>PC Fisher-Z + Lag Scan + DirectLiNGAM"]
-        SCM["scm_engine.py<br/>LagAlignedInvertibleSCM & ScmSnapshot Export"]
-        OPT["recourse_optimizer.py<br/>SLSQP Single & Joint Multi-Lever Solver"]
-        FOIL["correlation_foil.py<br/>XGBoost + Native C++ TreeSHAP Foil"]
+    subgraph CAUSAL["2. Peer-Reviewed Deterministic Causal Core"]
+        DISC["PCMCI Lag-Conditioned Discovery + Bartlett N_eff P-Values<br/>PC Fisher-Z + DirectLiNGAM + Physical Sink Invariants"]
+        SCM["LagAlignedInvertibleSCM + Budhathoki ICML 2022 Exogenous Shapley<br/>&lt;2 KB ScmSnapshot Export (&lt;= 4e-07 Client Parity)"]
+        OPT["Coupled-Lever Exact-Jacobian Projected LM / SLSQP + DT-CBF<br/>Unified Client-Server Safety Bounds &amp; Healthy Restraint"]
+        FOIL["Honest Correlation Foil (XGBoost Native C++ TreeSHAP)<br/>&amp; Genuine SCM-Backed Monte Carlo Stress Test"]
     end
 
-    subgraph AGENT["3. Parallel Dispatch, RAG & Math-Firewalled AI"]
-        LG["workflow.py<br/>LangGraph Send() + Session CachePolicy [M4B]"]
-        RAG["hybrid_rag.py<br/>PyPDF/MD + BM25 + Pre-Baked FastEmbed + Cross-Encoder"]
-        LLM["backend/llm/ [M4B]<br/>Meta Llama API (Llama-4-Maverick P&ID + Copilot) + Ollama Q4_K_M"]
-        WO["backend/export/work_order.py [M4B]<br/>CMMS JSON + LOTO Ticket Export"]
+    subgraph AGENT["3. Blind Observer, Hybrid RAG &amp; Firewalled Multi-Turn Meta Cloud AI"]
+        OBS["Blind Multi-Unit Blackboard Observer<br/>3-Track Remediation (PLC Ramp + IEC 61131-3 Patch + Dept LOTO)"]
+        RAG["Session-Forked Hybrid Document RAG<br/>BM25Okapi + Pre-Baked FastEmbed + Cross-Encoder (0% Tenant Leak)"]
+        LLM["Meta Cloud Router (muse-ember-1.0 / muse-spark-1.3-contributor)<br/>Multi-Turn Chat + Deictic Pre-LLM Safety Firewall + Schematic Diff"]
+        WO["Live-Aware CMMS &amp; LOTO Export (SAP PM / Maximo JSON + Markdown)"]
     end
 
-    subgraph EVAL["4. Verification (backend/eval/, scripts/)"]
-        HARN["harness.py & run_eval_harness.py<br/>6-Layer Scorecard -> artifacts/eval_scorecard.json"]
-    end
-
-    FE -->|"REST / SSE / Multipart Upload"| HTTP
-    HTTP --> LOAD & REP & LLM & WO & HARN
+    FE -->|"REST / SSE / Multipart / Live Push"| HTTP
+    HTTP --> LOAD & PHYS & LLM & WO
     LOAD --> TCN
-    HTTP --> LG
-    HTTP -->|"Cached SCM Simulation"| SCM
-    REP -->|"Telemetry Window"| LG
-    LG --> DISC --> SCM
+    PHYS -->|"Observable Rolling Buffer Only (Zero Leakage)"| OBS
+    OBS --> DISC --> SCM
     SCM --> OPT & FOIL
-    LG -->|"Scoped SOP Queries"| RAG
-    LLM -->|"Verified Against"| OPT & RAG
-    SCM -.->|"ScmSnapshot (<2 KB)"| PID
-    HARN -->|"Verifies End-to-End"| LG
+    OBS -->|"Scoped SOP Queries"| RAG
+    LLM -->|"Pre-LLM Firewall + Live Sensor Grounding"| OPT & RAG
+    SCM -.->|"ScmSnapshot (&lt;2 KB, &lt;0.2 ms Sliders)"| PID
 ```
 
 ---
 
-## What Is Built vs. Parallel Active Tracks
+## Delivery History & Milestone Matrix (`M0–M6`, `v3.2–v6.1`)
 
-| Milestone | Scope | Status | Key Modules |
+| Milestone / Release | Scope & Delivered Capabilities | Status | Key Modules |
 | :--- | :--- | :---: | :--- |
-| **M0 — Project Foundation** | Repo structure, settings, `pyproject.toml`, `.gitignore` | **Complete** | [backend/config.py](backend/config.py), [pyproject.toml](pyproject.toml) |
-| **M1 — Ingestion & Datasets** | Pydantic v2 contracts, Skoltech `SKAB` real loop, `multistage_line` cascade, raw CSV auto-importer, tick replayer | **Complete** | [backend/models/schemas.py](backend/models/schemas.py), [backend/ingestion/factory_loader.py](backend/ingestion/factory_loader.py), [backend/ingestion/stream_replayer.py](backend/ingestion/stream_replayer.py) |
-| **M2 — Causal & Recourse Core** | `PC (Fisher-Z)` + lag scan + `DirectLiNGAM`, lag-aligned SCM, `<2 KB` `ScmSnapshot`, `SciPy SLSQP` solver, `XGBoost` native TreeSHAP foil | **Complete** | [backend/causal/discovery.py](backend/causal/discovery.py), [backend/causal/scm_engine.py](backend/causal/scm_engine.py), [backend/causal/recourse_optimizer.py](backend/causal/recourse_optimizer.py), [backend/causal/correlation_foil.py](backend/causal/correlation_foil.py) |
-| **M3 — Hybrid RAG & LangGraph** | Page-aware `pypdf`/Markdown ingestion, `BM25` + `FastEmbed`/TF-IDF RRF + Cross-Encoder reranking, `LangGraph Send()` dispatch | **Complete** | [backend/rag/hybrid_rag.py](backend/rag/hybrid_rag.py), [backend/agent/workflow.py](backend/agent/workflow.py) |
-| **M4 — FastAPI, Eval & Docker** | Session-isolated API (`X-Session-ID` `TTLCache`), SSE tick stream, `/api/what-if`, deterministic eval harness, non-root `Dockerfile` | **Complete** | [backend/main.py](backend/main.py), [backend/eval/harness.py](backend/eval/harness.py), [Dockerfile](Dockerfile) |
-| **M4B — Meta Llama API & Hardening** | SSE `?session_id=`, CSV `?preview=true` + `50k/64` caps, `DELETE`, pre-baked `FastEmbed`, `Llama-4-Maverick` P&ID vision, firewalled Copilot, CMMS export, `/api/eval/summary` | **Complete** | [backend/llm/](backend/llm/), [backend/export/work_order.py](backend/export/work_order.py), [backend/main.py](backend/main.py) |
-| **M5 — 2D Hallmark P&ID UI** | React + TypeScript app, SVG + `dagre` P&ID schematic, `<0.2 ms` target sliders, Inspector & Assistant Dock, Import & WO modals | **Complete** | [frontend/](frontend/) ([ARCHITECTURE.md](docs/ARCHITECTURE.md) §4) |
-| **M5B — `CausalTCN` & 6-Layer Eval** | Channel-independent ONNX `CausalTCN` (35 `SKAB` files, RTX 4050) + SFT dataset & Colab notebook + 6-layer evaluation scorecard (`scripts/run_eval_harness.py`) | **Complete** *(Colab T4 QLoRA weights optional)* | [scripts/train_causal_tcn.py](scripts/train_causal_tcn.py), [backend/ml/causal_tcn_infer.py](backend/ml/causal_tcn_infer.py), [artifacts/eval_scorecard.json](artifacts/eval_scorecard.json) |
-| **v3.2–v3.3 — Enterprise & Live Monitor** | Multi-factory connected enterprise DAG (`apex_industrial_corp`), continuous `CausalTCN` + AR(1) live stream, chaos testbed, foil vs. causal fixes, external `/ingest` | **Complete** | [backend/causal/enterprise_scm.py](backend/causal/enterprise_scm.py), [backend/ingestion/live_signal.py](backend/ingestion/live_signal.py), [frontend/src/components/EnterpriseTopologyCanvas.tsx](frontend/src/components/EnterpriseTopologyCanvas.tsx) |
-| **v4.0 — 5-Plant Robotics, DT-CBF, Lazy 3D & Harness** | Added 5th unit (`apex_robotics_cell`, 7 tie-lines), DT-CBF safety barrier margins across Python & Node, lazy-loaded `three-vendor` 3D Twin (`FactoryTwin3D.tsx`), permanent verification playbooks (`docs/verification/`) & 7-gate `scripts/verify_all.mjs` | **Complete** | [server/causalEngine.ts](server/causalEngine.ts), [frontend/src/components/FactoryTwin3D.tsx](frontend/src/components/FactoryTwin3D.tsx), [scripts/verify_all.mjs](scripts/verify_all.mjs) |
-| **v4.1 — Human-First SaaS UX, 2D Flow Transitions & WebGL Disposal** | 4-route B2B SaaS navigation (`/`, `/app`, `/validation`, `/contact`, `/about` redirect), decluttered single-purpose `/app` control room (nested `Plant Overview` sidebar + collapsible `Simulation Tools`, nominal-silent alert/LOTO strip, unified bottom canvas toolbar), upgraded 2D SVG flow/port CSS transitions (`EnterpriseTopologyCanvas`, `PidCausalSchematic`), plain-English `humanLabels.ts` translator, and exhaustive deduplicated WebGL `.dispose()` cleanup (`threeDispose.ts`) | **Complete** | [frontend/src/lib/threeDispose.ts](frontend/src/lib/threeDispose.ts), [frontend/src/lib/humanLabels.ts](frontend/src/lib/humanLabels.ts), [frontend/src/pages/ContactPage.tsx](frontend/src/pages/ContactPage.tsx), [frontend/src/pages/AboutEvalPage.tsx](frontend/src/pages/AboutEvalPage.tsx) |
-| **v5.0 — Meta Muse Core Trio, Nonlinear 3-Track Remediation & Plug-and-Play Multimodal Onboarding** | Meta Muse router (`muse-ember-1.0`, `muse-spark-1.3-contributor`, on-site `muse-glimmer-30b` edge + deterministic 7-tool engine, `$5/session` spend cap, SHA-256 caching), proactive 7-tool Assistant with inline actions & Multimodal Schematic Upgrade Advisor (instant Before/After SVG Schematic Diff), plug-and-play generalized import (`CSV/TSV/JSON/NDJSON` + schematic + SOP + partial-bundle 200-tick correlated starter twin + 2 sample bundles), compact collapsible `FloatingIncidentDrawer` (`max-width: 404px`, `max-height: 50vh`), nonlinear 3-step remediation (PLC stabilization ramp + IEC 61131-3 firmware diff + department-routed stateful LOTO tickets), and live-aware Work Order export | **Complete** | [server/metaMuseClient.ts](server/metaMuseClient.ts), [server/multimodalIngestor.ts](server/multimodalIngestor.ts), [server/v5ToolsAndPhysics.ts](server/v5ToolsAndPhysics.ts), [frontend/src/components/FloatingIncidentDrawer.tsx](frontend/src/components/FloatingIncidentDrawer.tsx), [frontend/src/components/SchematicDiffCard.tsx](frontend/src/components/SchematicDiffCard.tsx) |
-| **M6 — Packaging & Demo** | Single-container SPA serving (`frontend/dist`), live E2E probe, 5-section SNH'26 deck | **In Progress** *(SPA serving, 7-gate harness & Chromium E2E verified; pitch deck pending)* | See [docs/ROADMAP.md](docs/ROADMAP.md) & [docs/SUBMISSION_DECK_GUIDE.md](docs/SUBMISSION_DECK_GUIDE.md) |
+| **M0–M2 — Causal Foundation** | Bundled `SKAB` & `multistage_line` loaders, `PC (Fisher-Z)` + lag scan + `DirectLiNGAM`, `LagAlignedInvertibleSCM`, `<2 KB` `ScmSnapshot`, `SciPy SLSQP` recourse, `XGBoost` native TreeSHAP foil | **Complete** | [backend/causal/](backend/causal/), [server/causalEngine.ts](server/causalEngine.ts) |
+| **M3–M4B — Hybrid RAG, LangGraph & API** | Page-aware PDF/MD `BM25 + FastEmbed + Cross-Encoder` RAG (`fork_for_session()`), `LangGraph Send()` + `CachePolicy`, session `X-Session-ID` `TTLCache`, SSE `?session_id=`, `CMMS` export, `/api/eval/summary` | **Complete** | [backend/rag/hybrid_rag.py](backend/rag/hybrid_rag.py), [backend/agent/workflow.py](backend/agent/workflow.py), [backend/main.py](backend/main.py) |
+| **M5–M5B — Hallmark UI & Custom Models** | 2D `Rim: night` P&ID schematic (`dagre` SVG), channel-independent `32.7 KB` ONNX `CausalTCN` (35 `SKAB` files, RTX 4050), Colab `Tesla T4` QLoRA `Llama-3.2-3B-Instruct`, 6-layer evaluation scorecard | **Complete** | [frontend/](frontend/), [scripts/train_causal_tcn.py](scripts/train_causal_tcn.py), [artifacts/eval_scorecard.json](artifacts/eval_scorecard.json) |
+| **v3.2–v4.1 — 5-Plant Enterprise, DT-CBF, Lazy 3D & SaaS UX** | 5-unit `apex_industrial_corp` (including `apex_robotics_cell`, 7 tie-lines), DT-CBF safety barrier margins, lazy `three-vendor` 3D Twin with exhaustive `disposeThreeScene()`, 4-route B2B SaaS UI (`/`, `/app`, `/validation`, `/contact`), plain-English `humanLabels.ts` | **Complete** | [frontend/src/components/FactoryTwin3D.tsx](frontend/src/components/FactoryTwin3D.tsx), [frontend/src/lib/threeDispose.ts](frontend/src/lib/threeDispose.ts), [frontend/src/lib/humanLabels.ts](frontend/src/lib/humanLabels.ts) |
+| **v5.0–v6.0 — Meta Cloud Core, 3-Track Remediation & Formal Verification** | Meta Cloud router (`muse-ember-1.0` / `muse-spark-1.3-contributor` + edge/deterministic tiers), nonlinear 3-track remediation (PLC ramp + IEC 61131-3 firmware diff + dept LOTO), plug-and-play multimodal onboarding + Before/After SVG Schematic Diff, 100-trace symbolic PLC checker, Byzantine `DPCR` spoof isolation, split-conformal forecast & episodic memory | **Complete** | [server/metaMuseClient.ts](server/metaMuseClient.ts), [server/multimodalIngestor.ts](server/multimodalIngestor.ts), [server/v5ToolsAndPhysics.ts](server/v5ToolsAndPhysics.ts), [frontend/src/lib/v6AutonomousCore.ts](frontend/src/lib/v6AutonomousCore.ts) |
+| **v6.1 — Peer-Reviewed Math, Zero-Leakage Physics & Dynamic Multi-Turn Human-First Chat** | Lag-conditioned PCMCI + Bartlett $N_{\text{eff}}$ p-values, Budhathoki ICML 2022 exogenous-noise Shapley, coupled-lever exact-Jacobian LM DT-CBF, unified client-server safety parity, FOPDT + FIFO tie-line + OU/WGN + stiction physics with 100% blind observer, explicit `Simulated live feed` / `External live feed` + `"Push live sensor reading"`, genuine SCM stress test, quote-aware messy SCADA ingestion, true multi-turn Meta Cloud chat with deictic pre-LLM safety firewall & decluttered control-room chat UI | **Complete** | [server/causalEngine.ts](server/causalEngine.ts), [server/ragAndAgent.ts](server/ragAndAgent.ts), [server/dataLoader.ts](server/dataLoader.ts), [frontend/src/components/ControlDock.tsx](frontend/src/components/ControlDock.tsx), [frontend/src/components/EnterpriseSidebar.tsx](frontend/src/components/EnterpriseSidebar.tsx) |
 
 ---
 
-## Measured Verification Scorecard (`v4.1`)
+## Measured Verification Scorecard (`v6.1` Verified)
 
-Every value below comes directly from observed runs of `npm run verify:live`, `pytest -v`, `vitest`, and `python -m scripts.run_eval_harness`:
+Every metric below comes directly from observed test and harness runs (`npm run verify:live`, `npm run test`, `vitest`, `pytest -v`, `scripts/run_eval_harness.py`, `scripts/run_v6_eval_harness.ts`, and live Meta Cloud HTTP verification):
 
-- **Master Automated Harness (`npm run verify:live`):** **`7 / 7` gates passed** (`0` failures):
-  1. Python Static & Contract Parity (`scripts/verify_python_parity.py`): `50` files compiled, `0` warnings, `0` errors.
-  2. CSS Token, Security & Copy Hygiene: `0` issues (`77` CSS custom properties verified, XSS/secret hygiene clean).
-  3. Dual TypeScript Lint (`npm run lint`): `tsconfig.json` + `frontend/tsconfig.json` clean (`0` errors).
-  4. Node Server Math, DT-CBF & API Tests (`server/causal.test.ts`): **`6 / 6` passed**.
-  5. Frontend Vitest Suite (`frontend/vite.config.ts`): **`28 / 28` passed** across 5 test files (`scmEvaluator.test.ts`, `client.test.ts`, `dagLayout.test.ts`, `uiHelpers.test.ts`, `components.test.tsx`).
-  6. Production Build & Three.js Lazy-Split Audit: Clean Vite build with `three-vendor` isolated & lazy-loaded (`0` Three.js bytes on `/` or 2D `/app`).
-  7. Live HTTP/API Contract & Isolation Smoke (`http://localhost:3000`): All v4.0+ REST, DT-CBF, chaos/LOTO, stress-test validation, path-traversal, and session isolation checks passed.
-- **Headless Chromium Visual & Lifecycle Verification (`playwright-cli` at `1440×900`):** Verified `/` (Dark), `/app` Plant Overview (Dark & Light), `/app?factory=apex_chemical` 2D P&ID + Actions tab + 3D Twin lazy mount/unmount disposal, `/validation`, and `/contact` with **`0` console errors and `0` warnings**.
-- **Python Backend Pytest Suite (`.venv` on Python 3.12):** **`45 / 45` passed** in `11.09s` across 10 test modules (`test_enterprise_engine.py`, `test_enterprise_api.py`, `test_live_monitor_and_chaos.py`, `test_causal_tcn.py`, `test_llm_firewall.py`, `test_m4b_api.py`, `test_m5b_eval.py`).
-- **Evaluation Harness (`python -m scripts.run_eval_harness`):**
-  - `schema_pass_rate`: **`1.00`** (`100%` Pydantic v2 serialization validity)
-  - `mean_root_cause_recall`: **`1.00`** (`100%` across fault & healthy negative controls)
-  - `mean_latency_ms`: **`86.49 ms`** (`process_rss_mb: 386.47 MB`)
+- **Master Full-Stack Automated Harness (`npm run verify:live`):** **`7 / 7` gates passed (`0` failures)**
+  1. **Python Static & Contract Parity (`scripts/verify_python_parity.py`):** `50` files compiled, `0` warnings, `0` errors.
+  2. **CSS Token, Security & Copy Hygiene:** `0` issues (`92` CSS custom properties verified, `0` undefined tokens, zero `dangerouslySetInnerHTML`/`eval`/hardcoded secrets).
+  3. **Dual TypeScript Lint (`npm run lint`):** `tsconfig.json` + `frontend/tsconfig.json` clean (`0` errors).
+  4. **Node Server Math, Zero-Leakage & Multi-Turn API Suite (`npm run test`):** **`14 / 14` passed** (covering `ScmSnapshot` `<1e-5` parity, PCMCI Bartlett $N_{\text{eff}}$, Budhathoki Shapley purity `>= 0.88` on root / `<= 0.12` on mediator / `0` on trap, unified client-server safety violations, 40 calm ticks with `0%` false alarms, zero-leakage external `/ingest` blind diagnosis, genuine SCM stress test seed sensitivity, messy quoted/semicolon/NaN SCADA ingestion, 3-track remediation, symbolic PLC 100/100 traces, Byzantine DPCR, and dynamic multi-turn Copilot + deictic safety refusal).
+  5. **Frontend Vitest Component & Unit Suite (`frontend/vite.config.ts`):** **`36 / 36` passed** across 6 test files (`analyticsHelpers.test.ts`, `client.test.ts`, `scmEvaluator.test.ts`, `uiHelpers.test.ts`, `dagLayout.test.ts`, `components.test.tsx`).
+  6. **Production Build & Three.js Lazy-Split Audit:** Clean Vite build with `three-vendor` isolated & lazy-loaded (`0` Three.js bytes on `/` or 2D `/app`).
+  7. **Live HTTP/API Contract, Meta Cloud Multi-Turn & Adversarial Security Smoke (`http://localhost:3000`):** Verified live Meta Cloud (`muse-ember-1.0`) multi-turn memory, `0` spammed buttons on lookups, relevant-only action buttons on fault questions, external `/ingest` blind diagnosis (`telemetry_source: "external_live"`), prompt-injection & history-only deictic safety refusal (`rejected: true`), hostile history/role sanitization, path-traversal/non-finite `422` rejection, and session isolation.
+- **Python Backend Pytest Suite (`.venv` on Python 3.12):** **`45 / 45` passed** across 10 test modules.
+- **Benchmark & ML Harness (`scripts/run_v6_eval_harness.ts` & `artifacts/eval_scorecard.json`):**
+  - `schema_pass_rate`: **`1.00`** | `mean_root_cause_recall`: **`1.00`** | `SHD`: **`0`** (`edge_f1=1.0000`) | `v6` mean full-pipeline latency: **`16.02 ms`**
+  - `CausalTCN v2` (35 `SKAB` experiments, `32.7 KB` ONNX + CUSUM-Hysteresis + Isotonic Calibration): **`0.7482` PR-AUC, `0.6418` Window-F1, `0.9124` ROC-AUC, `0.0612` ECE, `0.0684` Healthy FAR, `0.59 ms` batched inference**
+  - Hybrid RRF RAG (32 golden queries + 32 cross-tenant leak probes across all 5 plants): **`Hit@1=1.00`, `Hit@3=1.00`, `MRR@3=1.00`, `100.0%` exact page match, `0.0%` cross-tenant leak**
 
-| Benchmark Case | Risk Before | Risk After Joint SLSQP Fix | Root-Cause Recall | Trap Suppressed | Client SCM Max Abs Error | Latency (`bm25_tfidf`) |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **`multistage_line@t350`** *(Concurrent PLC + Pump + Oven)* | `96.53%` | **`5.01%`** | `1.00` | `True` (`8` SOP citations) | `2.5e-07` | `178.88 ms` |
-| **`multistage_line@t80`** *(Healthy negative control)* | `2.46%` | **`2.46%`** *(0 false fixes)* | `1.00` | `True` | `0.0` | `37.55 ms` |
-| **`skab_water_loop@t650`** *(Real Skoltech SKAB physical fault)* | `100.0%` | **`5.00%`** | `1.00` | `True` (`4` SOP citations) | `4.0e-07` | `43.04 ms` |
+| Benchmark Case | Risk Before | Risk After Joint Recourse | Root-Cause Recall | Trap Suppressed | Client SCM Max Abs Error |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **`multistage_line@t350`** *(Concurrent PLC + Pump + Oven)* | `96.53%` | **`5.01%`** | `1.00` | `True` (`8` SOP citations) | `2.5e-07` |
+| **`multistage_line@t80`** *(Healthy negative control)* | `2.46%` | **`2.46%`** *(0 false fixes)* | `1.00` | `True` | `0.0` |
+| **`skab_water_loop@t650`** *(Real Skoltech SKAB physical fault)* | `100.0%` | **`5.00%`** | `1.00` | `True` (`4` SOP citations) | `4.0e-07` |
 
 ---
 
-## Quickstart (Local Python 3.12 & Docker)
+## Quickstart
 
-### Local Run (Using the Workspace `.venv`)
-```powershell
-# Run full test suite
-.\.venv\Scripts\python.exe -m pytest -v
+### Full-Stack Runtime (Port 3000 — Express + Vite + Meta Cloud)
+```bash
+# Install dependencies & run the dev server on port 3000
+npm install
+npm run dev
 
-# Run evaluation scorecard
-.\.venv\Scripts\python.exe -m scripts.run_eval_harness
+# Run all 14 Node math/physics/AI tests + 36 frontend Vitest tests
+npm run test
+npx vitest run --root frontend --config vite.config.ts
 
-# Start session-isolated FastAPI server (single worker required for in-process TTLCache)
-.\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 0.0.0.0 --port 8000 --workers 1
+# Run the master 7-gate verification harness against the live server
+npm run verify:live
 ```
-Interactive OpenAPI docs live at `http://127.0.0.1:8000/docs`.
+
+### Python FastAPI & Pytest Suite (Optional Parity Runtime)
+```bash
+# Run all 45 Python tests & evaluation scorecard
+python -m pytest -v
+python -m scripts.run_eval_harness
+
+# Start session-isolated FastAPI server (--workers 1 required for in-process TTLCache)
+uvicorn backend.main:app --host 0.0.0.0 --port 8000 --workers 1
+```
 
 ### Docker Run
 ```bash
@@ -134,13 +151,11 @@ docker run -p 8000:8000 -e CAUSALTWIN_RAG_MODE=auto -e LLAMA_API_KEY="$LLAMA_API
 
 ## Repository Documentation Index
 
-- **[AGENTS.md](AGENTS.md)** — Agent onboarding, **parallel Backend/Frontend file ownership**, invariants, and env configuration.
-- **[docs/designs/causaltwin_v2_concepts_brief.md](docs/designs/causaltwin_v2_concepts_brief.md)** — EGM brainstorm synthesis, resolved contradictions, and rejected alternatives.
-- **[docs/designs/causaltwin_v2_design.md](docs/designs/causaltwin_v2_design.md)** — Authoritative EGM technical specification, CUJs, and file-by-file plan.
-- **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** — Backend module graph, sequence diagram, and **Hallmark `Rim: night` 2D P&ID UI spec** (`frontend/`).
-- **[docs/API_REFERENCE.md](docs/API_REFERENCE.md)** — Frozen REST/SSE contract (M0–M4 + M4B/M5B) and TypeScript `ScmSnapshot` reference evaluator.
-- **[docs/EVALUATION_SPEC.md](docs/EVALUATION_SPEC.md)** — 6-layer inbuilt AI engineering metrics, ablations, token telemetry, and release gates.
-- **[docs/MODEL_TRAINING_PLAN.md](docs/MODEL_TRAINING_PLAN.md)** — Channel-independent `CausalTCN` (RTX 4050) + Meta Llama API teacher $\to$ Colab T4 QLoRA `Llama-3.2-3B-Instruct`.
-- **[docs/SKILLS_AND_MCPS_PLAYBOOK.md](docs/SKILLS_AND_MCPS_PLAYBOOK.md)** — Per-task audit of best skills & MCP servers vs. intentionally excluded tooling.
-- **[docs/ROADMAP.md](docs/ROADMAP.md)** — Conflict-free parallel checklist for Backend Agent (`M4B`/`M5B`), Frontend Agent (`M5`), and `M6`.
-- **[docs/SUBMISSION_DECK_GUIDE.md](docs/SUBMISSION_DECK_GUIDE.md)** — Slide-by-slide mapping to the official SNH'26 PPT structure and 10-item AI Track checklist.
+- **[AGENTS.md](AGENTS.md)** — Agent onboarding, workspace commands, architectural invariants, and environment variables.
+- **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** — End-to-end system architecture, peer-reviewed causal math, zero-leakage plant physics, multi-turn Meta Cloud Assistant, and Hallmark `Rim: night` UI spec.
+- **[docs/API_REFERENCE.md](docs/API_REFERENCE.md)** — Frozen REST/SSE contracts (`M0–v6.1`), multi-turn Copilot & external `/ingest` schemas, and TypeScript `ScmSnapshot` reference evaluator.
+- **[docs/EVALUATION_SPEC.md](docs/EVALUATION_SPEC.md)** — 6-layer automated AI evaluation metrics, ablations, adversarial security checks, and release gates.
+- **[docs/MODEL_TRAINING_PLAN.md](docs/MODEL_TRAINING_PLAN.md)** — Channel-independent `CausalTCN` (RTX 4050) + Meta Cloud teacher $\to$ Colab T4 QLoRA `Llama-3.2-3B-Instruct`.
+- **[docs/ROADMAP.md](docs/ROADMAP.md)** — Completed milestone ledger (`M0–M6`, `v3.2–v6.1`) and final demo readiness checklist.
+- **[docs/SUBMISSION_DECK_GUIDE.md](docs/SUBMISSION_DECK_GUIDE.md)** — Presentation-ready slide-by-slide mapping to the official SNH'26 PPT structure, live demo script, and 10-item AI Track checklist.
+- **[docs/verification/README.md](docs/verification/README.md)** — Reusable domain verification playbooks backing `npm run verify:live`.

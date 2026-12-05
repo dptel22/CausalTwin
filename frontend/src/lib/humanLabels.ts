@@ -131,6 +131,7 @@ export function humanizeEngineeringCopy(
     .replace(/\bCausalTCN ONNX\b/gi, "anomaly monitor")
     .replace(/\bcausal_tcn_onnx\b/gi, "anomaly monitor")
     .replace(/\bcausal_tcn\b/gi, "automated risk monitor")
+    .replace(/\b([a-z0-9_]+_sop)\.(md|pdf|txt)\b/gi, (m) => humanizeSopDocName(m))
     .replace(/Math Firewall/gi, "Safety verification")
     .replace(/Correlation Foil/gi, "Downstream alarm trap")
     .replace(/[ \t]{2,}/g, " ")

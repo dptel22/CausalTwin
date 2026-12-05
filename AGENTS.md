@@ -4,24 +4,24 @@ Read this file before modifying code or adding features in `CausalTwin`. It defi
 
 ---
 
-## 1. Repository Map (Implemented `M0–M5B` & `v3.2–v4.1`)
+## 1. Repository Map (Implemented `M0–M6` & `v3.2–v6.1`)
 
 ```text
 CausalTwin/
 ├── AGENTS.md                         # You are here
-├── README.md                         # Overview, GitDiagram, verified v4.1 scorecard & doc index
+├── README.md                         # Overview, GitDiagram, verified v6.1 scorecard & doc index
 ├── server.ts                         # Express + Vite runtime server (port 3000) mirroring FastAPI routes
-├── server/                           # causalEngine.ts, liveSimulator.ts, ragEngine.ts, causal.test.ts (6/6 node:test)
+├── server/                           # causalEngine.ts, dataLoader.ts, ragAndAgent.ts, metaMuseClient.ts, multimodalIngestor.ts, v5ToolsAndPhysics.ts, causal.test.ts + v5.test.ts (14/14 node:test)
 ├── Dockerfile                        # Non-root Python 3.12-slim single-worker image (pre-baked FastEmbed + artifacts)
 ├── pyproject.toml                    # Dependencies & pytest config (testpaths=["tests"], pythonpath=["."])
 ├── docs/
-│   ├── ARCHITECTURE.md               # Backend modules, 4-route B2B SaaS UI, 2D P&ID & lazy 3D Twin spec
-│   ├── API_REFERENCE.md              # Frozen Backend <-> Frontend REST/SSE contracts & TypeScript client spec
+│   ├── ARCHITECTURE.md               # v6.1 causal math, zero-leakage physics, multi-turn Meta Cloud AI & 2D/3D UI spec
+│   ├── API_REFERENCE.md              # Frozen REST/SSE contracts (M0–v6.1) & TypeScript ScmSnapshot client spec
 │   ├── EVALUATION_SPEC.md            # 6-layer automated AI evaluation metrics, ablations & release gates
 │   ├── MODEL_TRAINING_PLAN.md        # Track A CausalTCN (ONNX) + Track B Meta API -> Colab QLoRA Llama-3.2-3B
-│   ├── ROADMAP.md                    # Completed M0-M5B / v3.2-v4.1 & remaining M6 deck items
+│   ├── ROADMAP.md                    # Completed M0-M6 / v3.2-v6.1 release ledger
 │   ├── SKILLS_AND_MCPS_PLAYBOOK.md   # Best skill + MCP routing per task & excluded-tool guardrails
-│   ├── SUBMISSION_DECK_GUIDE.md      # Official SNH'26 5-section PPT & 10-item AI Track checklist
+│   ├── SUBMISSION_DECK_GUIDE.md      # Presentation-ready SNH'26 PPT guide, 3-min demo script & 10-item AI Track checklist
 │   ├── verification/                 # Reusable domain verification playbooks (README.md + subsystem guides)
 │   └── designs/
 │       ├── causaltwin_v2_concepts_brief.md       # EGM brainstorm brief (authoritative)

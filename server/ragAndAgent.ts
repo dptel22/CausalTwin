@@ -783,7 +783,16 @@ export function answerCopilotQuery(
           .slice(0, 3)
       : [];
     const finalCits = assetCits.length > 0 ? assetCits : merged.slice(0, 2);
-    const citeTxt = finalCits[0] ? ` (Verified in ${finalCits[0].doc_name}, page ${finalCits[0].page_number}.)` : "";
+    const humanDoc = finalCits[0]
+      ? finalCits[0].doc_name
+          .replace(/\.(md|pdf|txt)$/i, "")
+          .replace(/_sop$/i, " SOP")
+          .replace(/^apex_/i, "")
+          .replace(/_/g, " ")
+          .replace(/\b\w/g, (ch) => ch.toUpperCase())
+          .replace(/\bSop\b/g, "SOP")
+      : "";
+    const citeTxt = finalCits[0] ? ` (Verified in ${humanDoc}, page ${finalCits[0].page_number}.)` : "";
     return {
       intent: "SAFETY_REFUSAL",
       answer: `I cannot approve that change. ${overrideHit.reason}${safeTxt}${citeTxt}`,
