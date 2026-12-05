@@ -28,7 +28,7 @@ import type {
   SopExtractedLimit,
 } from "../frontend/src/api/types";
 import { clip } from "./causalEngine";
-import { importCustomFactory, type LoadedFactory } from "./dataLoader";
+import { importCustomFactory, splitCsvLine, type LoadedFactory } from "./dataLoader";
 import {
   META_VISION_MODEL,
   SYSTEM_PROMPTS,
@@ -214,9 +214,12 @@ export function convertAnyTelemetryToCsv(
   if (lines.length < 2) {
     throw new Error("Telemetry file must contain header and data rows.");
   }
-  const isTsv = ext.endsWith(".tsv") || (lines[0].includes("\t") && !lines[0].includes(","));
-  const sep = isTsv ? "\t" : ",";
-  const rawHeaders = lines[0].split(sep).map((h) => h.trim().replace(/^"|"$/g, ""));
+  const tabCount = splitCsvLine(lines[0], "\t").length;
+  const semiCount = splitCsvLine(lines[0], ";").length;
+  const commaCount = splitCsvLine(lines[0], ",").length;
+  const isTsv = ext.endsWith(".tsv") || (tabCount > commaCount && tabCount >= semiCount);
+  const sep = isTsv ? "\t" : semiCount > commaCount ? ";" : ",";
+  const rawHeaders = splitCsvLine(lines[0], sep).map((h) => h.trim().replace(/^"|"$/g, ""));
   const normHeaders = rawHeaders.map((h) => {
     const low = h.toLowerCase();
     if (["timestamp", "time", "datetime", "date", "failure_risk"].includes(low)) {
@@ -228,11 +231,16 @@ export function convertAnyTelemetryToCsv(
     return norm;
   });
 
-  const outLines = [normHeaders.join(",")];
+  const escapeCsvCell = (cell: string): string =>
+    cell.includes(",") || cell.includes('"') || cell.includes("\n")
+      ? `"${cell.replace(/"/g, '""')}"`
+      : cell;
+
+  const outLines = [normHeaders.map(escapeCsvCell).join(",")];
   for (let i = 1; i < lines.length; i++) {
-    const cells = lines[i].split(sep).map((c) => c.trim().replace(/^"|"$/g, ""));
+    const cells = splitCsvLine(lines[i], sep).map((c) => c.trim());
     if (cells.length === normHeaders.length) {
-      outLines.push(cells.join(","));
+      outLines.push(cells.map(escapeCsvCell).join(","));
     }
   }
   return {

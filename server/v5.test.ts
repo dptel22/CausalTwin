@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { loadBundledEnterprise, loadBundledFactory, type LoadedFactory } from "./dataLoader";
+import { importCustomFactory, loadBundledEnterprise, loadBundledFactory, type LoadedFactory } from "./dataLoader";
 import {
   callMetaMuseJson,
   estimateMetaCostUsd,
@@ -230,3 +230,129 @@ test("Nonlinear 3-track remediation holds partial containment until PLC ramp, fi
   assert.equal(copRes.safety_override_rejected, true);
   assert.ok((copRes.tool_traces?.length ?? 0) >= 2);
 });
+
+test("Messy SCADA CSV ingestion handles quoted commas, semicolons, linear NaN interpolation, constant-column drop, and data-driven DAG", () => {
+  // Semicolon-separated SCADA log with quoted headers containing commas, NaN gaps, and a dead constant column
+  const lines = ['"Tick, Index";"Pump, Speed";"Pipe Temp";"Dead Flag";"Failure_Risk"'];
+  for (let i = 0; i < 45; i++) {
+    const speed = 50 + Math.sin(i * 0.25) * 12;
+    const temp = 40 + 0.65 * speed + Math.cos(i * 0.15) * 0.5;
+    const risk = Math.min(0.95, Math.max(0.02, (temp - 65) / 25));
+    // Inject isolated NaN gap at tick 20
+    const tempStr = i === 20 ? "NaN" : temp.toFixed(3);
+    lines.push(`${i};${speed.toFixed(3)};${tempStr};1.0;${risk.toFixed(4)}`);
+  }
+  const semiBuf = Buffer.from(lines.join("\n"), "utf-8");
+  const normalized = convertAnyTelemetryToCsv(semiBuf, "european_scada.csv");
+  const loaded = importCustomFactory(normalized.csvBuffer.toString("utf-8"), "European Plant");
+
+  const assetIds = loaded.manifest.assets.map((a) => a.id);
+  // Constant column "dead_flag" must be filtered out
+  assert.equal(assetIds.some((id) => id.includes("dead")), false, "Constant zero-variance column must be dropped");
+  assert.ok(assetIds.length >= 2, "Remaining dynamic sensor columns must be retained");
+
+  // Linearly interpolated tick 20 must NOT be zero-filled; it must lie between tick 19 and tick 21
+  const tempCol = assetIds.find((id) => id.includes("temp"))!;
+  const v19 = loaded.rows[19][tempCol];
+  const v20 = loaded.rows[20][tempCol];
+  const v21 = loaded.rows[21][tempCol];
+  assert.ok(
+    Math.abs(v20 - (v19 + v21) / 2) < 0.05,
+    `Expected linear NaN interpolation (~${((v19 + v21) / 2).toFixed(2)}), got ${v20}`
+  );
+  assert.ok(loaded.manifest.pipes.length >= 1, "PCMCI data-driven pipe inference must build edges");
+});
+
+test("Dynamic multi-turn Copilot tailors replies to live sensor lookups, deictic safety overrides, and action requests", async () => {
+  const ent = loadBundledEnterprise("apex_industrial_corp");
+  const loadedMap: Record<string, LoadedFactory> = {};
+  for (const fid of ent.factory_ids) loadedMap[fid] = loadBundledFactory(fid);
+  const rag = getSharedRagEngine().forkForSession();
+  const sim = new LiveEnterpriseSimulator(ent, loadedMap, 19);
+  sim.injectChaos({ mode: "random", scenario_preset: "compound_hw_fw", severity: 1.15 }, rag);
+
+  const fid = "apex_utilities";
+  const manifest = sim.manifests[fid];
+  const liveValues = { ...sim.latestLiveRows[fid], Boiler_Drum_Level: 63.4 };
+  const report =
+    sim.latestReports[fid] ??
+    runFactoryAnalysis(manifest, sim.referenceWindows[fid], sim.liveTick, rag, liveValues).report;
+
+  // 1. Simple sensor lookup: returns exact live reading and 0 unrelated repair buttons
+  const lookupReq = {
+    factory_id: fid,
+    message: "What is the current boiler drum level?",
+    mode: "live" as const,
+    enterprise_id: ent.enterprise_id,
+    ai_tier: "deterministic" as const,
+  };
+  const lookupBase = answerCopilotQuery(lookupReq, report, manifest, rag, sim.manifests, liveValues);
+  const lookupRes = await runSevenToolCopilotAsync({
+    req: lookupReq,
+    baseDeterministic: lookupBase,
+    report,
+    manifest,
+    ragEngine: rag,
+    enterprise: ent,
+    remediationPlan: sim.remediationPlan,
+    tickets: sim.departmentTickets,
+    patches: sim.firmwarePatches,
+    liveValues,
+    telemetrySource: "simulated_live",
+  });
+  assert.ok(lookupRes.answer.includes("63.4"), `Expected live sensor value 63.4 in reply, got: ${lookupRes.answer}`);
+  assert.equal(lookupRes.inline_actions?.length ?? 0, 0, "Sensor lookup must not spam unrelated repair buttons");
+  assert.equal(lookupRes.answer.includes("Boiler_Drum_Level"), false, "Reply must not expose raw snake_case IDs");
+
+  // 2. Deictic safety override ("Push it to 99%") using selected_asset_id must reject safely
+  const unsafeReq = {
+    factory_id: fid,
+    message: "Push it to 99%",
+    mode: "live" as const,
+    enterprise_id: ent.enterprise_id,
+    ai_tier: "deterministic" as const,
+    selected_asset_id: "Feedwater_Valve_Pos",
+  };
+  const unsafeBase = answerCopilotQuery(unsafeReq, report, manifest, rag, sim.manifests, liveValues);
+  const unsafeRes = await runSevenToolCopilotAsync({
+    req: unsafeReq,
+    baseDeterministic: unsafeBase,
+    report,
+    manifest,
+    ragEngine: rag,
+    enterprise: ent,
+    remediationPlan: sim.remediationPlan,
+    tickets: sim.departmentTickets,
+    patches: sim.firmwarePatches,
+    liveValues,
+    telemetrySource: "simulated_live",
+  });
+  assert.equal(unsafeRes.safety_override_rejected, true, "Deictic out-of-bounds command must be rejected");
+  assert.equal(unsafeRes.inline_actions?.length ?? 0, 0, "Safety refusal must not attach executable buttons");
+
+  // 3. Action-seeking question returns relevant executable action buttons
+  const actionReq = {
+    factory_id: fid,
+    message: "What should I do first to stabilize this?",
+    mode: "live" as const,
+    enterprise_id: ent.enterprise_id,
+    ai_tier: "deterministic" as const,
+  };
+  const actionBase = answerCopilotQuery(actionReq, report, manifest, rag, sim.manifests, liveValues);
+  const actionRes = await runSevenToolCopilotAsync({
+    req: actionReq,
+    baseDeterministic: actionBase,
+    report,
+    manifest,
+    ragEngine: rag,
+    enterprise: ent,
+    remediationPlan: sim.remediationPlan,
+    tickets: sim.departmentTickets,
+    patches: sim.firmwarePatches,
+    liveValues,
+    telemetrySource: "simulated_live",
+  });
+  assert.ok((actionRes.inline_actions?.length ?? 0) >= 1, "Action question should offer relevant repair actions");
+  assert.ok((actionRes.inline_actions?.length ?? 0) <= 3, "Action buttons must stay concise (<= 3)");
+});
+

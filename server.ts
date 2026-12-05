@@ -835,7 +835,44 @@ app.post("/api/what-if", (req, res) => {
 app.post("/api/copilot/chat", async (req, res) => {
   try {
     const ctx = getOrCreateSession(req, res);
-    const body = req.body as CopilotChatRequest;
+    const rawBody = (req.body ?? {}) as CopilotChatRequest;
+    const message = typeof rawBody.message === "string" ? rawBody.message.trim().slice(0, 2000) : "";
+    if (!message) {
+      res.status(422).json({ detail: "Chat message must not be empty." });
+      return;
+    }
+
+    const sanitizedHistory = Array.isArray(rawBody.conversation_history)
+      ? rawBody.conversation_history
+          .filter(
+            (t): t is { role: "user" | "assistant"; content: string } =>
+              Boolean(t) &&
+              (t.role === "user" || t.role === "assistant") &&
+              typeof t.content === "string" &&
+              t.content.trim().length > 0
+          )
+          .slice(-8)
+          .map((t) => ({ role: t.role, content: t.content.trim().slice(0, 800) }))
+      : undefined;
+
+    const sanitizedInterventions: Record<string, number> | undefined =
+      rawBody.active_interventions && typeof rawBody.active_interventions === "object"
+        ? Object.fromEntries(
+            Object.entries(rawBody.active_interventions).filter(
+              ([, v]) => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= 1e6
+            )
+          )
+        : undefined;
+
+    const body: CopilotChatRequest = {
+      ...rawBody,
+      message,
+      conversation_history: sanitizedHistory,
+      selected_asset_id:
+        typeof rawBody.selected_asset_id === "string" ? rawBody.selected_asset_id.trim().slice(0, 128) : null,
+      active_interventions: sanitizedInterventions,
+    };
+
     let entManifests: Record<string, FactoryManifest> | undefined;
     let enterpriseObj: EnterpriseManifest | undefined;
     if (body.enterprise_id) {
@@ -857,8 +894,9 @@ app.post("/api/copilot/chat", async (req, res) => {
         return;
       }
       const report = getOrComputeLiveReport(ctx, sim, body.factory_id);
+      const liveRow = sim.latestLiveRows[body.factory_id];
       if (report) {
-        const baseDet = answerCopilotQuery(body, report, manifest, ctx.ragEngine, entManifests);
+        const baseDet = answerCopilotQuery(body, report, manifest, ctx.ragEngine, entManifests, liveRow);
         const reply = await runSevenToolCopilotAsync({
           req: body,
           baseDeterministic: baseDet,
@@ -871,6 +909,9 @@ app.post("/api/copilot/chat", async (req, res) => {
           tickets: sim.departmentTickets,
           patches: sim.firmwarePatches,
           sessionSpendUsd: ctx.tokenTotals.estimated_cost_usd,
+          liveValues: liveRow,
+          allLiveValues: sim.latestLiveRows,
+          telemetrySource: sim.telemetrySource,
         });
         recordSessionTokens(ctx, reply.token_usage);
         res.json(reply);
@@ -1556,7 +1597,7 @@ app.post("/api/enterprises/:enterpriseId/ingest", (req, res) => {
     const ctx = getOrCreateSession(req, res);
     const sim = ensureLiveSimulator(ctx, req.params.enterpriseId);
     const body = req.body as LiveIngestRequest;
-    res.json(sim.ingestExternalValues(body.factory_id, body.values ?? {}));
+    res.json(sim.ingestExternalValues(body.factory_id, body.values ?? {}, ctx.ragEngine));
   } catch (err) {
     const detail = err instanceof Error ? err.message : "Ingest failed.";
     res.status(422).json({ detail });

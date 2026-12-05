@@ -58,7 +58,94 @@ export function pearsonCorr(a: number[], b: number[]): number {
     varB += db * db;
   }
   if (varA <= 1e-12 || varB <= 1e-12) return 0;
-  return cov / Math.sqrt(varA * varB);
+  return clip(cov / Math.sqrt(varA * varB), -1.0, 1.0);
+}
+
+/** Complementary error function approximation (Abramowitz & Stegun 7.1.26, max error < 1.5e-7). */
+function erfcApprox(x: number): number {
+  const ax = Math.abs(x);
+  const t = 1.0 / (1.0 + 0.3275911 * ax);
+  const poly =
+    t *
+    (0.254829592 +
+      t *
+        (-0.284496736 +
+          t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))));
+  const res = poly * Math.exp(-ax * ax);
+  return x >= 0 ? res : 2.0 - res;
+}
+
+/** Lag-1 autocorrelation clamped to [-0.95, 0.95] for Bartlett effective degrees of freedom. */
+function lag1Autocorr(arr: number[]): number {
+  if (arr.length < 6) return 0;
+  return clip(pearsonCorr(arr.slice(0, -1), arr.slice(1)), -0.95, 0.95);
+}
+
+/**
+ * Frisch-Waugh-Lovell partial correlation r(X, Y | Z) conditioned on a 1D confounder Z (e.g. Y_{t-1}).
+ * Eliminates autocorrelation-induced false lag inflation (Runge et al., Science Advances 2019 — PCMCI).
+ */
+export function partialCorrGivenZ(x: number[], y: number[], z: number[]): number {
+  const n = Math.min(x.length, y.length, z.length);
+  if (n < 6) return pearsonCorr(x, y);
+  let meanX = 0;
+  let meanY = 0;
+  let meanZ = 0;
+  for (let i = 0; i < n; i++) {
+    meanX += x[i];
+    meanY += y[i];
+    meanZ += z[i];
+  }
+  meanX /= n;
+  meanY /= n;
+  meanZ /= n;
+
+  let varZ = 0;
+  let covXZ = 0;
+  let covYZ = 0;
+  for (let i = 0; i < n; i++) {
+    const dz = z[i] - meanZ;
+    varZ += dz * dz;
+    covXZ += (x[i] - meanX) * dz;
+    covYZ += (y[i] - meanY) * dz;
+  }
+  if (varZ <= 1e-10) return pearsonCorr(x, y);
+
+  const bXZ = covXZ / varZ;
+  const bYZ = covYZ / varZ;
+  const rx: number[] = new Array(n);
+  const ry: number[] = new Array(n);
+  let varRX = 0;
+  let varRY = 0;
+  for (let i = 0; i < n; i++) {
+    const dz = z[i] - meanZ;
+    rx[i] = x[i] - meanX - bXZ * dz;
+    ry[i] = y[i] - meanY - bYZ * dz;
+    varRX += rx[i] * rx[i];
+    varRY += ry[i] * ry[i];
+  }
+  if (varRX <= 1e-10 || varRY <= 1e-10) return pearsonCorr(x, y);
+  return pearsonCorr(rx, ry);
+}
+
+/**
+ * Two-sided Fisher-z / Bartlett effective-sample-size significance test for autocorrelated time series.
+ * Uses Pyper & Peterman (1998) effective sample size N_eff = clip(N * (1 - rx*ry)/(1 + rx*ry), 4, N).
+ */
+export function autocorrelationAdjustedPValue(
+  r: number,
+  n: number,
+  rhoX: number,
+  rhoY: number
+): number {
+  const absR = clip(Math.abs(r), 0, 0.999999);
+  if (absR < 1e-9 || n < 5) return 1.0;
+  const prod = clip(rhoX * rhoY, -0.9, 0.9);
+  const nEff = clip((n * (1.0 - prod)) / (1.0 + prod), 4.0, n);
+  const fisherZ = 0.5 * Math.log((1.0 + absR) / (1.0 - absR));
+  const zStat = fisherZ * Math.sqrt(Math.max(1.0, nEff - 3.0));
+  const pVal = erfcApprox(zStat / Math.SQRT2);
+  return clip(pVal, 1e-12, 1.0);
 }
 
 /** Solve symmetric positive-definite linear system A x = b via Gaussian elimination with partial pivoting. */
@@ -253,21 +340,37 @@ export function discoverCausalDag(
     if (!nodeSet.has(u) || !nodeSet.has(v)) continue;
     if (addsCycle(u, v)) continue;
 
-    // Pick best non-negative lag in [0..maxLag] by |Pearson r|
+    // PCMCI-inspired lag selection: condition on target's own lag-1 state Y_{t-1} to remove
+    // autocorrelation-induced false lag inflation (Runge et al., Science Advances 2019).
     let bestLag = 0;
-    let bestR = 0;
+    let bestPartialR = 0;
+    let bestRawR = 0;
+    let bestPVal = 1.0;
     const n = windowRows.length;
-    for (let tau = 0; tau <= Math.min(maxLag, Math.max(0, n - 10)); tau++) {
+    const maxTau = Math.min(maxLag, Math.max(0, n - 10));
+    const uSeries = windowRows.map((row) => row[u] ?? 0);
+    const vSeries = windowRows.map((row) => row[v] ?? 0);
+    const rhoU = lag1Autocorr(uSeries);
+    const rhoV = lag1Autocorr(vSeries);
+
+    for (let tau = 0; tau <= maxTau; tau++) {
+      const startI = Math.max(1, tau);
       const xs: number[] = [];
       const ys: number[] = [];
-      for (let i = tau; i < n; i++) {
-        xs.push(windowRows[i - tau][u] ?? 0);
-        ys.push(windowRows[i][v] ?? 0);
+      const yLag1: number[] = [];
+      for (let i = startI; i < n; i++) {
+        xs.push(uSeries[i - tau]);
+        ys.push(vSeries[i]);
+        yLag1.push(vSeries[i - 1]);
       }
-      const r = pearsonCorr(xs, ys);
-      if (Math.abs(r) > Math.abs(bestR)) {
-        bestR = r;
+      const rawR = pearsonCorr(xs, ys);
+      const partR = xs.length >= 12 ? partialCorrGivenZ(xs, ys, yLag1) : rawR;
+      const score = Math.abs(partR);
+      if (score > Math.abs(bestPartialR) || (tau === 0 && bestPartialR === 0)) {
+        bestPartialR = partR;
+        bestRawR = rawR;
         bestLag = tau;
+        bestPVal = autocorrelationAdjustedPValue(partR, xs.length, rhoU, rhoV);
       }
     }
 
@@ -275,21 +378,138 @@ export function discoverCausalDag(
     children[u].push(v);
     effectiveLags.set(`${u}->${v}`, bestLag);
 
-    const pVal = Math.max(1e-6, Math.exp(-0.5 * windowRows.length * bestR * bestR));
+    const displayR = Math.abs(bestPartialR) > 1e-4 ? bestPartialR : bestRawR;
     const uLabel = assetMap.get(u)?.label ?? u;
     const vLabel = assetMap.get(v)?.label ?? v;
     causalEdges.push({
       source: u,
       target: v,
-      weight: Number(bestR.toFixed(4)),
+      weight: Number(displayR.toFixed(4)),
       lag: bestLag,
-      p_value: Number(pVal.toFixed(6)),
+      p_value: Number(bestPVal.toFixed(6)),
       status: "VERIFIED_CAUSAL",
-      plain_explanation: `${uLabel} drives ${vLabel} (r=${bestR.toFixed(2)}, lag=${bestLag}s).`,
+      plain_explanation: `${uLabel} drives ${vLabel} (partial r=${displayR.toFixed(2)}, lag=${bestLag}s, p=${bestPVal.toExponential(1)}).`,
     });
   }
 
   return { nodes, parents, children, edges: causalEdges, effectiveLags };
+}
+
+/**
+ * Data-driven cycle-free DAG inference for auto-imported CSV factories without a manifest.
+ * Uses lag-conditioned PCMCI partial correlation into target_metric and between significant pairs.
+ */
+export function inferDataDrivenPipes(
+  rows: Record<string, number>[],
+  assets: AssetSpec[],
+  targetMetric: string,
+  maxLag = 2
+): [string, string][] {
+  const nonTarget = assets.filter((a) => a.id !== targetMetric);
+  if (nonTarget.length === 0) return [];
+
+  const series: Record<string, number[]> = {};
+  const rhos: Record<string, number> = {};
+  for (const a of assets) {
+    const arr = rows.map((r) => r[a.id] ?? a.nominal_value);
+    series[a.id] = arr;
+    rhos[a.id] = lag1Autocorr(arr);
+  }
+
+  const n = rows.length;
+  const maxTau = Math.min(maxLag, Math.max(0, n - 10));
+
+  const bestDirectedScore = (u: string, v: string): { r: number; lag: number; p: number } => {
+    let bestR = 0;
+    let bestLag = 0;
+    let bestP = 1.0;
+    for (let tau = 0; tau <= maxTau; tau++) {
+      const startI = Math.max(1, tau);
+      const xs: number[] = [];
+      const ys: number[] = [];
+      const yLag1: number[] = [];
+      for (let i = startI; i < n; i++) {
+        xs.push(series[u][i - tau]);
+        ys.push(series[v][i]);
+        yLag1.push(series[v][i - 1]);
+      }
+      const r = xs.length >= 12 ? partialCorrGivenZ(xs, ys, yLag1) : pearsonCorr(xs, ys);
+      if (Math.abs(r) > Math.abs(bestR)) {
+        bestR = r;
+        bestLag = tau;
+        bestP = autocorrelationAdjustedPValue(r, xs.length, rhos[u], rhos[v]);
+      }
+    }
+    return { r: bestR, lag: bestLag, p: bestP };
+  };
+
+  // Order non-target nodes by upstream-ness (lower direct |r| with target tends to sit upstream)
+  const targetScores = new Map<string, { r: number; lag: number; p: number }>();
+  for (const a of nonTarget) {
+    targetScores.set(a.id, bestDirectedScore(a.id, targetMetric));
+  }
+
+  const pipes: [string, string][] = [];
+  const children: Record<string, string[]> = Object.fromEntries(assets.map((a) => [a.id, []]));
+  const addsCycle = (u: string, v: string): boolean => {
+    if (u === v) return true;
+    const seen = new Set<string>();
+    const stack = [v];
+    while (stack.length > 0) {
+      const cur = stack.pop()!;
+      if (cur === u) return true;
+      if (seen.has(cur)) continue;
+      seen.add(cur);
+      for (const nxt of children[cur] ?? []) stack.push(nxt);
+    }
+    return false;
+  };
+
+  const candidates: Array<{ u: string; v: string; score: number }> = [];
+  for (let i = 0; i < nonTarget.length; i++) {
+    for (let j = i + 1; j < nonTarget.length; j++) {
+      const a = nonTarget[i].id;
+      const b = nonTarget[j].id;
+      const ab = bestDirectedScore(a, b);
+      const ba = bestDirectedScore(b, a);
+      const preferAB =
+        ab.lag > ba.lag ||
+        (ab.lag === ba.lag && Math.abs(ab.r) >= Math.abs(ba.r));
+      const win = preferAB ? { u: a, v: b, res: ab } : { u: b, v: a, res: ba };
+      if (Math.abs(win.res.r) >= 0.22 && win.res.p <= 0.15) {
+        candidates.push({ u: win.u, v: win.v, score: Math.abs(win.res.r) });
+      }
+    }
+  }
+  candidates.sort((a, b) => b.score - a.score);
+  const inCount: Record<string, number> = Object.fromEntries(assets.map((a) => [a.id, 0]));
+  for (const c of candidates) {
+    if (inCount[c.v] >= 2) continue;
+    if (!addsCycle(c.u, c.v)) {
+      pipes.push([c.u, c.v]);
+      children[c.u].push(c.v);
+      inCount[c.v] += 1;
+    }
+  }
+
+  // Connect strongest drivers (and any sink non-target nodes) into target_metric
+  const rankedToTarget = [...nonTarget].sort(
+    (a, b) => Math.abs(targetScores.get(b.id)?.r ?? 0) - Math.abs(targetScores.get(a.id)?.r ?? 0)
+  );
+  const connectedToTarget = new Set<string>();
+  for (const a of rankedToTarget) {
+    const sc = targetScores.get(a.id)!;
+    const isSink = (children[a.id]?.length ?? 0) === 0;
+    if (isSink || (Math.abs(sc.r) >= 0.2 && sc.p <= 0.15 && connectedToTarget.size < 4)) {
+      pipes.push([a.id, targetMetric]);
+      children[a.id].push(targetMetric);
+      connectedToTarget.add(a.id);
+    }
+  }
+  if (connectedToTarget.size === 0 && rankedToTarget.length > 0) {
+    pipes.push([rankedToTarget[0].id, targetMetric]);
+  }
+  return pipes;
 }
 
 export class LagAlignedInvertibleSCM {
@@ -304,6 +524,7 @@ export class LagAlignedInvertibleSCM {
   isLogit: Record<string, boolean> = {};
   baselineMedians: Record<string, number> = {};
   featureStds: Record<string, number> = {};
+  residualStds: Record<string, number> = {};
 
   constructor(targetMetric: string, yieldMetric: string | null = null) {
     this.targetMetric = targetMetric;
@@ -424,6 +645,28 @@ export class LagAlignedInvertibleSCM {
       this.gammas[node] = 1.0 / (1.0 - rho);
       this.weights[node] = wMap;
     }
+
+    // Calibrate structural exogenous residual scales (Budhathoki et al., ICML 2022)
+    for (const node of topo) {
+      const pa = this.parents[node] ?? [];
+      const gamma = this.gammas[node] ?? 1.0;
+      const wMap = this.weights[node] ?? {};
+      const resList: number[] = [];
+      for (const row of baseRows) {
+        const cur = this.isLogit[node]
+          ? logit(row[node] ?? 0.0) - logit(this.baselineMedians[node] ?? 0.05)
+          : (row[node] ?? 0.0) - (this.baselineMedians[node] ?? 0.0);
+        let explained = 0;
+        for (const p of pa) {
+          const dp = this.isLogit[p]
+            ? logit(row[p] ?? 0.0) - logit(this.baselineMedians[p] ?? 0.05)
+            : (row[p] ?? 0.0) - (this.baselineMedians[p] ?? 0.0);
+          explained += (wMap[p] ?? 0.0) * dp;
+        }
+        resList.push(cur - gamma * explained);
+      }
+      this.residualStds[node] = Math.max(stdDev(resList), 0.15 * (this.featureStds[node] ?? 1.0), 1e-4);
+    }
   }
 
   evaluateCounterfactual(
@@ -499,6 +742,53 @@ export class LagAlignedInvertibleSCM {
     return anc;
   }
 
+  getDescendants(source: string): Set<string> {
+    const desc = new Set<string>();
+    const stack = [...(this.children[source] ?? [])];
+    while (stack.length > 0) {
+      const cur = stack.pop()!;
+      if (desc.has(cur)) continue;
+      desc.add(cur);
+      for (const ch of this.children[cur] ?? []) stack.push(ch);
+    }
+    return desc;
+  }
+
+  /**
+   * Abduct structural exogenous noise residuals u_i = (X_i - nominal_i) - gamma_i * sum(w_ip * (X_p - nominal_p))
+   * relative to healthy equilibrium (Budhathoki et al., ICML 2022).
+   * Passive mediators propagating an upstream shock have u_i ≈ 0; true root causes carry large |u_i|.
+   */
+  abductExogenousResiduals(factualRow: Record<string, number>): Record<string, number> {
+    const residuals: Record<string, number> = {};
+    for (const node of this.topoOrder) {
+      const nom = this.baselineMedians[node] ?? 0.0;
+      const cur = factualRow[node] ?? nom;
+      const dev = this.isLogit[node] ? logit(cur) - logit(nom) : cur - nom;
+      const pa = this.parents[node] ?? [];
+      if (pa.length === 0) {
+        residuals[node] = dev;
+        continue;
+      }
+      const gamma = this.gammas[node] ?? 1.0;
+      const wMap = this.weights[node] ?? {};
+      let explained = 0.0;
+      for (const p of pa) {
+        const pNom = this.baselineMedians[p] ?? 0.0;
+        const pCur = factualRow[p] ?? pNom;
+        const pDev = this.isLogit[p] ? logit(pCur) - logit(pNom) : pCur - pNom;
+        explained += (wMap[p] ?? 0.0) * pDev;
+      }
+      residuals[node] = dev - gamma * explained;
+    }
+    return residuals;
+  }
+
+  /**
+   * Exact O(|V|) Exogenous-Noise Shapley Root-Cause Attribution (Budhathoki et al., ICML 2022).
+   * In a linear-Gaussian + logit-output SCM, neutralizing exogenous noise u_i -> 0 yields
+   * subset-invariant marginal logit relief, giving exact Shapley attribution with zero mediator double-counting.
+   */
   decomposeRootCauses(
     factualRow: Record<string, number>,
     manifest: FactoryManifest,
@@ -510,8 +800,17 @@ export class LagAlignedInvertibleSCM {
     const ancestors = this.getAncestors(this.targetMetric);
     const assetMap = new Map(manifest.assets.map((a) => [a.id, a]));
     const factualLogit = this.isLogit[this.targetMetric] ? logit(baselineRisk) : baselineRisk;
+    const exoResiduals = this.abductExogenousResiduals(factualRow);
 
-    const raw: Array<{ aid: string; eff: number; riskAfter: number; z: number }> = [];
+    const raw: Array<{
+      aid: string;
+      shapleyEff: number;
+      doEff: number;
+      riskAfter: number;
+      z: number;
+      condZ: number;
+    }> = [];
+
     for (const asset of manifest.assets) {
       const aid = asset.id;
       if (aid === this.targetMetric || aid === this.yieldMetric || !ancestors.has(aid)) continue;
@@ -522,21 +821,35 @@ export class LagAlignedInvertibleSCM {
       const isRoot = (this.parents[aid] ?? []).length === 0;
       if (!isActionable && !isRoot) continue;
 
-      const cf = this.evaluateCounterfactual({ [aid]: nominalVal }, factualRow);
-      const riskAfter = clip(cf[this.targetMetric] ?? baselineRisk, 0.0, 1.0);
-      const cfLogit = this.isLogit[this.targetMetric] ? logit(riskAfter) : riskAfter;
-      const eff = Math.max(0.0, factualLogit - cfLogit);
-      raw.push({ aid, eff, riskAfter, z });
+      const uI = exoResiduals[aid] ?? 0.0;
+      const condZ = Math.abs(uI) / Math.max(this.residualStds[aid] ?? this.featureStds[aid] ?? 1.0, 1e-4);
+
+      // Exact exogenous-noise Shapley value in logit space: neutralize u_i -> 0 via exogenousOffsets
+      const cfExo = this.evaluateCounterfactual({}, factualRow, { [aid]: -uI });
+      const exoRiskAfter = clip(cfExo[this.targetMetric] ?? baselineRisk, 0.0, 1.0);
+      const exoLogitAfter = this.isLogit[this.targetMetric] ? logit(exoRiskAfter) : exoRiskAfter;
+      const shapleyEff = Math.max(0.0, factualLogit - exoLogitAfter);
+
+      // Physical do(aid = nominal) counterfactual for operator-facing "if fixed alone" risk
+      const cfDo = this.evaluateCounterfactual({ [aid]: nominalVal }, factualRow);
+      const riskAfter = clip(cfDo[this.targetMetric] ?? baselineRisk, 0.0, 1.0);
+      const doLogitAfter = this.isLogit[this.targetMetric] ? logit(riskAfter) : riskAfter;
+      const doEff = Math.max(0.0, factualLogit - doLogitAfter);
+
+      raw.push({ aid, shapleyEff, doEff, riskAfter, z, condZ });
     }
 
-    const totalEffect = raw.reduce((acc, it) => acc + it.eff, 0);
+    const totalShapley = raw.reduce((acc, it) => acc + it.shapleyEff, 0);
+    const useDoFallback = totalShapley < 0.05;
+    const totalEffect = useDoFallback ? raw.reduce((acc, it) => acc + it.doEff, 0) : totalShapley;
     if (totalEffect < 0.05) return [];
 
     const items: RootCauseItem[] = [];
-    for (const { aid, eff, riskAfter, z } of raw) {
+    for (const { aid, shapleyEff, doEff, riskAfter, z, condZ } of raw) {
+      const eff = useDoFallback ? doEff : shapleyEff;
       const share = totalEffect > 1e-6 ? eff / totalEffect : 0.0;
       const asset = assetMap.get(aid)!;
-      if (share < minShare && !(ACTIONABLE_DOMAINS.has(asset.domain_type) && z >= 1.5 && eff > 1e-4)) {
+      if (share < minShare && !(ACTIONABLE_DOMAINS.has(asset.domain_type) && condZ >= 1.5 && eff > 1e-4)) {
         continue;
       }
       const nom = this.baselineMedians[aid] ?? asset.nominal_value;
@@ -636,8 +949,23 @@ export function checkSafetyViolations(
       continue;
     }
     const val = state[asset.id];
+    if (!Number.isFinite(val)) continue;
+    const unit = asset.unit ? ` ${asset.unit}` : "";
     if (val < asset.bounds.min - 1e-6 || val > asset.bounds.max + 1e-6) {
-      violations.push(`${asset.label} (${val.toFixed(2)}) outside [${asset.bounds.min}, ${asset.bounds.max}]`);
+      violations.push(
+        `${asset.label} (${val.toFixed(2)}${unit}) is outside safe range [${asset.bounds.min}, ${asset.bounds.max}]${unit}`
+      );
+      continue;
+    }
+    if (asset.bounds.danger_above !== null && val > asset.bounds.danger_above + 1e-6) {
+      violations.push(
+        `${asset.label} (${val.toFixed(2)}${unit}) is above high limit (${asset.bounds.danger_above}${unit})`
+      );
+    }
+    if (asset.bounds.danger_below !== null && val < asset.bounds.danger_below - 1e-6) {
+      violations.push(
+        `${asset.label} (${val.toFixed(2)}${unit}) is below low limit (${asset.bounds.danger_below}${unit})`
+      );
     }
   }
   return violations;
@@ -784,38 +1112,160 @@ export function optimizeJointMultiLever(
     return Math.max(scm.featureStds[a.id] ?? 0.0, 0.1 * span, 1e-2);
   });
   const safeLogit = logit(safeThreshold);
-  const baseLogit = logit(baselineRisk);
+  const leverIdSet = new Set(levers.map((a) => a.id));
 
-  const sensitivities = levers.map((a, idx) => {
-    const eps = Math.max(1e-3, 0.01 * scales[idx]);
-    const cf = scm.evaluateCounterfactual({ [a.id]: xFactual[idx] + eps }, factualRow, exogenousOffsets);
-    return (logit(cf[manifest.target_metric] ?? baselineRisk) - baseLogit) / eps;
-  });
-
-  const x = levers.map((a, idx) => clip(a.nominal_value, bounds[idx][0], bounds[idx][1]));
-  const penalty = 500.0;
-  for (let iter = 0; iter < 60; iter++) {
-    let maxDiff = 0;
-    for (let i = 0; i < levers.length; i++) {
-      let otherLogitShift = 0;
-      for (let j = 0; j < levers.length; j++) {
-        if (j !== i) otherLogitShift += sensitivities[j] * (x[j] - xFactual[j]);
-      }
-      const g = sensitivities[i];
-      const invVar = 1.0 / (scales[i] * scales[i]);
-      const slackAtFactual = baseLogit + otherLogitShift - safeLogit;
-      let cand = xFactual[i];
-      if (slackAtFactual > 0 && Math.abs(g) > 1e-8) {
-        const dxOpt = (-penalty * g * slackAtFactual) / (invVar + penalty * g * g);
-        const dxConstraint = -slackAtFactual / g;
-        const dx = Math.abs(dxOpt) > Math.abs(dxConstraint) ? dxConstraint : dxOpt;
-        cand = xFactual[i] + dx;
-      }
-      const next = clip(cand, bounds[i][0], bounds[i][1]);
-      maxDiff = Math.max(maxDiff, Math.abs(next - x[i]));
-      x[i] = next;
+  // Build exact two-sided shifted DT-CBF downstream barrier targets (Agrawal & Sreenath RSS 2017; Ames et al. ECC 2019)
+  const descendants = new Set<string>();
+  for (const lid of leverIdSet) {
+    for (const d of scm.getDescendants(lid)) descendants.add(d);
+  }
+  const factualCbf = computeCbfMargins(factualRow, manifest, sigmaEst);
+  const gammaCbf = 0.35;
+  interface CbfTarget {
+    aid: string;
+    side: "hi" | "lo";
+    limit: number;
+    rhs: number;
+    scale: number;
+  }
+  const cbfTargets: CbfTarget[] = [];
+  for (const aid of scm.topoOrder) {
+    if (leverIdSet.has(aid) || aid === manifest.target_metric || aid === manifest.yield_metric) continue;
+    if (descendants.size > 0 && !descendants.has(aid)) continue;
+    const asset = assetMap.get(aid);
+    if (!asset) continue;
+    const span = Math.max(asset.bounds.max - asset.bounds.min, 1e-3);
+    const mDyn = factualCbf.margins[aid]?.m_dyn ?? 0.02 * span;
+    const fVal = factualRow[aid] ?? asset.nominal_value;
+    if (asset.bounds.danger_above !== null) {
+      const hNowHi = asset.bounds.danger_above - fVal;
+      const rhsHi = Math.max(0.0, (1.0 - gammaCbf) * hNowHi) + gammaCbf * mDyn;
+      cbfTargets.push({ aid, side: "hi", limit: asset.bounds.danger_above, rhs: rhsHi, scale: span });
     }
-    if (maxDiff < 1e-6) break;
+    if (asset.bounds.danger_below !== null) {
+      const hNowLo = fVal - asset.bounds.danger_below;
+      const rhsLo = Math.max(0.0, (1.0 - gammaCbf) * hNowLo) + gammaCbf * mDyn;
+      cbfTargets.push({ aid, side: "lo", limit: asset.bounds.danger_below, rhs: rhsLo, scale: span });
+    }
+  }
+
+  const toIvMap = (vec: number[]): Record<string, number> => {
+    const m: Record<string, number> = {};
+    for (let i = 0; i < levers.length; i++) m[levers[i].id] = vec[i];
+    return m;
+  };
+
+  // Compute exact joint Jacobian on mutilated do(levers) graph (prevents ancestor-lever double-counting!)
+  const p = levers.length;
+  const baseEval = scm.evaluateCounterfactual(toIvMap(xFactual), factualRow, exogenousOffsets);
+  const baseRiskLogit = logit(clip(baseEval[manifest.target_metric] ?? baselineRisk, 1e-4, 1 - 1e-4));
+  const jRisk: number[] = new Array(p).fill(0);
+  const jCbf: number[][] = cbfTargets.map(() => new Array(p).fill(0));
+  for (let i = 0; i < p; i++) {
+    const eps = Math.max(1e-3, 0.01 * scales[i]);
+    const xPert = [...xFactual];
+    xPert[i] += eps;
+    const cfPert = scm.evaluateCounterfactual(toIvMap(xPert), factualRow, exogenousOffsets);
+    const riskLogitPert = logit(clip(cfPert[manifest.target_metric] ?? baselineRisk, 1e-4, 1 - 1e-4));
+    jRisk[i] = (riskLogitPert - baseRiskLogit) / eps;
+    for (let c = 0; c < cbfTargets.length; c++) {
+      const t = cbfTargets[c];
+      const vBase = baseEval[t.aid] ?? 0;
+      const vPert = cfPert[t.aid] ?? 0;
+      const dh = t.side === "hi" ? -(vPert - vBase) : vPert - vBase;
+      jCbf[c][i] = dh / eps;
+    }
+  }
+
+  const wRisk = 500.0;
+  const wCbf = 2000.0;
+  const evalObjective = (vec: number[]): { loss: number; cf: Record<string, number>; rSlack: number; cSlacks: number[] } => {
+    const cf = scm.evaluateCounterfactual(toIvMap(vec), factualRow, exogenousOffsets);
+    let loss = 0.0;
+    for (let i = 0; i < p; i++) {
+      const d = (vec[i] - xFactual[i]) / scales[i];
+      loss += d * d;
+    }
+    const rLogit = logit(clip(cf[manifest.target_metric] ?? baselineRisk, 1e-4, 1 - 1e-4));
+    const rSlack = Math.max(0.0, rLogit - safeLogit);
+    loss += wRisk * rSlack * rSlack;
+    const cSlacks: number[] = [];
+    for (let c = 0; c < cbfTargets.length; c++) {
+      const t = cbfTargets[c];
+      const v = cf[t.aid] ?? 0;
+      const h = t.side === "hi" ? t.limit - v : v - t.limit;
+      const sl = Math.max(0.0, t.rhs - h);
+      cSlacks.push(sl);
+      const normSl = sl / Math.max(t.scale, 1e-2);
+      loss += wCbf * normSl * normSl;
+    }
+    return { loss, cf, rSlack, cSlacks };
+  };
+
+  // Projected Levenberg-Marquardt with Armijo backtracking over safe actuator box [lo_i, hi_i]
+  let x = levers.map((a, idx) => clip(a.nominal_value, bounds[idx][0], bounds[idx][1]));
+  let cur = evalObjective(x);
+  const factualEval = evalObjective(xFactual);
+  if (factualEval.loss < cur.loss) {
+    x = [...xFactual];
+    cur = factualEval;
+  }
+
+  let damping = 1e-2;
+  for (let iter = 0; iter < 25; iter++) {
+    const H: number[][] = Array.from({ length: p }, () => new Array(p).fill(0));
+    const g: number[] = new Array(p).fill(0);
+
+    for (let i = 0; i < p; i++) {
+      const invS2 = 2.0 / (scales[i] * scales[i]);
+      g[i] += invS2 * (x[i] - xFactual[i]);
+      H[i][i] += invS2 + damping;
+    }
+    if (cur.rSlack > 1e-7) {
+      for (let i = 0; i < p; i++) {
+        g[i] += 2.0 * wRisk * cur.rSlack * jRisk[i];
+        for (let k = i; k < p; k++) {
+          const hv = 2.0 * wRisk * jRisk[i] * jRisk[k];
+          H[i][k] += hv;
+          if (k !== i) H[k][i] += hv;
+        }
+      }
+    }
+    for (let c = 0; c < cbfTargets.length; c++) {
+      const sl = cur.cSlacks[c];
+      if (sl <= 1e-7) continue;
+      const invSc2 = 1.0 / Math.max(cbfTargets[c].scale * cbfTargets[c].scale, 1e-4);
+      for (let i = 0; i < p; i++) {
+        // d(sl)/dx_i = -d(h)/dx_i = -jCbf[c][i]
+        g[i] += -2.0 * wCbf * invSc2 * sl * jCbf[c][i];
+        for (let k = i; k < p; k++) {
+          const hv = 2.0 * wCbf * invSc2 * jCbf[c][i] * jCbf[c][k];
+          H[i][k] += hv;
+          if (k !== i) H[k][i] += hv;
+        }
+      }
+    }
+
+    const negG = g.map((v) => -v);
+    const step = solveLinearSystem(H, negG);
+    let improved = false;
+    for (const alpha of [1.0, 0.5, 0.25, 0.125, 0.05]) {
+      const cand = x.map((xi, idx) => clip(xi + alpha * step[idx], bounds[idx][0], bounds[idx][1]));
+      const candEval = evalObjective(cand);
+      if (candEval.loss < cur.loss - 1e-7) {
+        const maxMove = cand.reduce((m, v, idx) => Math.max(m, Math.abs(v - x[idx])), 0);
+        x = cand;
+        cur = candEval;
+        damping = Math.max(1e-4, damping * 0.5);
+        improved = true;
+        if (maxMove < 1e-6) iter = 25;
+        break;
+      }
+    }
+    if (!improved) {
+      damping *= 5.0;
+      if (damping > 1e4) break;
+    }
   }
 
   let interventions: Record<string, number> = {};
@@ -945,7 +1395,8 @@ export function evaluateEnterpriseCounterfactual(
   snapshots: Record<string, ScmSnapshot>,
   manifests: Record<string, FactoryManifest>,
   interventions: Record<string, Record<string, number>>,
-  tickIndex = 0
+  tickIndex = 0,
+  extraExogenousOffsets?: Record<string, Record<string, number>>
 ): EnterpriseWhatIfResult {
   const boundaryOffsets: Record<string, Record<string, number>> = {};
   const predictedStates: Record<string, Record<string, number>> = {};
@@ -957,7 +1408,15 @@ export function evaluateEnterpriseCounterfactual(
     const snap = snapshots[fid];
     const man = manifests[fid];
     if (!snap || !man) continue;
-    const cf = evaluateScmSnapshot(snap, interventions[fid] ?? {}, boundaryOffsets[fid]);
+    const mergedOffsets: Record<string, number> = { ...(extraExogenousOffsets?.[fid] ?? {}) };
+    for (const [aid, delta] of Object.entries(boundaryOffsets[fid] ?? {})) {
+      mergedOffsets[aid] = (mergedOffsets[aid] ?? 0.0) + delta;
+    }
+    const cf = evaluateScmSnapshot(
+      snap,
+      interventions[fid] ?? {},
+      Object.keys(mergedOffsets).length > 0 ? mergedOffsets : undefined
+    );
     const rounded: Record<string, number> = {};
     for (const [k, v] of Object.entries(cf)) rounded[k] = Number(v.toFixed(4));
     predictedStates[fid] = rounded;

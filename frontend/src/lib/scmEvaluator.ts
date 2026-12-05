@@ -59,16 +59,25 @@ export function evaluateSafetyViolations(
 ): string[] {
   const violations: string[] = [];
   for (const asset of manifest.assets) {
+    if (asset.id === manifest.target_metric || asset.id === manifest.yield_metric) {
+      continue;
+    }
     const val = predictedState[asset.id];
     if (val === undefined || !Number.isFinite(val)) continue;
-    const { danger_above, danger_below } = asset.bounds;
+    const { min, max, danger_above, danger_below } = asset.bounds;
     const unit = asset.unit ? ` ${asset.unit}` : "";
-    if (danger_above !== null && val > danger_above) {
+    if (val < min - 1e-6 || val > max + 1e-6) {
+      violations.push(
+        `${asset.label} (${val.toFixed(2)}${unit}) is outside safe range [${min}, ${max}]${unit}`
+      );
+      continue;
+    }
+    if (danger_above !== null && val > danger_above + 1e-6) {
       violations.push(
         `${asset.label} (${val.toFixed(2)}${unit}) is above high limit (${danger_above}${unit})`
       );
     }
-    if (danger_below !== null && val < danger_below) {
+    if (danger_below !== null && val < danger_below - 1e-6) {
       violations.push(
         `${asset.label} (${val.toFixed(2)}${unit}) is below low limit (${danger_below}${unit})`
       );

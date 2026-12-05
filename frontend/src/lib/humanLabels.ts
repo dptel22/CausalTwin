@@ -85,10 +85,11 @@ export function humanizeAssetName(assetId: string | null | undefined): string {
 
 export function humanizeEngineeringCopy(
   raw: string,
-  factoryNames?: Record<string, string>
+  factoryNames?: Record<string, string>,
+  assetLabels?: Record<string, string>
 ): string {
   if (!raw) return "";
-  return stripMarkdownFormatting(raw)
+  let out = stripMarkdownFormatting(raw)
     .replace(
       /\b(apex_utilities|skab_water_loop|apex_chemical|multistage_line|apex_robotics_cell|apex_robotics)\b/g,
       (id) =>
@@ -96,8 +97,33 @@ export function humanizeEngineeringCopy(
           id === "apex_robotics" ? "apex_robotics_cell" : id,
           factoryNames
         )
-    )
+    );
+
+  if (assetLabels) {
+    const entries = Object.entries(assetLabels).sort((a, b) => b[0].length - a[0].length);
+    for (const [id, label] of entries) {
+      if (!id.includes("_") && id === label) continue;
+      const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      out = out.replace(new RegExp(`\\b${escaped}\\b`, "g"), label);
+    }
+  }
+
+  return out
     .replace(/Blackboard wave coordinated \d+ plants[^.]*\.?\s*/gi, "")
+    .replace(/\bPART_REPLACED_VERIFIED\b/g, "repair verified")
+    .replace(/\bAWAITING_LOTO\b/g, "awaiting lockout sign-off")
+    .replace(/\bROUTED_TO_DEPT\b/g, "routed to maintenance")
+    .replace(/\bENGINEER_DISPATCHED\b/g, "engineer dispatched")
+    .replace(/\bLOTO_SIGNED\b/g, "lockout signed")
+    .replace(/\bIN_REPAIR\b/g, "in repair")
+    .replace(/\bNOT_REQUIRED\b/g, "not required")
+    .replace(/\bSYMPTOM_TRAP\b/g, "passive downstream alarm")
+    .replace(/\bOBSERVABLE_ONLY\b/g, "read-only sensor")
+    .replace(/\bHARDWARE_MAINTENANCE\b/g, "mechanical maintenance")
+    .replace(/\bSOFTWARE_PLC_CONTROL\b/g, "controller setpoint")
+    .replace(/\bPROCESS_OPTIMIZATION\b/g, "process control")
+    .replace(/\bCONTAINED\b/g, "contained")
+    .replace(/\bPENDING\b/g, "pending")
     .replace(/\bDT-CBF certified\b/gi, "Safety-verified")
     .replace(/\bDT-CBF\b/gi, "safety-margin")
     .replace(/\bbounded SLSQP\b/gi, "safe setpoint")
@@ -107,8 +133,42 @@ export function humanizeEngineeringCopy(
     .replace(/\bcausal_tcn\b/gi, "automated risk monitor")
     .replace(/Math Firewall/gi, "Safety verification")
     .replace(/Correlation Foil/gi, "Downstream alarm trap")
-    .replace(/\s{2,}/g, " ")
+    .replace(/[ \t]{2,}/g, " ")
     .trim();
+}
+
+export function humanizeVerificationStep(toolName: string): string {
+  switch (toolName) {
+    case "inspect_causal_cascade":
+      return "Traced upstream root causes";
+    case "query_plant_sops":
+    case "search_sop_manuals":
+      return "Checked plant operating manuals";
+    case "simulate_counterfactual":
+      return "Verified safe operating limits";
+    case "inspect_firmware_and_plc_diff":
+    case "stage_firmware_patch":
+      return "Checked controller update status";
+    case "route_department_work_order":
+      return "Checked maintenance ticket";
+    case "analyze_schematic_for_upgrade":
+      return "Reviewed plant schematic";
+    default:
+      return humanizeAssetName(toolName);
+  }
+}
+
+export function humanizeSopDocName(docName: string): string {
+  const cleaned = docName
+    .replace(/\.(md|pdf|txt)$/i, "")
+    .replace(/_sop$/i, " SOP")
+    .replace(/^apex_/i, "")
+    .replace(/_/g, " ")
+    .trim();
+  return cleaned
+    .split(/\s+/)
+    .map((w) => (w.toUpperCase() === "SOP" || w.toUpperCase() === "LOTO" ? w.toUpperCase() : w.charAt(0).toUpperCase() + w.slice(1)))
+    .join(" ");
 }
 
 export function humanizeIncidentSummary(

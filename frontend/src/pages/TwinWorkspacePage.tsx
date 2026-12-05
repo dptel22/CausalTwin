@@ -10,6 +10,7 @@ import {
   deleteFactory,
   getEnterprise,
   getEnterpriseTick,
+  ingestLiveSensorPush,
   injectEnterpriseChaos,
   listEnterprises,
   sendCopilotChat,
@@ -797,6 +798,14 @@ export function TwinWorkspacePage() {
     setChatBusy(true);
     try {
       const sysTick = enterpriseTick?.systems[activeFactoryId];
+      const historyTurns = chatMessages
+        .filter((m) => m.role === "operator" || m.role === "copilot")
+        .slice(-8)
+        .map((m) => ({
+          role: (m.role === "operator" ? "user" : "assistant") as "user" | "assistant",
+          content: m.text.slice(0, 800),
+        }));
+      const currentUnitInterventions = enterpriseInterventions[activeFactoryId] ?? {};
       const res = await sendCopilotChat({
         factory_id: activeFactoryId,
         tick_index: sysTick?.tick_index ?? null,
@@ -805,6 +814,10 @@ export function TwinWorkspacePage() {
         mode: demoMode === "live" ? "live" : "historical",
         enterprise_id: enterpriseId,
         ai_tier: aiTier,
+        conversation_history: historyTurns,
+        selected_asset_id: selectedAssetId,
+        active_interventions:
+          Object.keys(currentUnitInterventions).length > 0 ? currentUnitInterventions : undefined,
       });
       setChatMessages((prev) => [
         ...prev,
@@ -821,6 +834,30 @@ export function TwinWorkspacePage() {
       ]);
     } finally {
       setChatBusy(false);
+    }
+  };
+
+  const handlePushLiveReading = async (assetId: string, value: number) => {
+    if (!enterpriseId || !activeFactoryId || !Number.isFinite(value)) return;
+    setLiveActionBusy("ingest");
+    try {
+      const nextTick = await ingestLiveSensorPush(enterpriseId, {
+        factory_id: activeFactoryId,
+        values: { [assetId]: value },
+      });
+      setLiveTick(nextTick);
+      setEnterpriseTick(liveToEnterpriseTick(nextTick));
+      if (nextTick.latest_incident) {
+        setActiveIncident(nextTick.latest_incident);
+      }
+      const assetObj = manifests[activeFactoryId]?.assets.find((a) => a.id === assetId);
+      const label = assetObj?.label ?? assetId;
+      const unit = assetObj?.unit ? ` ${assetObj.unit}` : "";
+      setLastFixMessage(`Pushed external live reading: ${label} = ${value}${unit}.`);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.detail : "Failed to push live sensor reading.");
+    } finally {
+      setLiveActionBusy(null);
     }
   };
 
@@ -1354,6 +1391,22 @@ export function TwinWorkspacePage() {
             onInjectRandomChaos={() => void handleInjectRandomChaos()}
             onApplyCausalFix={() => void handleApplyLiveFix("plc_ramp")}
             onResetHealthy={() => void handleResetHealthy()}
+            telemetrySource={liveTick?.telemetry_source ?? "simulated_live"}
+            activeFactoryAssets={
+              activeManifest
+                ? activeManifest.assets
+                    .filter((a) => a.id !== activeManifest.target_metric && a.id !== activeManifest.yield_metric)
+                    .map((a) => ({
+                      id: a.id,
+                      label: a.label,
+                      unit: a.unit,
+                      nominal: a.nominal_value,
+                      min: a.bounds.min,
+                      max: a.bounds.max,
+                    }))
+                : []
+            }
+            onPushLiveReading={(aid, val) => void handlePushLiveReading(aid, val)}
             replayControls={
               demoMode === "historical" && enterpriseTick ? (
                 <RiskSparklineScrubber
@@ -1656,6 +1709,8 @@ export function TwinWorkspacePage() {
               chatMessages={chatMessages}
               chatBusy={chatBusy}
               onSendChat={(msg) => void handleSendChat(msg)}
+              onClearChat={() => setChatMessages([])}
+              telemetrySource={liveTick?.telemetry_source ?? "simulated_live"}
               aiTier={aiTier}
               onChangeAiTier={setAiTier}
               onExecuteInlineAction={handleExecuteInlineAction}

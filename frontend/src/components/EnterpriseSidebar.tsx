@@ -41,6 +41,9 @@ export interface EnterpriseSidebarProps {
   onInjectRandomChaos?: () => void;
   onApplyCausalFix?: () => void;
   onResetHealthy?: () => void;
+  telemetrySource?: "simulated_live" | "external_live";
+  activeFactoryAssets?: Array<{ id: string; label: string; unit: string; nominal: number; min: number; max: number }>;
+  onPushLiveReading?: (assetId: string, value: number) => void;
   replayControls?: ReactNode;
 }
 
@@ -79,6 +82,9 @@ export function EnterpriseSidebar({
   onInjectRandomChaos,
   onApplyCausalFix,
   onResetHealthy,
+  telemetrySource = "simulated_live",
+  activeFactoryAssets = [],
+  onPushLiveReading,
   replayControls,
 }: EnterpriseSidebarProps) {
   const [filter, setFilter] = useState("");
@@ -86,6 +92,13 @@ export function EnterpriseSidebar({
   const [overviewExpanded, setOverviewExpanded] = useState(true);
   // Collapsed by default so Plant Overview + all 5 units remain unobstructed on 720p/900p screens
   const [simExpanded, setSimExpanded] = useState(false);
+  const [pushAssetId, setPushAssetId] = useState("");
+  const [pushValue, setPushValue] = useState("");
+
+  const effectivePushAsset = useMemo(() => {
+    if (activeFactoryAssets.length === 0) return null;
+    return activeFactoryAssets.find((a) => a.id === pushAssetId) ?? activeFactoryAssets[0];
+  }, [activeFactoryAssets, pushAssetId]);
 
   const visibleFactoryIds = useMemo(() => {
     const ids = enterprise?.factory_ids ?? [];
@@ -357,6 +370,14 @@ export function EnterpriseSidebar({
 
               {demoMode === "live" ? (
                 <>
+                  <div className="sidebar-feed-meta" data-testid="telemetry-source-label">
+                    <span className="label-muted">
+                      {telemetrySource === "external_live" ? "External live feed" : "Simulated live feed"}
+                    </span>
+                    {liveTickNumber !== null && (
+                      <span className="label-muted measure">Step {liveTickNumber}</span>
+                    )}
+                  </div>
                   {onChangeScenarioPreset && (
                     <div className="sidebar-sim__scenario">
                       <label htmlFor="sim-scenario-preset" className="visually-hidden">
@@ -476,6 +497,60 @@ export function EnterpriseSidebar({
                       </button>
                     )}
                   </div>
+
+                  {onPushLiveReading && effectivePushAsset && (
+                    <details className="sidebar-push-box">
+                      <summary>Push live sensor reading</summary>
+                      <form
+                        className="sidebar-push-form"
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          const num = Number.parseFloat(pushValue);
+                          if (!Number.isFinite(num)) return;
+                          onPushLiveReading(effectivePushAsset.id, num);
+                        }}
+                      >
+                        <select
+                          aria-label="Sensor to push"
+                          className="field field--compact"
+                          value={effectivePushAsset.id}
+                          onChange={(e) => {
+                            const nextId = e.target.value;
+                            setPushAssetId(nextId);
+                            const found = activeFactoryAssets.find((a) => a.id === nextId);
+                            if (found) setPushValue(String(found.nominal));
+                          }}
+                          data-testid="sidebar-push-asset"
+                        >
+                          {activeFactoryAssets.map((a) => (
+                            <option key={a.id} value={a.id}>
+                              {a.label} ({a.unit || "val"})
+                            </option>
+                          ))}
+                        </select>
+                        <div className="sidebar-push-row">
+                          <input
+                            type="number"
+                            step="any"
+                            className="field field--compact"
+                            placeholder={`Normal ${effectivePushAsset.nominal}`}
+                            value={pushValue}
+                            onChange={(e) => setPushValue(e.target.value)}
+                            aria-label="Live sensor value"
+                            data-testid="sidebar-push-value"
+                          />
+                          <button
+                            type="submit"
+                            className="btn btn--sm btn--secondary"
+                            disabled={busyAction !== null || !pushValue.trim()}
+                            data-testid="sidebar-push-submit"
+                          >
+                            Push
+                          </button>
+                        </div>
+                      </form>
+                    </details>
+                  )}
                 </>
               ) : (
                 <div className="sidebar-sim__replay-note">

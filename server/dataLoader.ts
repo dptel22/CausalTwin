@@ -7,6 +7,7 @@ import type {
   ImportAssumptionsReport,
   TelemetryTick,
 } from "../frontend/src/api/types";
+import { inferDataDrivenPipes } from "./causalEngine";
 
 export const BASE_DIR = process.cwd();
 export const DATASETS_DIR = path.join(BASE_DIR, "backend", "datasets");
@@ -49,7 +50,7 @@ export function computeRobustBaseline(values: number[]): [number, number] {
   return [med, scale];
 }
 
-function splitCsvLine(line: string, sep: string): string[] {
+export function splitCsvLine(line: string, sep: string): string[] {
   const fields: string[] = [];
   let cur = "";
   let inQuotes = false;
@@ -389,16 +390,64 @@ export function importCustomFactory(
       .replace(/[^a-z0-9]+/g, "_")
       .replace(/^_+|_+$/g, "") || "custom_factory";
 
+  // Helper: linearly interpolate isolated NaN/missing values along a column without fabricating zeros
+  const interpolateSeries = (rawSeries: (number | null)[], fallbackValue: number): { values: number[]; imputedCount: number } => {
+    const out = new Array<number>(rawSeries.length);
+    let imputedCount = 0;
+    const finiteIdx: number[] = [];
+    for (let i = 0; i < rawSeries.length; i++) {
+      if (rawSeries[i] !== null) finiteIdx.push(i);
+    }
+    if (finiteIdx.length === 0) {
+      out.fill(fallbackValue);
+      return { values: out, imputedCount: rawSeries.length };
+    }
+    let ptr = 0;
+    for (let i = 0; i < rawSeries.length; i++) {
+      const v = rawSeries[i];
+      if (v !== null) {
+        out[i] = v;
+        while (ptr < finiteIdx.length && finiteIdx[ptr] < i) ptr += 1;
+        continue;
+      }
+      imputedCount += 1;
+      while (ptr < finiteIdx.length && finiteIdx[ptr] < i) ptr += 1;
+      const nextIdx = ptr < finiteIdx.length ? finiteIdx[ptr] : -1;
+      const prevIdx = ptr > 0 ? finiteIdx[ptr - 1] : -1;
+      if (prevIdx >= 0 && nextIdx >= 0 && nextIdx > prevIdx) {
+        const w = (i - prevIdx) / (nextIdx - prevIdx);
+        out[i] = (rawSeries[prevIdx] as number) * (1 - w) + (rawSeries[nextIdx] as number) * w;
+      } else if (prevIdx >= 0) {
+        out[i] = rawSeries[prevIdx] as number;
+      } else if (nextIdx >= 0) {
+        out[i] = rawSeries[nextIdx] as number;
+      } else {
+        out[i] = fallbackValue;
+      }
+    }
+    return { values: out, imputedCount };
+  };
+
   if (manifestText) {
     const parsedMan = normalizeManifest(JSON.parse(manifestText) as Partial<FactoryManifest>, slug);
     const tsCol = headers.find((h) => h.toLowerCase() === "timestamp" || h.toLowerCase() === "datetime");
+    const colSeries: Record<string, number[]> = {};
+    let totalImputed = 0;
+    for (const a of parsedMan.assets) {
+      const rawVals = dataRows.map((r) => {
+        const v = Number.parseFloat(r[a.csv_column] ?? r[a.id] ?? "");
+        return Number.isFinite(v) ? v : null;
+      });
+      const interp = interpolateSeries(rawVals, a.nominal_value);
+      colSeries[a.id] = interp.values;
+      totalImputed += interp.imputedCount;
+    }
     const rows: Record<string, number>[] = [];
     const timestamps: string[] = [];
     for (let i = 0; i < dataRows.length; i++) {
       const numRow: Record<string, number> = {};
       for (const a of parsedMan.assets) {
-        const v = Number.parseFloat(dataRows[i][a.csv_column] ?? dataRows[i][a.id] ?? "");
-        numRow[a.id] = Number.isFinite(v) ? v : a.nominal_value;
+        numRow[a.id] = colSeries[a.id][i];
       }
       rows.push(numRow);
       timestamps.push(tsCol && dataRows[i][tsCol] ? dataRows[i][tsCol] : new Date(Date.UTC(2026, 11, 1, 8, 0, i)).toISOString());
@@ -415,35 +464,64 @@ export function importCustomFactory(
         target_source: "real_column",
         target_column_name: parsedMan.target_metric,
         bounds_inferred_from_percentile: false,
-        warnings: [],
+        warnings:
+          totalImputed > 0
+            ? [`Linearly interpolated ${totalImputed} missing sensor reading(s) across uploaded rows.`]
+            : [],
       },
     };
   }
 
-  // Auto-infer manifest from numeric CSV columns
+  // Auto-infer manifest from numeric CSV columns (filtering timestamp, sparse, and zero-variance constant columns)
   const numericCols: string[] = [];
   const droppedCols: string[] = [];
+  const constantCols: string[] = [];
   for (const h of headers) {
     if (h.toLowerCase() === "timestamp" || h.toLowerCase() === "datetime" || h.toLowerCase() === "time") {
       droppedCols.push(h);
       continue;
     }
     const vals = dataRows.map((r) => Number.parseFloat(r[h])).filter((v) => Number.isFinite(v));
-    if (vals.length >= Math.floor(dataRows.length * 0.8)) {
-      numericCols.push(h);
-    } else {
+    if (vals.length < Math.floor(dataRows.length * 0.8)) {
       droppedCols.push(h);
+      continue;
     }
+    if (stdDev(vals) <= 1e-8) {
+      droppedCols.push(h);
+      constantCols.push(h);
+      continue;
+    }
+    numericCols.push(h);
   }
   if (numericCols.length < 2) {
-    throw new Error("CSV must have at least 2 numeric columns.");
+    throw new Error("CSV must have at least 2 non-constant numeric columns.");
   }
 
   const targetCandidate = numericCols.find((c) => /risk|anomaly|fault|fail/i.test(c));
   const targetMetric = targetCandidate ?? "failure_risk";
   const selectedCols = numericCols.slice(0, 12);
+
+  // Linearly interpolate missing values per column and compute robust baselines strictly over finite readings
+  const interpolatedCols: Record<string, number[]> = {};
+  const baselines: Record<string, [number, number]> = {};
+  let totalImputed = 0;
+
+  for (const col of selectedCols) {
+    const rawVals = dataRows.map((r) => {
+      const v = Number.parseFloat(r[col]);
+      return Number.isFinite(v) ? v : null;
+    });
+    const finiteVals = rawVals.filter((v): v is number => v !== null);
+    const fallbackMed = median(finiteVals);
+    const interp = interpolateSeries(rawVals, fallbackMed);
+    interpolatedCols[col] = interp.values;
+    totalImputed += interp.imputedCount;
+    const earlyFinite = finiteVals.slice(0, Math.min(50, finiteVals.length));
+    baselines[col] = computeRobustBaseline(earlyFinite.length >= 5 ? earlyFinite : finiteVals);
+  }
+
   const assets: AssetSpec[] = selectedCols.map((col, idx) => {
-    const vals = dataRows.map((r) => Number.parseFloat(r[col])).filter((v) => Number.isFinite(v));
+    const vals = interpolatedCols[col];
     const sorted = [...vals].sort((a, b) => a - b);
     const minV = sorted[0] ?? 0;
     const maxV = sorted[sorted.length - 1] ?? 1;
@@ -485,26 +563,14 @@ export function importCustomFactory(
     });
   }
 
-  const pipes: [string, string][] = [];
-  for (let i = 0; i < assets.length - 1; i++) {
-    pipes.push([assets[i].id, assets[i + 1].id]);
-  }
-
   const tsCol = headers.find((h) => h.toLowerCase() === "timestamp" || h.toLowerCase() === "datetime");
-  const baselines: Record<string, [number, number]> = {};
-  for (const col of selectedCols) {
-    const vals = dataRows.slice(0, Math.min(50, dataRows.length)).map((r) => Number.parseFloat(r[col]) || 0);
-    baselines[col] = computeRobustBaseline(vals);
-  }
-
   const rows: Record<string, number>[] = [];
   const timestamps: string[] = [];
   for (let i = 0; i < dataRows.length; i++) {
     const numRow: Record<string, number> = {};
     let maxZ = 0;
     for (const col of selectedCols) {
-      const v = Number.parseFloat(dataRows[i][col]);
-      const val = Number.isFinite(v) ? v : baselines[col][0];
+      const val = interpolatedCols[col][i];
       numRow[col] = val;
       if (col !== targetMetric) {
         const z = Math.abs((val - baselines[col][0]) / baselines[col][1]);
@@ -516,6 +582,20 @@ export function importCustomFactory(
     }
     rows.push(numRow);
     timestamps.push(tsCol && dataRows[i][tsCol] ? dataRows[i][tsCol] : new Date(Date.UTC(2026, 11, 1, 8, 0, i)).toISOString());
+  }
+
+  // Data-driven PCMCI lag-conditioned DAG discovery (replaces naive sequential CSV column chain)
+  const pipes = inferDataDrivenPipes(rows, assets, targetMetric, 2);
+
+  const warnings: string[] = [];
+  if (!targetCandidate) {
+    warnings.push("No explicit risk/anomaly column found; synthesized failure_risk from robust z-scores.");
+  }
+  if (constantCols.length > 0) {
+    warnings.push(`Dropped ${constantCols.length} constant zero-variance column(s): ${constantCols.slice(0, 5).join(", ")}.`);
+  }
+  if (totalImputed > 0) {
+    warnings.push(`Linearly interpolated ${totalImputed} missing sensor reading(s) without zero-filling.`);
   }
 
   const manifest: FactoryManifest = {
@@ -543,7 +623,7 @@ export function importCustomFactory(
       target_source: targetCandidate ? "real_column" : "heuristic_zscore",
       target_column_name: targetMetric,
       bounds_inferred_from_percentile: true,
-      warnings: targetCandidate ? [] : ["No explicit risk/anomaly column found; synthesized failure_risk from robust z-scores."],
+      warnings,
     },
   };
 }

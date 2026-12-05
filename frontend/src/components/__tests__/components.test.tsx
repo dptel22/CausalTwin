@@ -444,10 +444,15 @@ describe("Option A UI Components", () => {
       />
     );
     expect(screen.getByText(/Set Inlet Mixing PID to 50%\./i)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /Full repair plan/i }));
-    expect(onSendChat).toHaveBeenCalledWith(
-      "Diagnose the active fault, required firmware update, and which department engineer must sign LOTO."
-    );
+    // Collapsible Tools drawer reveals engine selector and feed transparency
+    fireEvent.click(screen.getByTestId("assistant-tools-toggle"));
+    expect(screen.getByText(/Simulated live feed/i)).toBeInTheDocument();
+    // Pinned bottom composer sends operator question directly
+    fireEvent.change(screen.getByTestId("copilot-chat-input"), {
+      target: { value: "What should I do first?" },
+    });
+    fireEvent.click(screen.getByTestId("copilot-chat-send"));
+    expect(onSendChat).toHaveBeenCalledWith("What should I do first?");
   });
 
   it("handles plug-and-play generalized preview and sample bundle import inside ImportFactoryModal", async () => {
@@ -1054,9 +1059,10 @@ describe("Human-First Control Room Components (v5.0)", () => {
       />
     );
 
-    expect(screen.getByText("Checked against plant SOPs")).toBeInTheDocument();
-    expect(screen.getByText("Blocked — exceeds safety limits")).toBeInTheDocument();
-    expect(screen.getByText("utilities_sop.md p.2")).toBeInTheDocument();
+    expect(screen.getByText(/How I checked this/i)).toBeInTheDocument();
+    expect(screen.getByText("Blocked: request exceeds safe operating or lockout limits.")).toBeInTheDocument();
+    expect(screen.getByText("Utilities SOP p.2")).toBeInTheDocument();
+    expect(screen.queryByText("utilities_sop.md p.2")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Run Live RAG & Safety Test/i })).not.toBeInTheDocument();
     expect(screen.queryByText(/Deterministic fallback/i)).not.toBeInTheDocument();
   });

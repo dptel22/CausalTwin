@@ -399,6 +399,66 @@ export function buildProactiveIncidentBrief(opts: {
 // 7-Tool Async Copilot (Meta Muse Ember / Spark 1.3 / On-Site Edge + Math Firewall)
 // ---------------------------------------------------------------------------
 
+function humanizeStatusEnum(status: string | undefined | null): string {
+  switch ((status || "").toUpperCase()) {
+    case "PENDING":
+      return "pending";
+    case "RAMPING":
+      return "ramping";
+    case "CONTAINED":
+      return "contained";
+    case "COMPLETED":
+    case "ACTIVE":
+    case "VERIFIED":
+    case "PART_REPLACED_VERIFIED":
+      return "complete";
+    case "NOT_REQUIRED":
+      return "not required";
+    case "AWAITING_LOTO":
+    case "ROUTED_TO_DEPT":
+      return "awaiting lockout sign-off";
+    case "LOTO_SIGNED":
+    case "ENGINEER_DISPATCHED":
+    case "IN_REPAIR":
+      return "in repair";
+    default:
+      return (status || "").toLowerCase().replace(/_/g, " ");
+  }
+}
+
+function sanitizeProseForOperator(text: string, manifest: FactoryManifest): string {
+  let out = (text || "").trim();
+  if (!out) return out;
+  // Replace raw database/tag asset IDs with human equipment labels (longest IDs first)
+  const assetsByLen = [...manifest.assets].sort((a, b) => b.id.length - a.id.length);
+  for (const a of assetsByLen) {
+    if (!a.id.includes("_") && a.id === a.label) continue;
+    const escaped = a.id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    out = out.replace(new RegExp(`\\b${escaped}\\b`, "g"), a.label);
+  }
+  // Replace raw internal uppercase status enums with calm plain English
+  const enumMap: Array<[RegExp, string]> = [
+    [/\bPART_REPLACED_VERIFIED\b/g, "repair verified"],
+    [/\bAWAITING_LOTO\b/g, "awaiting lockout sign-off"],
+    [/\bROUTED_TO_DEPT\b/g, "routed to maintenance"],
+    [/\bENGINEER_DISPATCHED\b/g, "engineer dispatched"],
+    [/\bLOTO_SIGNED\b/g, "lockout signed"],
+    [/\bIN_REPAIR\b/g, "in repair"],
+    [/\bNOT_REQUIRED\b/g, "not required"],
+    [/\bSYMPTOM_TRAP\b/g, "passive downstream alarm"],
+    [/\bOBSERVABLE_ONLY\b/g, "read-only sensor"],
+    [/\bHARDWARE_MAINTENANCE\b/g, "mechanical maintenance"],
+    [/\bSOFTWARE_PLC_CONTROL\b/g, "controller setpoint"],
+    [/\bPROCESS_OPTIMIZATION\b/g, "process control"],
+    [/\bCONTAINED\b/g, "contained"],
+    [/\bPENDING\b/g, "pending"],
+  ];
+  for (const [re, repl] of enumMap) {
+    out = out.replace(re, repl);
+  }
+  return out.replace(/\s{2,}/g, " ").trim();
+}
+
 export async function runSevenToolCopilotAsync(opts: {
   req: CopilotChatRequest;
   baseDeterministic: CopilotChatResponse;
@@ -411,6 +471,9 @@ export async function runSevenToolCopilotAsync(opts: {
   tickets?: DepartmentWorkOrderTicket[];
   patches?: FirmwarePatchSpec[];
   sessionSpendUsd?: number;
+  liveValues?: Record<string, number>;
+  allLiveValues?: Record<string, Record<string, number>>;
+  telemetrySource?: "simulated_live" | "external_live";
 }): Promise<CopilotChatResponse> {
   const {
     req,
@@ -420,6 +483,9 @@ export async function runSevenToolCopilotAsync(opts: {
     remediationPlan,
     tickets = [],
     patches = [],
+    liveValues,
+    allLiveValues,
+    telemetrySource = "simulated_live",
   } = opts;
   const aiTier: AiDeploymentTier =
     req.ai_tier ??
@@ -433,51 +499,79 @@ export async function runSevenToolCopilotAsync(opts: {
   if (baseDeterministic.safety_override_rejected) {
     return {
       ...baseDeterministic,
+      answer: sanitizeProseForOperator(baseDeterministic.answer, manifest),
       ai_tier_active: aiTier,
+      inline_actions: [],
       tool_traces: [
         {
           tool_name: "simulate_counterfactual",
           status: "BLOCKED",
           latency_ms: 0.4,
-          summary: "Math & Safety Firewall blocked unsafe setpoint or LOTO bypass request.",
+          summary: "Blocked a request that exceeded safe operating or lockout limits.",
         },
         {
           tool_name: "query_plant_sops",
           status: "VERIFIED",
           latency_ms: 0.5,
-          summary: `Verified operating ceilings against ${baseDeterministic.citations.length} SOP citation(s).`,
+          summary: `Checked operating limits against ${baseDeterministic.citations.length} plant manual excerpt(s).`,
         },
       ],
     };
   }
 
-  // Execute deterministic verification tools first so LLM is 100% grounded
-  const toolTraces: ToolExecutionTrace[] = [];
-  const inlineActions: InlineAssistantAction[] = [];
-
+  const factualVals = liveValues ?? report.scm_snapshot.factual_values;
+  const liveRisk = Number(
+    (
+      (factualVals[manifest.target_metric] !== undefined
+        ? factualVals[manifest.target_metric]
+        : report.factual_failure_risk) * 100
+    ).toFixed(1)
+  );
   const rootCause = report.root_causes[0];
+
+  // Execute deterministic verification checks first so every reply is grounded in live physics & SOPs
+  const toolTraces: ToolExecutionTrace[] = [];
   toolTraces.push({
     tool_name: "inspect_causal_cascade",
     status: "VERIFIED",
     latency_ms: 1.1,
     summary: rootCause
-      ? `Top root cause: ${rootCause.label} (${(rootCause.attribution_share * 100).toFixed(0)}% share, unit risk ${(report.factual_failure_risk * 100).toFixed(1)}%).`
-      : `${manifest.factory_name} nominal (${(report.factual_failure_risk * 100).toFixed(1)}% risk).`,
+      ? `Top upstream cause: ${rootCause.label} (${Math.round(rootCause.attribution_share * 100)}% impact share; unit risk ${liveRisk.toFixed(1)}%).`
+      : `${manifest.factory_name} is running steadily (${liveRisk.toFixed(1)}% risk).`,
   });
 
   toolTraces.push({
     tool_name: "query_plant_sops",
     status: "VERIFIED",
     latency_ms: 0.7,
-    summary: `Retrieved ${baseDeterministic.citations.length} verified SOP citation(s) for ${manifest.factory_name}.`,
+    summary: `Checked ${baseDeterministic.citations.length} plant operating manual reference(s) for ${manifest.factory_name}.`,
   });
 
   toolTraces.push({
     tool_name: "simulate_counterfactual",
     status: "VERIFIED",
     latency_ms: 0.9,
-    summary: `Safety limits verified: ${(report.factual_failure_risk * 100).toFixed(1)}% -> ${(report.joint_predicted_risk * 100).toFixed(1)}% risk; passive alarm "${report.correlation_foil.top_correlated_label}" yields ${(report.correlation_foil.causal_relief_delta * 100).toFixed(1)}% relief.`,
+    summary: `Verified safe operating limits (${liveRisk.toFixed(1)}% current -> ${(report.joint_predicted_risk * 100).toFixed(1)}% projected after fix; passive alarm ${report.correlation_foil.top_correlated_label} gives ${(report.correlation_foil.causal_relief_delta * 100).toFixed(1)}% relief).`,
   });
+
+  // Build finite catalog of verified executable actions (only surfaced when relevant to the operator's question!)
+  const actionCatalog: InlineAssistantAction[] = [];
+
+  if (
+    remediationPlan &&
+    !remediationPlan.fully_resolved &&
+    remediationPlan.requires_plc_ramp &&
+    remediationPlan.plc_ramp_status !== "COMPLETED" &&
+    remediationPlan.plc_ramp_status !== "CONTAINED"
+  ) {
+    actionCatalog.push({
+      id: "plc_ramp",
+      label: remediationPlan.is_compound ? "Start Safe PLC Containment" : "Apply Safe PLC Ramp",
+      action_type: "plc_ramp",
+      factory_id: manifest.factory_id,
+      variant: "primary",
+    });
+  }
 
   if (patches.length > 0) {
     const p = patches[0];
@@ -485,16 +579,16 @@ export async function runSevenToolCopilotAsync(opts: {
       tool_name: "inspect_firmware_and_plc_diff",
       status: "VERIFIED",
       latency_ms: 0.5,
-      summary: `${p.controller_id} patch ${p.current_version} -> ${p.target_version} (${p.status}).`,
+      summary: `${p.controller_id} controller update ${p.current_version} to ${p.target_version} is ${humanizeStatusEnum(p.status)}.`,
     });
     if (p.status !== "ACTIVE") {
-      inlineActions.push({
-        id: `chat-fw-${p.patch_id}`,
-        label: `Flash ${p.target_version} (${p.controller_id})`,
+      actionCatalog.push({
+        id: "flash_firmware",
+        label: `Install ${p.target_version} (${p.controller_id})`,
         action_type: "stage_firmware",
         factory_id: p.factory_id,
         asset_id: p.asset_id,
-        variant: "secondary",
+        variant: "primary",
       });
     }
   }
@@ -505,16 +599,14 @@ export async function runSevenToolCopilotAsync(opts: {
       tool_name: "route_department_work_order",
       status: "VERIFIED",
       latency_ms: 0.6,
-      summary: `Ticket ${t.ticket_id} assigned to ${t.department} (${t.status}).`,
+      summary: `Maintenance ticket ${t.ticket_id} with ${t.department} (${t.assignee_name}) is ${humanizeStatusEnum(t.status)}.`,
     });
     if (t.status !== "PART_REPLACED_VERIFIED") {
-      inlineActions.push({
-        id: `chat-loto-${t.ticket_id}`,
-        label:
-          t.status === "ROUTED_TO_DEPT"
-            ? `Sign LOTO (${t.department})`
-            : `Complete Repair (${t.ticket_id})`,
-        action_type: t.status === "ROUTED_TO_DEPT" ? "sign_dept_loto" : "complete_hw_repair",
+      const needsSign = t.status === "ROUTED_TO_DEPT" || t.status === "DRAFT";
+      actionCatalog.push({
+        id: needsSign ? "sign_loto" : "complete_repair",
+        label: needsSign ? `Sign Lockout (${t.department})` : `Confirm Repair (${t.ticket_id})`,
+        action_type: needsSign ? "sign_dept_loto" : "complete_hw_repair",
         factory_id: t.factory_id,
         asset_id: t.asset_id,
         ticket_id: t.ticket_id,
@@ -523,17 +615,9 @@ export async function runSevenToolCopilotAsync(opts: {
     }
   }
 
-  if (remediationPlan && !remediationPlan.fully_resolved && remediationPlan.requires_plc_ramp) {
-    inlineActions.unshift({
-      id: `chat-ramp-${remediationPlan.incident_id}`,
-      label: remediationPlan.is_compound ? "Start PLC Containment Ramp" : "Apply Safe PLC Ramp",
-      action_type: "plc_ramp",
-      factory_id: manifest.factory_id,
-      variant: "primary",
-    });
-  } else if (rootCause) {
-    inlineActions.push({
-      id: `chat-focus-${rootCause.asset_id}`,
+  if (rootCause) {
+    actionCatalog.push({
+      id: "focus_root",
       label: `Inspect ${rootCause.label}`,
       action_type: "focus_asset",
       factory_id: manifest.factory_id,
@@ -542,104 +626,292 @@ export async function runSevenToolCopilotAsync(opts: {
     });
   }
 
-  inlineActions.push({
-    id: "chat-open-wo",
-    label: "Open Work Orders & LOTO",
-    action_type: "open_work_orders",
-    factory_id: manifest.factory_id,
-    variant: "secondary",
-  });
+  if (tickets.length > 0 || patches.length > 0 || (remediationPlan && !remediationPlan.fully_resolved)) {
+    actionCatalog.push({
+      id: "open_work_orders",
+      label: "Open Work Orders & Lockout",
+      action_type: "open_work_orders",
+      factory_id: manifest.factory_id,
+      variant: "secondary",
+    });
+  }
 
-  // Rich deterministic synthesis when engineer asks about cascade, firmware, or departments
   const low = req.message.toLowerCase();
-  let enrichedDeterministicAnswer = baseDeterministic.answer;
-  if (remediationPlan && !remediationPlan.fully_resolved) {
-    const fwPart = patches[0]
-      ? ` Firmware ${patches[0].controller_id} (${patches[0].current_version} -> ${patches[0].target_version}) is ${patches[0].status}.`
-      : "";
-    const lotoPart = tickets[0]
-      ? ` ${tickets[0].department} ticket ${tickets[0].ticket_id} (${tickets[0].assignee_name}) is ${tickets[0].status.replace(/_/g, " ")}.`
-      : "";
-    if (
-      low.includes("firmware") ||
-      low.includes("code") ||
-      low.includes("patch") ||
-      low.includes("engineer") ||
-      low.includes("department") ||
-      low.includes("fix") ||
-      low.includes("what")
-    ) {
-      enrichedDeterministicAnswer = `${remediationPlan.scenario_title}: ${remediationPlan.residual_hazard_note || baseDeterministic.answer}${fwPart}${lotoPart}`;
+
+  // Intent-aware action selector (used both as fallback and when offline)
+  const selectFallbackActions = (): InlineAssistantAction[] => {
+    const asksAction =
+      /\b(what should|recommend|next step|do first|how do i fix|how to fix|fix this|stabilize|resolve|remediat|action|apply|run)\b/i.test(
+        low
+      );
+    const asksFirmware = /\b(firmware|patch|plc|update|flash|code|windup|controller)\b/i.test(low);
+    const asksMaint = /\b(loto|lockout|ticket|maintenance|repair|mechanic|work order|part|replace|who)\b/i.test(low);
+    const asksSensorOrExplain =
+      /\b(what is|what's|reading|level|value|pressure|temp|flow|why|explain|symptom|trap|downstream|cascade|status|how is|healthy)\b/i.test(
+        low
+      );
+
+    if (asksAction) {
+      return actionCatalog
+        .filter((a) => ["plc_ramp", "flash_firmware", "sign_loto", "complete_repair"].includes(a.id))
+        .slice(0, 3);
     }
-  } else if (low.includes("downstream") || low.includes("cascade") || low.includes("affect")) {
-    const outLinks = (opts.enterprise?.inter_system_links ?? []).filter(
-      (l) => l.source_factory_id === manifest.factory_id
-    );
-    if (outLinks.length > 0) {
-      const names = outLinks
-        .map((l) => `${opts.enterprise?.factory_roles[l.target_factory_id] ?? l.target_factory_id} via ${l.label} (+${l.lag_ticks} step)`)
-        .join(", ");
-      enrichedDeterministicAnswer = `${manifest.factory_name} feeds directly into ${names}. Any excursion here propagates downstream along those tie-lines—stabilizing the upstream root actuator prevents secondary alarms across coupled units.`;
+    if (asksFirmware && !asksSensorOrExplain) {
+      return actionCatalog.filter((a) => a.id === "flash_firmware" || a.id === "open_work_orders").slice(0, 2);
+    }
+    if (asksMaint && !asksSensorOrExplain) {
+      return actionCatalog
+        .filter((a) => ["sign_loto", "complete_repair", "open_work_orders"].includes(a.id))
+        .slice(0, 2);
+    }
+    if (asksFirmware && asksSensorOrExplain) {
+      return actionCatalog.filter((a) => a.id === "flash_firmware").slice(0, 1);
+    }
+    if (asksMaint && asksSensorOrExplain) {
+      return actionCatalog.filter((a) => ["sign_loto", "complete_repair"].includes(a.id)).slice(0, 1);
+    }
+    return [];
+  };
+
+  // Rich human-first deterministic fallback synthesis tailored to the question
+  let enrichedDeterministicAnswer = baseDeterministic.answer;
+  if (baseDeterministic.intent !== "EXPLAIN_TRAP" && baseDeterministic.intent !== "INSPECT_SOP") {
+    if (low.includes("firmware") || low.includes("patch") || low.includes("windup") || low.includes("controller update")) {
+      if (patches[0]) {
+        const p = patches[0];
+        enrichedDeterministicAnswer = `Controller ${p.controller_id} has a ${humanizeStatusEnum(p.status)} update from ${p.current_version} to ${p.target_version}: ${p.summary}`;
+      } else {
+        enrichedDeterministicAnswer = `All controller firmware on ${manifest.factory_name} is currently up to date with no pending patches.`;
+      }
+    } else if (low.includes("ticket") || low.includes("who") || low.includes("department") || low.includes("mechanic") || low.includes("parts")) {
+      if (tickets[0]) {
+        const t = tickets[0];
+        enrichedDeterministicAnswer = `Maintenance ticket ${t.ticket_id} is assigned to ${t.assignee_name} (${t.department}) for ${t.asset_label} and is currently ${humanizeStatusEnum(t.status)}. Parts staged: ${t.parts_required.join(", ")}.`;
+      } else {
+        enrichedDeterministicAnswer = `There are no open maintenance or lockout tickets on ${manifest.factory_name} right now.`;
+      }
+    } else if (low.includes("downstream") || low.includes("cascade") || low.includes("affect")) {
+      const outLinks = (opts.enterprise?.inter_system_links ?? []).filter(
+        (l) => l.source_factory_id === manifest.factory_id
+      );
+      if (outLinks.length > 0) {
+        const names = outLinks
+          .map((l) => `${opts.enterprise?.factory_roles[l.target_factory_id] ?? l.target_factory_id} via ${l.label}`)
+          .join(" and ");
+        enrichedDeterministicAnswer = `${manifest.factory_name} feeds directly into ${names}. Stabilizing ${rootCause?.label ?? "the upstream controls"} here prevents those downstream units from tripping secondary alarms.`;
+      }
+    } else if (
+      remediationPlan &&
+      !remediationPlan.fully_resolved &&
+      /\b(what should|recommend|next step|do first|fix|action|remaining|left)\b/i.test(low)
+    ) {
+      const steps: string[] = [];
+      if (remediationPlan.requires_plc_ramp && remediationPlan.plc_ramp_status === "PENDING") {
+        steps.push("Start the safe PLC containment ramp to relieve immediate process stress.");
+      }
+      if (patches[0] && patches[0].status !== "ACTIVE") {
+        steps.push(`Install controller update ${patches[0].target_version} on ${patches[0].controller_id} to stop windup recurrence.`);
+      }
+      if (tickets[0] && tickets[0].status !== "PART_REPLACED_VERIFIED") {
+        steps.push(
+          `Complete ${tickets[0].department} ticket ${tickets[0].ticket_id} (${tickets[0].assignee_name}) for ${tickets[0].asset_label}.`
+        );
+      }
+      if (steps.length > 0) {
+        enrichedDeterministicAnswer = `${manifest.factory_name} is at ${liveRisk.toFixed(1)}% risk. Here is what to complete next:\n\n${steps.map((s, idx) => `${idx + 1}. ${s}`).join("\n")}`;
+      }
     }
   }
 
-  // Call Meta Muse (muse-ember-1.0 or muse-spark-1.3 for compound faults) or On-Site Edge if configured
-  const useDeepModel = Boolean(remediationPlan?.is_compound || low.includes("firmware") || low.includes("cascade"));
-  const chosenModel = useDeepModel ? META_DEEP_MODEL : META_WORKHORSE_MODEL;
-  const toolContext = {
+  // Build compact, 100% human-labeled live plant state for Meta Cloud
+  const liveSensors = manifest.assets
+    .filter((a) => a.id !== manifest.target_metric && a.id !== manifest.yield_metric)
+    .map((a) => {
+      const val = Number((factualVals[a.id] ?? a.nominal_value).toFixed(2));
+      const lo = a.bounds.danger_below ?? a.bounds.min;
+      const hi = a.bounds.danger_above ?? a.bounds.max;
+      const status =
+        (a.bounds.danger_above !== null && val > a.bounds.danger_above) ||
+        (a.bounds.danger_below !== null && val < a.bounds.danger_below)
+          ? "Critical"
+          : Math.abs(val - a.nominal_value) > 0.15 * Math.max(a.bounds.max - a.bounds.min, 1e-3)
+          ? val > a.nominal_value
+            ? "High"
+            : "Low"
+          : "Normal";
+      return {
+        name: a.label,
+        value: val,
+        unit: a.unit || undefined,
+        normal: Number(a.nominal_value.toFixed(2)),
+        safe_range: [lo, hi],
+        status,
+        controllable:
+          a.domain_type === "SOFTWARE_PLC_CONTROL" ||
+          a.domain_type === "PROCESS_OPTIMIZATION" ||
+          a.domain_type === "HARDWARE_MAINTENANCE",
+        passive_alarm: a.domain_type === "SYMPTOM_TRAP" || undefined,
+      };
+    });
+
+  const focusedAsset = req.selected_asset_id
+    ? manifest.assets.find((a) => a.id === req.selected_asset_id)
+    : undefined;
+
+  const activeWhatIf = req.active_interventions
+    ? Object.entries(req.active_interventions)
+        .filter(([, v]) => typeof v === "number" && Number.isFinite(v))
+        .map(([aid, v]) => {
+          const asset = manifest.assets.find((a) => a.id === aid);
+          return {
+            name: asset?.label ?? aid,
+            tested_value: Number(v.toFixed(2)),
+            unit: asset?.unit || undefined,
+          };
+        })
+    : [];
+
+  const coupledUnits = (opts.enterprise?.inter_system_links ?? [])
+    .filter((l) => l.source_factory_id === manifest.factory_id || l.target_factory_id === manifest.factory_id)
+    .map((l) => {
+      const otherFid = l.source_factory_id === manifest.factory_id ? l.target_factory_id : l.source_factory_id;
+      const otherRisk =
+        opts.enterpriseReport?.system_reports[otherFid]?.factual_failure_risk ??
+        allLiveValues?.[otherFid]?.failure_risk;
+      return {
+        direction: l.source_factory_id === manifest.factory_id ? "feeds_downstream" : "fed_by_upstream",
+        unit_name: opts.enterprise?.factory_roles[otherFid] ?? otherFid,
+        tie_line: l.label,
+        risk_pct: otherRisk !== undefined ? Number((otherRisk * 100).toFixed(1)) : undefined,
+      };
+    });
+
+  const livePlantState = {
     unit: manifest.factory_name,
-    factual_risk_pct: Number((report.factual_failure_risk * 100).toFixed(1)),
-    predicted_risk_after_fix_pct: Number((report.joint_predicted_risk * 100).toFixed(1)),
-    top_root_cause: rootCause
-      ? { label: rootCause.label, current: rootCause.current_value, nominal: rootCause.nominal_value, share_pct: Math.round(rootCause.attribution_share * 100) }
-      : null,
-    symptom_trap: {
-      label: report.correlation_foil.top_correlated_label,
-      causal_relief_pct: Number((report.correlation_foil.causal_relief_delta * 100).toFixed(1)),
-    },
-    compound_plan: remediationPlan
+    telemetry_feed: telemetrySource === "external_live" ? "External live sensor feed" : "Simulated live sensor feed",
+    unit_risk_pct: liveRisk,
+    projected_risk_after_fix_pct: Number((report.joint_predicted_risk * 100).toFixed(1)),
+    focused_equipment: focusedAsset
       ? {
-          title: remediationPlan.scenario_title,
-          plc_status: remediationPlan.plc_ramp_status,
-          firmware_status: remediationPlan.firmware_status,
-          hardware_status: remediationPlan.hardware_status,
+          name: focusedAsset.label,
+          value: Number((factualVals[focusedAsset.id] ?? focusedAsset.nominal_value).toFixed(2)),
+          unit: focusedAsset.unit || undefined,
+          normal: Number(focusedAsset.nominal_value.toFixed(2)),
+        }
+      : null,
+    live_sensors: liveSensors,
+    active_what_if_sliders: activeWhatIf.length > 0 ? activeWhatIf : undefined,
+    upstream_root_causes: report.root_causes.slice(0, 3).map((rc) => ({
+      name: rc.label,
+      impact_share_pct: Math.round(rc.attribution_share * 100),
+      current: Number(rc.current_value.toFixed(2)),
+      normal: Number(rc.nominal_value.toFixed(2)),
+    })),
+    passive_symptom_alarm: {
+      name: report.correlation_foil.top_correlated_label,
+      relief_if_adjusted_pct: Number((report.correlation_foil.causal_relief_delta * 100).toFixed(1)),
+    },
+    remediation_tracks: remediationPlan
+      ? {
+          summary: remediationPlan.scenario_title,
+          fully_resolved: remediationPlan.fully_resolved,
+          plc_containment: humanizeStatusEnum(remediationPlan.plc_ramp_status),
+          controller_update: humanizeStatusEnum(remediationPlan.firmware_status),
+          hardware_maintenance: humanizeStatusEnum(remediationPlan.hardware_status),
           residual_note: remediationPlan.residual_hazard_note,
         }
       : null,
-    firmware_patch: patches[0] ? { controller: patches[0].controller_id, target: patches[0].target_version, summary: patches[0].summary } : null,
-    department_ticket: tickets[0] ? { id: tickets[0].ticket_id, department: tickets[0].department, lead: tickets[0].assignee_name, status: tickets[0].status } : null,
+    controller_update_detail: patches[0]
+      ? {
+          controller: patches[0].controller_id,
+          version_change: `${patches[0].current_version} to ${patches[0].target_version}`,
+          status: humanizeStatusEnum(patches[0].status),
+          summary: patches[0].summary,
+        }
+      : null,
+    maintenance_ticket_detail: tickets[0]
+      ? {
+          ticket_id: tickets[0].ticket_id,
+          equipment: tickets[0].asset_label,
+          department: tickets[0].department,
+          lead: tickets[0].assignee_name,
+          status: humanizeStatusEnum(tickets[0].status),
+          parts: tickets[0].parts_required,
+        }
+      : null,
+    coupled_plant_units: coupledUnits.length > 0 ? coupledUnits : undefined,
     verified_sops: baseDeterministic.citations.slice(0, 3).map((c) => ({
       doc: c.doc_name,
       page: c.page_number,
-      excerpt: c.excerpt.slice(0, 240),
+      excerpt: sanitizeProseForOperator(c.excerpt.slice(0, 240), manifest),
     })),
+    AVAILABLE_ACTIONS: actionCatalog.map((a) => ({ id: a.id, label: a.label })),
   };
+
+  // Sanitize multi-turn conversation history strictly (user/assistant only, max 8 turns, max 800 chars each)
+  const sanitizedHistory = (Array.isArray(req.conversation_history) ? req.conversation_history : [])
+    .filter(
+      (t): t is { role: "user" | "assistant"; content: string } =>
+        Boolean(t) && (t.role === "user" || t.role === "assistant") && typeof t.content === "string" && t.content.trim().length > 0
+    )
+    .slice(-8)
+    .map((t) => ({
+      role: t.role,
+      content: t.content.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "").trim().slice(0, 800),
+    }));
+
+  // Route fast everyday Q&A to muse-ember-1.0 and deep compound/cascade/firmware reasoning to muse-spark-1.3-contributor
+  const isDeepReasoningQuery =
+    /\b(cascade|compound|firmware|diff|windup|multi-track|remediation plan|compare|why did)\b/i.test(low) ||
+    Boolean(remediationPlan?.is_compound && /\b(fix|plan|recommend|do first|next|remaining)\b/i.test(low));
+  const chosenModel = isDeepReasoningQuery ? META_DEEP_MODEL : META_WORKHORSE_MODEL;
 
   const metaRes = await callMetaMuseJson({
     messages: [
       { role: "system", content: SYSTEM_PROMPTS.RELIABILITY_COPILOT },
+      ...sanitizedHistory,
       {
         role: "user",
-        content: `TOOL_CONTEXT:\n${JSON.stringify(toolContext)}\n\nENGINEER_QUESTION:\n${req.message}\n\nRespond as JSON: {"answer": "concise 2-4 sentence grounded engineering response"}`,
+        content: [
+          `LIVE_PLANT_STATE:\n${JSON.stringify(livePlantState)}`,
+          `OPERATOR_QUESTION:\n${req.message}`,
+          `Answer the operator's exact question naturally in plain English as JSON: {"answer": "...", "suggested_action_ids": [...]}.`,
+        ].join("\n\n"),
       },
     ],
     model: chosenModel,
     tier: aiTier,
+    temperature: 0.35,
+    useCache: false,
+    allowPlainTextFallback: true,
     sessionSpendUsd: opts.sessionSpendUsd ?? 0,
     timeoutMs: 16_000,
   });
 
-  const finalAnswer =
-    metaRes.parsed && typeof metaRes.parsed.answer === "string" && metaRes.parsed.answer.trim().length > 12
-      ? metaRes.parsed.answer.trim()
-      : enrichedDeterministicAnswer;
+  let rawFinalAnswer = enrichedDeterministicAnswer;
+  let selectedActions: InlineAssistantAction[] = selectFallbackActions();
+
+  if (metaRes.parsed && typeof metaRes.parsed.answer === "string" && metaRes.parsed.answer.trim().length > 8) {
+    rawFinalAnswer = metaRes.parsed.answer.trim();
+    if (Array.isArray(metaRes.parsed.suggested_action_ids)) {
+      const wantedIds = new Set(
+        metaRes.parsed.suggested_action_ids
+          .filter((x): x is string => typeof x === "string")
+          .slice(0, 3)
+      );
+      selectedActions = actionCatalog.filter((a) => wantedIds.has(a.id)).slice(0, 3);
+    }
+  } else if (!metaRes.usage.fallback_used && metaRes.rawText.trim().length > 12) {
+    // Graceful plain-text fallback when Meta Cloud answered cleanly without JSON wrapper
+    rawFinalAnswer = metaRes.rawText.replace(/^```(?:json|markdown|text)?\s*|\s*```$/gi, "").trim();
+  }
 
   return {
     ...baseDeterministic,
-    answer: finalAnswer,
+    answer: sanitizeProseForOperator(rawFinalAnswer, manifest),
     token_usage: metaRes.usage,
     tool_traces: toolTraces,
-    inline_actions: inlineActions,
+    inline_actions: selectedActions,
     ai_tier_active: aiTier,
   };
 }

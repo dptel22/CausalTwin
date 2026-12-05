@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type {
   AiDeploymentTier,
   AutonomousIncidentReport,
@@ -15,6 +15,8 @@ import type {
 import {
   humanizeEngineeringCopy,
   humanizeIncidentSummary,
+  humanizeSopDocName,
+  humanizeVerificationStep,
   stripMarkdownFormatting,
 } from "../lib/humanLabels";
 import { evaluateScmSnapshot } from "../lib/scmEvaluator";
@@ -66,6 +68,8 @@ export interface ControlDockProps {
   chatMessages: ChatTranscriptItem[];
   chatBusy: boolean;
   onSendChat: (message: string) => void;
+  onClearChat?: () => void;
+  telemetrySource?: "simulated_live" | "external_live";
   aiTier?: AiDeploymentTier;
   onChangeAiTier?: (tier: AiDeploymentTier) => void;
   onExecuteInlineAction?: (action: InlineAssistantAction) => void;
@@ -84,6 +88,71 @@ export interface ControlDockProps {
   onRunRagAudit?: () => void;
   ragAuditBusy?: boolean;
   ragAuditResult?: RagAuditResult | null;
+}
+
+/** Safe React JSX formatter for paragraphs and numbered/bulleted steps (zero raw HTML injection). */
+function renderStructuredProse(text: string): ReactNode {
+  const blocks = text
+    .split(/\n{2,}/)
+    .map((b) => b.trim())
+    .filter(Boolean);
+  if (blocks.length === 0) return null;
+
+  return blocks.map((block, bIdx) => {
+    const lines = block
+      .split(/\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    const isOrdered = lines.length >= 2 && lines.every((l) => /^\d+[.)]\s+/.test(l));
+    const isUnordered = lines.length >= 2 && lines.every((l) => /^[-*•]\s+/.test(l));
+
+    if (isOrdered) {
+      return (
+        <ol key={bIdx} className="chat-prose__list">
+          {lines.map((l, i) => (
+            <li key={i}>{l.replace(/^\d+[.)]\s+/, "")}</li>
+          ))}
+        </ol>
+      );
+    }
+    if (isUnordered) {
+      return (
+        <ul key={bIdx} className="chat-prose__list">
+          {lines.map((l, i) => (
+            <li key={i}>{l.replace(/^[-*•]\s+/, "")}</li>
+          ))}
+        </ul>
+      );
+    }
+
+    // Mixed block (lead sentence + inline numbered steps separated by single newlines)
+    const firstStepIdx = lines.findIndex((l) => /^\d+[.)]\s+/.test(l) || /^[-*•]\s+/.test(l));
+    if (firstStepIdx > 0) {
+      const lead = lines.slice(0, firstStepIdx).join(" ");
+      const rest = lines.slice(firstStepIdx);
+      const restOrdered = rest.every((l) => /^\d+[.)]\s+/.test(l));
+      return (
+        <div key={bIdx} className="chat-prose__group">
+          <p>{lead}</p>
+          {restOrdered ? (
+            <ol className="chat-prose__list">
+              {rest.map((l, i) => (
+                <li key={i}>{l.replace(/^\d+[.)]\s+/, "")}</li>
+              ))}
+            </ol>
+          ) : (
+            <ul className="chat-prose__list">
+              {rest.map((l, i) => (
+                <li key={i}>{l.replace(/^[-*•]\s+/, "")}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+      );
+    }
+
+    return <p key={bIdx}>{lines.join(" ")}</p>;
+  });
 }
 
 function chipMetaForKind(kind: DispatchActionKind): { label: string; cls: string } {
@@ -130,6 +199,7 @@ export function ControlDock({
   chatMessages,
   chatBusy,
   onSendChat,
+  onClearChat,
   aiTier = "meta_cloud",
   onChangeAiTier,
   onExecuteInlineAction,
@@ -144,9 +214,25 @@ export function ControlDock({
   liveTick = null,
   activeIncident = null,
   factoryNames,
+  telemetrySource = "simulated_live",
 }: ControlDockProps) {
   const [input, setInput] = useState("");
+  const [toolsOpen, setToolsOpen] = useState(false);
   const schematicInputRef = useRef<HTMLInputElement>(null);
+  const chatStreamRef = useRef<HTMLDivElement | null>(null);
+
+  const assetLabelsMap = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const a of manifest.assets) {
+      map[a.id] = a.label;
+    }
+    return map;
+  }, [manifest.assets]);
+
+  const focusedAssetLabel = useMemo(() => {
+    if (!selectedAssetId) return null;
+    return manifest.assets.find((a) => a.id === selectedAssetId)?.label ?? null;
+  }, [manifest.assets, selectedAssetId]);
 
   const predictedState = useMemo(() => {
     if (report?.scm_snapshot && Object.keys(interventions).length > 0) {
@@ -154,6 +240,14 @@ export function ControlDock({
     }
     return tick?.values ?? report?.scm_snapshot.factual_values ?? {};
   }, [report?.scm_snapshot, interventions, tick?.values]);
+
+  useEffect(() => {
+    if (activeTab !== "copilot") return;
+    const el = chatStreamRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [activeTab, chatMessages.length, chatBusy]);
 
   if (!drawerOpen) return null;
 
@@ -231,7 +325,7 @@ export function ControlDock({
         </button>
       </div>
 
-      <div className="dock-scroll">
+      <div className={`dock-scroll ${activeTab === "copilot" ? "dock-scroll--chat" : ""}`}>
         {activeTab === "inspect" && (
           <>
             {selectedAsset ? (
@@ -373,226 +467,296 @@ export function ControlDock({
         )}
 
         {activeTab === "copilot" && (
-          <div className="copilot-box" data-testid="copilot-panel">
-            {/* Compact Engine Selector inside Assistant */}
-            <div className="assistant-tier-bar">
-              <div className="assistant-tier-label">
-                <span className="label-muted">Assistant engine</span>
+          <div className="chat-shell" data-testid="copilot-panel">
+            {/* Compact 1-row context & tools header */}
+            <div className="chat-header-bar">
+              <div className="chat-header-context" title={manifest.factory_name}>
+                <span className="chat-header-unit">
+                  {factoryNames?.[manifest.factory_id] || manifest.factory_name}
+                </span>
+                {focusedAssetLabel && (
+                  <>
+                    <span className="label-muted" aria-hidden="true">/</span>
+                    <span className="chat-header-asset">{focusedAssetLabel}</span>
+                  </>
+                )}
               </div>
-              {onChangeAiTier ? (
-                <select
-                  aria-label="Assistant engine"
-                  className="field assistant-tier-select"
-                  value={aiTier}
-                  onChange={(e) => onChangeAiTier(e.target.value as AiDeploymentTier)}
-                  data-testid="assistant-ai-tier"
+              <div className="chat-header-actions">
+                <button
+                  type="button"
+                  className="chat-subtle-btn"
+                  aria-expanded={toolsOpen}
+                  onClick={() => setToolsOpen((prev) => !prev)}
+                  data-testid="assistant-tools-toggle"
                 >
-                  <option value="meta_cloud">Meta Cloud (Recommended)</option>
-                  <option value="onsite_edge">On-Site Private Server</option>
-                  <option value="deterministic">Offline Safety Engine</option>
-                </select>
-              ) : (
-                <span className="chip chip--cool">Meta Cloud</span>
+                  {toolsOpen ? "Hide tools" : "Tools"}
+                </button>
+                {onClearChat && chatMessages.length > 0 && (
+                  <button
+                    type="button"
+                    className="chat-subtle-btn"
+                    onClick={onClearChat}
+                    disabled={chatBusy}
+                    data-testid="assistant-clear-chat"
+                  >
+                    New
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {toolsOpen && (
+              <div className="chat-tools-drawer">
+                <div className="chat-tools-row">
+                  <label htmlFor="assistant-ai-tier-select" className="label-muted">
+                    Model engine
+                  </label>
+                  {onChangeAiTier ? (
+                    <select
+                      id="assistant-ai-tier-select"
+                      aria-label="Assistant engine"
+                      className="field assistant-tier-select"
+                      value={aiTier}
+                      onChange={(e) => onChangeAiTier(e.target.value as AiDeploymentTier)}
+                      data-testid="assistant-ai-tier"
+                    >
+                      <option value="meta_cloud">Meta Cloud (Recommended)</option>
+                      <option value="onsite_edge">On-Site Private Server</option>
+                      <option value="deterministic">Offline Safety Engine</option>
+                    </select>
+                  ) : (
+                    <span className="label-muted">Meta Cloud</span>
+                  )}
+                </div>
+
+                {onAnalyzeSchematicUpgrade && (
+                  <div className="assistant-upgrade-strip">
+                    <input
+                      ref={schematicInputRef}
+                      type="file"
+                      accept="image/*,.svg"
+                      className="visually-hidden"
+                      onChange={handleSchematicFileChange}
+                      data-testid="assistant-schematic-input"
+                    />
+                    <button
+                      type="button"
+                      className="btn btn--secondary btn--sm"
+                      disabled={chatBusy}
+                      onClick={() => schematicInputRef.current?.click()}
+                      data-testid="assistant-upload-schematic-btn"
+                    >
+                      Upload schematic
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn--sm"
+                      disabled={chatBusy}
+                      onClick={() => {
+                        setToolsOpen(false);
+                        onAnalyzeSchematicUpgrade(
+                          null,
+                          "Upgrade this unit schematic with redundant isolation bypass valves, dual-voting thermal sensors, and anti-windup firmware interlocks."
+                        );
+                      }}
+                      data-testid="assistant-sample-upgrade-btn"
+                    >
+                      Try sample upgrade
+                    </button>
+                  </div>
+                )}
+
+                <div className="chat-tools-feed-note label-muted">
+                  Data source:{" "}
+                  <strong>
+                    {telemetrySource === "external_live" ? "External live feed" : "Simulated live feed"}
+                  </strong>
+                </div>
+              </div>
+            )}
+
+            {/* Independent scrollable conversation stream */}
+            <div className="chat-stream" ref={chatStreamRef}>
+              {chatMessages.length === 0 && (
+                <div className="chat-empty">
+                  <p className="chat-empty__lead">
+                    Ask anything about live readings, safe operating limits, or what to do next on{" "}
+                    {factoryNames?.[manifest.factory_id] || manifest.factory_name}.
+                  </p>
+                  <div className="chat-starters">
+                    <button
+                      type="button"
+                      className="chat-starter-btn"
+                      disabled={chatBusy}
+                      onClick={() => onSendChat("What's happening on this unit right now?")}
+                    >
+                      What&apos;s happening right now?
+                    </button>
+                    <button
+                      type="button"
+                      className="chat-starter-btn"
+                      disabled={chatBusy}
+                      onClick={() => onSendChat("What should I do first?")}
+                    >
+                      What should I do first?
+                    </button>
+                    <button
+                      type="button"
+                      className="chat-starter-btn"
+                      disabled={chatBusy}
+                      onClick={() =>
+                        onSendChat(
+                          focusedAssetLabel
+                            ? `What is the current reading and safe range for ${focusedAssetLabel}?`
+                            : "Which operating limits and SOP procedures apply right now?"
+                        )
+                      }
+                    >
+                      {focusedAssetLabel ? `Check ${focusedAssetLabel}` : "Check safety limits"}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {chatMessages.map((msg) => {
+                const resp = msg.response;
+                const displayText =
+                  msg.role === "copilot"
+                    ? humanizeEngineeringCopy(msg.text, factoryNames, assetLabelsMap)
+                    : stripMarkdownFormatting(msg.text);
+
+                if (msg.role === "operator") {
+                  return (
+                    <div key={msg.id} className="chat-turn chat-turn--user">
+                      <div className="chat-bubble-user">{displayText}</div>
+                    </div>
+                  );
+                }
+
+                if (msg.role === "error") {
+                  return (
+                    <div key={msg.id} className="chat-turn chat-turn--error" role="alert">
+                      <span className="chat-eyebrow chat-eyebrow--error">Connection issue</span>
+                      <p className="chat-prose">{displayText}</p>
+                    </div>
+                  );
+                }
+
+                return (
+                  <article
+                    key={msg.id}
+                    className={`chat-turn chat-turn--assistant ${msg.proactive ? "chat-turn--proactive" : ""}`}
+                    data-testid={msg.proactive ? "proactive-brief-card" : undefined}
+                  >
+                    {msg.proactive && (
+                      <div className="chat-eyebrow chat-eyebrow--alert">Active incident brief</div>
+                    )}
+
+                    {resp?.safety_override_rejected && (
+                      <div className="chat-safety-note chat-safety-note--blocked" role="status">
+                        Blocked: request exceeds safe operating or lockout limits.
+                      </div>
+                    )}
+                    {resp && !resp.safety_override_rejected && resp.firewall_corrected && (
+                      <div className="chat-safety-note chat-safety-note--adjusted" role="status">
+                        Adjusted to stay within verified operating limits.
+                      </div>
+                    )}
+
+                    <div className="chat-prose">{renderStructuredProse(displayText)}</div>
+
+                    {resp && resp.inline_actions && resp.inline_actions.length > 0 && onExecuteInlineAction && (
+                      <div className="assistant-inline-actions">
+                        {resp.inline_actions.map((act) => (
+                          <button
+                            key={act.id}
+                            type="button"
+                            className={`btn btn--sm ${
+                              act.variant === "primary" ||
+                              act.action_type === "plc_ramp" ||
+                              act.action_type === "stage_firmware" ||
+                              act.action_type === "sign_dept_loto" ||
+                              act.action_type === "complete_hw_repair"
+                                ? "btn--primary"
+                                : "btn--secondary"
+                            }`}
+                            disabled={chatBusy}
+                            onClick={() => onExecuteInlineAction(act)}
+                            data-testid={`inline-action-${act.action_type}`}
+                          >
+                            {act.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {resp?.upgrade_plan && (
+                      <SchematicDiffCard
+                        plan={resp.upgrade_plan}
+                        onSimulateUpgrade={onSimulateUpgrade}
+                        onOpenWorkOrders={onExportWorkOrder}
+                      />
+                    )}
+
+                    {resp && ((resp.tool_traces && resp.tool_traces.length > 0) || resp.citations.length > 0) && (
+                      <details className="chat-checks-details">
+                        <summary>
+                          How I checked this · {providerBadgeLabel(resp)}
+                        </summary>
+                        <div className="chat-checks-body">
+                          {resp.tool_traces && resp.tool_traces.length > 0 && (
+                            <ul className="chat-check-list">
+                              {resp.tool_traces.map((t, idx) => (
+                                <li key={`${t.tool_name}-${idx}`}>
+                                  <strong>{humanizeVerificationStep(t.tool_name)}:</strong>{" "}
+                                  {humanizeEngineeringCopy(t.summary, factoryNames, assetLabelsMap)}
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                          {resp.citations.length > 0 && (
+                            <div className="chat-sop-refs">
+                              <span className="label-muted">Manual references: </span>
+                              {resp.citations.slice(0, 3).map((cit, cIdx) => (
+                                <span
+                                  key={`${cit.doc_name}-${cit.page_number}-${cIdx}`}
+                                  className="chat-sop-ref"
+                                  title={stripMarkdownFormatting(cit.excerpt)}
+                                >
+                                  {cIdx > 0 ? " · " : ""}
+                                  {humanizeSopDocName(cit.doc_name)} p.{cit.page_number}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </details>
+                    )}
+                  </article>
+                );
+              })}
+
+              {chatBusy && (
+                <div className="chat-thinking" role="status" aria-live="polite">
+                  Checking live sensors and plant manuals…
+                </div>
               )}
             </div>
 
-            {/* Schematic Upload & Upgrade Advisor */}
-            {onAnalyzeSchematicUpgrade && (
-              <div className="assistant-upgrade-strip">
-                <input
-                  ref={schematicInputRef}
-                  type="file"
-                  accept="image/*,.svg"
-                  className="visually-hidden"
-                  onChange={handleSchematicFileChange}
-                  data-testid="assistant-schematic-input"
-                />
-                <button
-                  type="button"
-                  className="btn btn--secondary btn--sm"
-                  disabled={chatBusy}
-                  onClick={() => schematicInputRef.current?.click()}
-                  data-testid="assistant-upload-schematic-btn"
-                >
-                  Upload schematic
-                </button>
-                <button
-                  type="button"
-                  className="btn btn--sm"
-                  disabled={chatBusy}
-                  onClick={() =>
-                    onAnalyzeSchematicUpgrade(
-                      null,
-                      "Upgrade this unit schematic with redundant isolation bypass valves, dual-voting thermal sensors, and anti-windup firmware interlocks."
-                    )
-                  }
-                  data-testid="assistant-sample-upgrade-btn"
-                >
-                  Try sample upgrade
-                </button>
-              </div>
-            )}
-
-            <div className="copilot-prompts">
-              <button
-                type="button"
-                className="btn btn--sm"
-                disabled={chatBusy}
-                onClick={() =>
-                  onSendChat("Diagnose the active fault, required firmware update, and which department engineer must sign LOTO.")
-                }
-              >
-                Full repair plan
-              </button>
-              <button
-                type="button"
-                className="btn btn--sm"
-                disabled={chatBusy}
-                onClick={() => onSendChat("Which SOP procedures and safety limits apply right now?")}
-              >
-                SOP &amp; limits
-              </button>
-              <button
-                type="button"
-                className="btn btn--sm"
-                disabled={chatBusy}
-                onClick={() => onSendChat("How does this unit affect downstream plants?")}
-              >
-                Downstream impact
-              </button>
-            </div>
-
-            {chatMessages.length === 0 && (
-              <div className="empty-state">
-                <p>
-                  When a fault occurs, a verified repair brief appears here automatically. Ask which team needs
-                  to sign off, review firmware changes, or upload a plant schematic for upgrade advice.
-                </p>
-              </div>
-            )}
-
-            {chatMessages.map((msg) => {
-              const resp = msg.response;
-              const safetyChip = resp
-                ? resp.safety_override_rejected
-                  ? { label: "Blocked — exceeds safety limits", cls: "chip chip--accent" }
-                  : resp.firewall_corrected
-                    ? { label: "Adjusted to safe limits", cls: "chip chip--warn" }
-                    : { label: "Checked against plant SOPs", cls: "chip chip--ok" }
-                : null;
-
-              const displayText =
-                msg.role === "copilot"
-                  ? humanizeEngineeringCopy(msg.text, factoryNames)
-                  : stripMarkdownFormatting(msg.text);
-
-              return (
-                <div
-                  key={msg.id}
-                  className={`ruled-row ${msg.proactive ? "assistant-proactive-msg" : ""}`}
-                  data-testid={msg.proactive ? "proactive-brief-card" : undefined}
-                >
-                  <div className="ruled-row__top">
-                    <span
-                      className={
-                        msg.role === "operator"
-                          ? "chip chip--accent"
-                          : msg.role === "error"
-                            ? "chip chip--bad"
-                            : msg.proactive
-                              ? "chip chip--warn"
-                              : "chip chip--cool"
-                      }
-                    >
-                      {msg.role === "operator"
-                        ? "Engineer"
-                        : msg.role === "error"
-                          ? "Assistant unavailable"
-                          : msg.proactive
-                            ? "Active Fault Brief"
-                            : "Assistant"}
-                    </span>
-                    {safetyChip && <span className={safetyChip.cls}>{safetyChip.label}</span>}
-                  </div>
-
-                  <p>{displayText}</p>
-
-                  {resp && resp.inline_actions && resp.inline_actions.length > 0 && onExecuteInlineAction && (
-                    <div className="assistant-inline-actions">
-                      {resp.inline_actions.map((act) => (
-                        <button
-                          key={act.id}
-                          type="button"
-                          className={`btn btn--sm ${
-                            act.variant === "primary" ||
-                            act.action_type === "plc_ramp" ||
-                            act.action_type === "stage_firmware" ||
-                            act.action_type === "sign_dept_loto" ||
-                            act.action_type === "complete_hw_repair"
-                              ? "btn--primary"
-                              : "btn--secondary"
-                          }`}
-                          disabled={chatBusy}
-                          onClick={() => onExecuteInlineAction(act)}
-                          data-testid={`inline-action-${act.action_type}`}
-                        >
-                          {act.label}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-
-                  {resp?.upgrade_plan && (
-                    <SchematicDiffCard
-                      plan={resp.upgrade_plan}
-                      onSimulateUpgrade={onSimulateUpgrade}
-                      onOpenWorkOrders={onExportWorkOrder}
-                    />
-                  )}
-
-                  {resp && resp.tool_traces && resp.tool_traces.length > 0 && (
-                    <details className="citation-details tool-trace-details">
-                      <summary>
-                        How this was verified ({resp.tool_traces.length} checks · {providerBadgeLabel(resp)})
-                      </summary>
-                      <div className="tool-trace-list">
-                        {resp.tool_traces.map((t, idx) => (
-                          <div key={`${t.tool_name}-${idx}`} className="tool-trace-row">
-                            <span className={`tool-status-dot status-${t.status.toLowerCase()}`} />
-                            <code className="tool-name-code">{t.tool_name}</code>
-                            <span className="label-muted">{t.summary}</span>
-                          </div>
-                        ))}
-                      </div>
-                    </details>
-                  )}
-
-                  {resp && resp.citations.length > 0 && (
-                    <div className="copilot-proof">
-                      {resp.citations.slice(0, 4).map((cit, cIdx) => (
-                        <span
-                          key={`${cit.doc_name}-${cit.page_number}-${cIdx}`}
-                          className="chip"
-                          title={stripMarkdownFormatting(cit.excerpt)}
-                        >
-                          {cit.doc_name} p.{cit.page_number}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-
-            <form className="copilot-form" onSubmit={handleChatSubmit}>
+            {/* Pinned bottom composer */}
+            <form className="chat-composer" onSubmit={handleChatSubmit}>
               <label htmlFor="dock-copilot-input" className="visually-hidden">
                 Ask assistant
               </label>
               <input
                 id="dock-copilot-input"
-                className="field"
+                className="field chat-composer__input"
                 type="text"
-                placeholder="Ask about compound fixes, firmware, LOTO, or upgrades..."
+                placeholder={
+                  focusedAssetLabel
+                    ? `Ask about ${focusedAssetLabel}, limits, or next steps…`
+                    : "Ask about live readings, limits, or next steps…"
+                }
                 value={input}
                 disabled={chatBusy}
                 onChange={(e) => setInput(e.target.value)}
@@ -600,7 +764,7 @@ export function ControlDock({
               />
               <button
                 type="submit"
-                className="btn btn--secondary"
+                className="btn btn--primary btn--sm"
                 disabled={chatBusy || !input.trim()}
                 aria-busy={chatBusy}
                 data-testid="copilot-chat-send"

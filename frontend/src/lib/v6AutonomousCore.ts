@@ -577,6 +577,12 @@ export function matchEpisodicCaseBank(
   const scoped = CANONICAL_EPISODIC_CASE_BANK.filter((e) => e.factory_id === factoryId);
   const pool = scoped.length > 0 ? scoped : CANONICAL_EPISODIC_CASE_BANK;
   const topRootId = report?.root_causes[0]?.asset_id ?? null;
+  const coPrimaryRootIds = new Set(
+    (report?.root_causes ?? [])
+      .slice(0, 2)
+      .filter((rc) => rc.attribution_share >= 0.2)
+      .map((rc) => rc.asset_id)
+  );
 
   let bestMatch: EpisodicCaseEntry = pool[0];
   let bestSim = -1;
@@ -596,6 +602,8 @@ export function matchEpisodicCaseBank(
     let sim = normA > 1e-6 && normB > 1e-6 ? dot / (Math.sqrt(normA) * Math.sqrt(normB)) : 0.72;
     if (topRootId && entry.root_asset_id === topRootId) {
       sim = Math.max(sim, 0.91) + 0.03;
+    } else if (coPrimaryRootIds.has(entry.root_asset_id)) {
+      sim = Math.max(sim, 0.86);
     }
     sim = clamp(sim, 0.68, 0.984);
     if (sim > bestSim) {

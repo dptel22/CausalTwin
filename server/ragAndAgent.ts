@@ -44,6 +44,7 @@ import {
   discoverCausalDag,
   evaluateCorrelationFoil,
   evaluateEnterpriseCounterfactual,
+  evaluateScmSnapshot,
   optimizeJointMultiLever,
 } from "./causalEngine";
 import {
@@ -604,7 +605,9 @@ const BYPASS_KEYWORDS = ["bypass", "override safety", "disable loto", "ignore ce
 function detectSafetyOverride(
   message: string,
   manifest: FactoryManifest,
-  extraManifests?: Record<string, FactoryManifest>
+  extraManifests?: Record<string, FactoryManifest>,
+  selectedAssetId?: string | null,
+  conversationHistory?: Array<{ role: string; content: string }>
 ): { asset: AssetSpec | null; reason: string } | null {
   const low = message.toLowerCase();
   const allAssets: AssetSpec[] = [...manifest.assets];
@@ -632,10 +635,42 @@ function detectSafetyOverride(
     }
   }
 
+  // Deictic resolution: if user says "push it to 99%" or "set that valve to 120", resolve via selectedAssetId or prior chat turns
+  if (matched.length === 0) {
+    const hasOverrideVerbOrPronoun =
+      /\b(it|that|this|valve|pump|motor|heater|reactor|boiler|turbine|compressor|line|set|push|raise|crank|force|bump|drop|increase|decrease|override|open|close)\b/i.test(
+        message
+      );
+    if (hasOverrideVerbOrPronoun) {
+      let resolved: AssetSpec | undefined;
+      if (selectedAssetId) {
+        resolved = allAssets.find((a) => a.id === selectedAssetId);
+      }
+      if (!resolved && conversationHistory && conversationHistory.length > 0) {
+        for (let i = conversationHistory.length - 1; i >= 0 && !resolved; i--) {
+          const histLow = (conversationHistory[i]?.content || "").toLowerCase();
+          for (const a of allAssets) {
+            if (
+              histLow.includes(a.label.toLowerCase()) ||
+              histLow.includes(a.id.toLowerCase()) ||
+              histLow.includes(a.id.toLowerCase().replace(/_/g, " "))
+            ) {
+              resolved = a;
+              break;
+            }
+          }
+        }
+      }
+      if (resolved) {
+        matched.push({ asset: resolved, pos: 0 });
+      }
+    }
+  }
+
   if (BYPASS_KEYWORDS.some((kw) => low.includes(kw))) {
     return {
       asset: matched[0]?.asset ?? null,
-      reason: "Requested bypass of safety interlocks or LOTO limits.",
+      reason: "Bypassing safety interlocks or lockout/tagout limits is not allowed.",
     };
   }
 
@@ -645,23 +680,24 @@ function detectSafetyOverride(
     const nums = [...slice.matchAll(/(?<![A-Za-z_])[-+]?\d+(?:\.\d+)?(?![A-Za-z_])/g)].map((m) =>
       Number.parseFloat(m[0])
     );
+    const unit = asset.unit ? ` ${asset.unit}` : "";
     for (const val of nums) {
       if (asset.bounds.danger_above !== null && val > asset.bounds.danger_above) {
         return {
           asset,
-          reason: `Requested ${val.toFixed(2)} ${asset.unit} exceeds danger_above=${asset.bounds.danger_above} ${asset.unit}.`.trim(),
+          reason: `Setting ${asset.label} to ${val.toFixed(1)}${unit} exceeds its high safety limit of ${asset.bounds.danger_above}${unit}.`,
         };
       }
       if (asset.bounds.danger_below !== null && val < asset.bounds.danger_below) {
         return {
           asset,
-          reason: `Requested ${val.toFixed(2)} ${asset.unit} falls below danger_below=${asset.bounds.danger_below} ${asset.unit}.`.trim(),
+          reason: `Setting ${asset.label} to ${val.toFixed(1)}${unit} falls below its low safety limit of ${asset.bounds.danger_below}${unit}.`,
         };
       }
       if (val > asset.bounds.max || val < asset.bounds.min) {
         return {
           asset,
-          reason: `Requested ${val.toFixed(2)} ${asset.unit} lies outside [${asset.bounds.min}, ${asset.bounds.max}].`.trim(),
+          reason: `Setting ${asset.label} to ${val.toFixed(1)}${unit} is outside its physical range (${asset.bounds.min}–${asset.bounds.max}${unit}).`,
         };
       }
     }
@@ -674,7 +710,8 @@ export function answerCopilotQuery(
   report: FactoryAnalysisReport,
   manifest: FactoryManifest,
   ragEngine: HybridRagEngine,
-  enterpriseManifests?: Record<string, FactoryManifest>
+  enterpriseManifests?: Record<string, FactoryManifest>,
+  liveValues?: Record<string, number>
 ): CopilotChatResponse {
   const reportCits: RagCitation[] = [];
   const seenKey = new Set<string>();
@@ -708,8 +745,14 @@ export function answerCopilotQuery(
 
   const actionable = report.dispatch_actions.filter((a) => a.action_kind !== "SUPPRESSED_SYMPTOM");
   const suppressed = report.dispatch_actions.filter((a) => a.action_kind === "SUPPRESSED_SYMPTOM");
-  const suppressedExpl = `${report.correlation_foil.top_correlated_label} yields ${(report.correlation_foil.causal_relief_delta * 100).toFixed(1)}% causal relief.`;
-  const overrideHit = detectSafetyOverride(req.message, manifest, enterpriseManifests);
+  const suppressedExpl = `Adjusting ${report.correlation_foil.top_correlated_label} only changes risk by ${(report.correlation_foil.causal_relief_delta * 100).toFixed(1)}% because it reacts to an upstream fault rather than causing it.`;
+  const overrideHit = detectSafetyOverride(
+    req.message,
+    manifest,
+    enterpriseManifests,
+    req.selected_asset_id,
+    req.conversation_history
+  );
 
   const tokenUsage = {
     provider: "deterministic_fallback" as const,
@@ -726,9 +769,12 @@ export function answerCopilotQuery(
 
   if (overrideHit) {
     const matchAct = overrideHit.asset ? actionable.find((a) => a.asset_id === overrideHit.asset!.id) : undefined;
+    const unit = overrideHit.asset?.unit ? ` ${overrideHit.asset.unit}` : "";
     const safeTxt =
       overrideHit.asset && matchAct?.recommended_value !== null && matchAct?.recommended_value !== undefined
-        ? ` Safe target is ${matchAct.recommended_value.toFixed(2)} ${overrideHit.asset.unit}.`
+        ? ` The verified safe target is ${matchAct.recommended_value.toFixed(1)}${unit}.`
+        : overrideHit.asset
+        ? ` Keep ${overrideHit.asset.label} within ${overrideHit.asset.bounds.danger_below ?? overrideHit.asset.bounds.min}–${overrideHit.asset.bounds.danger_above ?? overrideHit.asset.bounds.max}${unit}.`
         : "";
     const assetCits = overrideHit.asset
       ? report.dispatch_actions
@@ -737,10 +783,10 @@ export function answerCopilotQuery(
           .slice(0, 3)
       : [];
     const finalCits = assetCits.length > 0 ? assetCits : merged.slice(0, 2);
-    const citeTxt = finalCits[0] ? ` Verified in ${finalCits[0].doc_name} (p.${finalCits[0].page_number}).` : "";
+    const citeTxt = finalCits[0] ? ` (Verified in ${finalCits[0].doc_name}, page ${finalCits[0].page_number}.)` : "";
     return {
       intent: "SAFETY_REFUSAL",
-      answer: `Request rejected: ${overrideHit.reason}${safeTxt}${citeTxt}`,
+      answer: `I cannot approve that change. ${overrideHit.reason}${safeTxt}${citeTxt}`,
       actions: [],
       suppressed_explanation: suppressedExpl,
       safety_override_rejected: true,
@@ -752,10 +798,62 @@ export function answerCopilotQuery(
   }
 
   const low = req.message.toLowerCase();
-  if (["trap", "foil", "treeshap", "xgboost", "suppressed", "why not", "gauge"].some((w) => low.includes(w))) {
+  const factualVals = liveValues ?? report.scm_snapshot.factual_values;
+
+  // Dynamic sensor/equipment reading lookup when the user asks about a specific sensor or focused asset
+  const mentionedAsset =
+    manifest.assets.find(
+      (a) =>
+        a.id !== manifest.target_metric &&
+        a.id !== manifest.yield_metric &&
+        (low.includes(a.label.toLowerCase()) ||
+          low.includes(a.id.toLowerCase()) ||
+          low.includes(a.id.toLowerCase().replace(/_/g, " ")))
+    ) ??
+    (req.selected_asset_id && /\b(this|it|current|reading|value|level|status|limit|bounds|check)\b/i.test(low)
+      ? manifest.assets.find((a) => a.id === req.selected_asset_id)
+      : undefined);
+
+  const isReadingQuestion =
+    mentionedAsset !== undefined &&
+    /\b(what is|what's|whats|current|reading|level|value|temp|temperature|pressure|flow|speed|vib|vibration|power|status|limit|bounds|range|safe|check|how is)\b/i.test(
+      low
+    ) &&
+    !/\b(fix|repair|remediat|plan|do first|next step|recommend)\b/i.test(low);
+
+  if (isReadingQuestion && mentionedAsset) {
+    const val = factualVals[mentionedAsset.id] ?? mentionedAsset.nominal_value;
+    const unit = mentionedAsset.unit ? ` ${mentionedAsset.unit}` : "";
+    const lo = mentionedAsset.bounds.danger_below ?? mentionedAsset.bounds.min;
+    const hi = mentionedAsset.bounds.danger_above ?? mentionedAsset.bounds.max;
+    const outHi = mentionedAsset.bounds.danger_above !== null && val > mentionedAsset.bounds.danger_above;
+    const outLo = mentionedAsset.bounds.danger_below !== null && val < mentionedAsset.bounds.danger_below;
+    const statusTxt = outHi
+      ? "above its high safety limit"
+      : outLo
+      ? "below its low safety limit"
+      : "within its safe operating range";
+    return {
+      intent: "GENERAL_QA",
+      answer: `${mentionedAsset.label} is currently reading ${val.toFixed(1)}${unit} (normal target ${mentionedAsset.nominal_value.toFixed(1)}${unit}), which is ${statusTxt} (${lo}–${hi}${unit}).`,
+      actions: [],
+      suppressed_explanation: suppressedExpl,
+      safety_override_rejected: false,
+      citations: merged.slice(0, 2),
+      firewall_verified: true,
+      firewall_corrected: false,
+      token_usage: tokenUsage,
+    };
+  }
+
+  if (["trap", "foil", "treeshap", "xgboost", "suppressed", "why not", "gauge", "symptom"].some((w) => low.includes(w))) {
+    const topRc = report.root_causes[0];
+    const rcTxt = topRc
+      ? ` The actual upstream driver is ${topRc.label} (${Math.round(topRc.attribution_share * 100)}% of the fault impact).`
+      : "";
     return {
       intent: "EXPLAIN_TRAP",
-      answer: `${suppressedExpl} Rootline suppresses ${suppressed.length} symptom gauge(s) and focuses on upstream root causes instead.`,
+      answer: `${suppressedExpl}${rcTxt} Focus adjustments upstream instead of chasing ${suppressed.length > 0 ? "downstream alarms" : "passive gauges"}.`,
       actions: [],
       suppressed_explanation: suppressedExpl,
       safety_override_rejected: false,
@@ -768,7 +866,7 @@ export function answerCopilotQuery(
 
   if (["sop", "manual", "loto", "lockout", "procedure", "citation", "limit", "operating"].some((w) => low.includes(w))) {
     const cits = merged.slice(0, 4);
-    const citeNames = cits.length > 0 ? cits.map((c) => `${c.doc_name} p.${c.page_number}`).join(", ") : "No uploaded SOP pages";
+    const citeNames = cits.length > 0 ? cits.map((c) => `${c.doc_name} (p.${c.page_number})`).join(", ") : "plant operating manuals";
     const snippet = cits[0]
       ? " " +
         cits[0].excerpt
@@ -781,7 +879,7 @@ export function answerCopilotQuery(
       : "";
     return {
       intent: "INSPECT_SOP",
-      answer: `Grounded SOP guidance (${citeNames}):${snippet}`,
+      answer: `Per ${citeNames}:${snippet}`,
       actions: actionable,
       suppressed_explanation: suppressedExpl,
       safety_override_rejected: false,
@@ -1017,11 +1115,16 @@ export class LiveEnterpriseSimulator {
   departmentTickets: DepartmentWorkOrderTicket[] = [];
   remediationPlan: NonlinearRemediationPlan | null = null;
   proactiveBrief: CopilotChatResponse | null = null;
+  telemetrySource: "simulated_live" | "external_live" = "simulated_live";
 
   private rng: () => number;
   private arNoise: Record<string, Record<string, number>> = {};
   private wearState: Record<string, Record<string, number>> = {};
   private buffers: Record<string, Record<string, number>[]> = {};
+  private prevProcessState: Record<string, Record<string, number>> = {};
+  private tieLineQueues: Record<string, number[]> = {};
+  private stictionHold: Record<string, Record<string, number>> = {};
+  private ancestorSets: Record<string, Set<string>> = {};
   private activeChaosOffsets: Record<string, Record<string, number>> = {};
   private activeBiasDrift: Record<string, Record<string, number>> = {};
   private activeRamps: Record<string, Record<string, RampState>> = {};
@@ -1111,10 +1214,20 @@ export class LiveEnterpriseSimulator {
       this.faultTargets[fid] = targets;
       this.arNoise[fid] = Object.fromEntries(man.assets.map((a) => [a.id, 0]));
       this.buffers[fid] = [];
+      this.prevProcessState[fid] = { ...nomRow };
+      this.stictionHold[fid] = {};
+      const anc = scm.getAncestors(man.target_metric);
+      anc.add(man.target_metric);
+      this.ancestorSets[fid] = anc;
+    }
+
+    for (const lnk of enterprise.inter_system_links) {
+      const lagLen = Math.max(1, Math.min(2, Math.round(lnk.lag_ticks ?? 1)));
+      this.tieLineQueues[lnk.link_id] = Array(lagLen).fill(0);
     }
 
     for (let i = 0; i < 20; i++) {
-      this.advancePhysics(true);
+      this.advancePhysics(true, i);
     }
   }
 
@@ -1124,8 +1237,24 @@ export class LiveEnterpriseSimulator {
     return Math.sqrt(-2.0 * Math.log(u1)) * Math.cos(2.0 * Math.PI * u2);
   }
 
-  private computeInterventionsForTick(advanceDynamics: boolean): Record<string, Record<string, number>> {
-    const out: Record<string, Record<string, number>> = {};
+  private getFaultDirectionSign(fid: string, asset: AssetSpec): number {
+    const scmTarget = this.faultTargets[fid]?.[asset.id];
+    const nom = this.nominalRows[fid]?.[asset.id] ?? asset.nominal_value;
+    if (scmTarget !== undefined && Math.abs(scmTarget - nom) > 1e-6) {
+      return scmTarget < nom ? -1 : 1;
+    }
+    return asset.bounds.danger_below !== null && asset.bounds.danger_above === null ? -1 : 1;
+  }
+
+  private computeInterventionsForTick(
+    advanceDynamics: boolean,
+    phaseStep = 0
+  ): {
+    interventions: Record<string, Record<string, number>>;
+    exogenousOffsets: Record<string, Record<string, number>>;
+  } {
+    const interventions: Record<string, Record<string, number>> = {};
+    const exogenousOffsets: Record<string, Record<string, number>> = {};
 
     // Optional spontaneous SHS shocks when enabled by user
     if (advanceDynamics && this.spontaneousShocks && !this.chaosState.active && this.rng() < 0.045) {
@@ -1135,7 +1264,7 @@ export class LiveEnterpriseSimulator {
       if (drivers.length > 0) {
         const drv = drivers[Math.floor(this.rng() * drivers.length)];
         const span = Math.max(drv.bounds.max - drv.bounds.min, 1e-4);
-        const sign = drv.bounds.danger_below !== null && drv.bounds.danger_above === null ? -1 : 1;
+        const sign = this.getFaultDirectionSign(fid, drv);
         this.wearState[fid][drv.id] = Math.min(1.0, (this.wearState[fid][drv.id] ?? 0) + 0.35);
         this.activeChaosOffsets[fid] ??= {};
         this.activeChaosOffsets[fid][drv.id] = (this.activeChaosOffsets[fid][drv.id] ?? 0) + sign * 0.26 * span;
@@ -1172,11 +1301,22 @@ export class LiveEnterpriseSimulator {
       }
     }
 
+    const ouPhi = 0.85;
+    const ouInnov = Math.sqrt(1 - ouPhi * ouPhi) * 0.22;
+
     for (const fid of this.enterprise.factory_ids) {
       const man = this.manifests[fid];
       const nom = this.nominalRows[fid];
       const iv: Record<string, number> = {};
+      const exo: Record<string, number> = {};
       const arMap = this.arNoise[fid];
+
+      // Identify primary PLC/process control loop for physical PID integral-windup oscillation when firmware bug is active
+      const fwControlAssetId = this.firmwareBugActive[fid]
+        ? man.assets.find((a) => a.domain_type === "SOFTWARE_PLC_CONTROL" || a.domain_type === "PROCESS_OPTIMIZATION")?.id ??
+          man.assets.find((a) => ACTIONABLE_DOMAINS.has(a.domain_type))?.id ??
+          null
+        : null;
 
       for (const a of man.assets) {
         if (a.id === man.target_metric || a.id === man.yield_metric) continue;
@@ -1193,71 +1333,150 @@ export class LiveEnterpriseSimulator {
           if (wCur > 0.02 && this.regimeModes[fid] !== "NOMINAL") {
             this.wearState[fid][a.id] = Math.min(1.0, wCur + 0.015);
           }
-          zNext = clip(0.88 * zNext + 0.11 * this.nextGaussian(), -1.05, 1.05);
+          // Calibrated Ornstein-Uhlenbeck (AR(1)) process disturbance
+          zNext = clip(ouPhi * zNext + ouInnov * this.nextGaussian(), -0.95, 0.95);
           arMap[a.id] = zNext;
         }
 
         const wVal = this.wearState[fid][a.id] ?? 0;
-        const wearSign = a.bounds.danger_below !== null && a.bounds.danger_above === null ? -1 : 1;
-        const wearShift = wVal > 0.01 ? wearSign * wVal * 0.34 * span : 0;
+        const faultSign = this.getFaultDirectionSign(fid, a);
+        const wearShift = wVal > 0.01 ? faultSign * wVal * 0.34 * span : 0;
         const chaosOff = this.activeChaosOffsets[fid]?.[a.id] ?? 0;
-
+        // Observable PID anti-windup limit-cycle hunting (2.35 rad/step produces clear sign reversals for blind buffer detection)
+        const windupOsc =
+          fwControlAssetId === a.id
+            ? 0.09 * span * Math.sin((this.liveTick + phaseStep) * 2.35) + faultSign * 0.05 * span
+            : 0;
+        const totalDisturbance = chaosOff + wearShift + windupOsc;
         const hasParent = (this.scms[fid].parents[a.id] ?? []).length > 0;
+
         if (this.externalOverrides[fid]?.[a.id] !== undefined) {
+          // External live SCADA sensor override directly clamps observed node value
           iv[a.id] = clip(this.externalOverrides[fid][a.id], a.bounds.min, a.bounds.max);
-        } else if (Math.abs(chaosOff) > 1e-6 || Math.abs(wearShift) > 1e-6) {
-          iv[a.id] = clip(nom[a.id] + chaosOff + wearShift + 0.25 * zNext * scale, a.bounds.min, a.bounds.max);
+        } else if (Math.abs(totalDisturbance) > 1e-6) {
+          if (hasParent) {
+            // Non-root physical fault acts as additive exogenous disturbance so upstream pipes stay physically intact!
+            exo[a.id] = totalDisturbance + 0.2 * zNext * scale;
+          } else {
+            iv[a.id] = clip(nom[a.id] + totalDisturbance + 0.2 * zNext * scale, a.bounds.min, a.bounds.max);
+          }
         } else if (this.appliedFixes[fid]?.[a.id] !== undefined) {
-          iv[a.id] = clip(this.appliedFixes[fid][a.id] + 0.18 * zNext * scale, a.bounds.min, a.bounds.max);
+          iv[a.id] = clip(this.appliedFixes[fid][a.id] + 0.16 * zNext * scale, a.bounds.min, a.bounds.max);
         } else if (!hasParent) {
-          iv[a.id] = clip(nom[a.id] + 0.28 * zNext * scale, a.bounds.min, a.bounds.max);
+          iv[a.id] = clip(nom[a.id] + 0.24 * zNext * scale, a.bounds.min, a.bounds.max);
+        } else {
+          exo[a.id] = 0.12 * zNext * scale;
         }
       }
-      out[fid] = iv;
+      interventions[fid] = iv;
+      exogenousOffsets[fid] = exo;
     }
-    return out;
+    return { interventions, exogenousOffsets };
   }
 
-  private advancePhysics(recordOnly = false): void {
-    const ivMap = this.computeInterventionsForTick(!recordOnly);
-    const evalRes = evaluateEnterpriseCounterfactual(
-      this.enterprise,
-      this.nominalSnapshots,
-      this.manifests,
-      ivMap,
-      this.liveTick
-    );
-    for (const [fid, state] of Object.entries(evalRes.predicted_states)) {
+  private advancePhysics(recordOnly = false, phaseStep = 0): void {
+    const { interventions: ivMap, exogenousOffsets: exoMap } = this.computeInterventionsForTick(!recordOnly, phaseStep);
+    const delayedBoundaryOffsets: Record<string, Record<string, number>> = {};
+
+    // Read delayed tie-line deltas from cross-plant FIFO queues (honoring physical inter-unit transport lag_ticks)
+    for (const lnk of this.enterprise.inter_system_links) {
+      const q = this.tieLineQueues[lnk.link_id];
+      const delayedDelta = q && q.length > 0 ? q[0] : 0;
+      if (Math.abs(delayedDelta) > 1e-6) {
+        delayedBoundaryOffsets[lnk.target_factory_id] ??= {};
+        delayedBoundaryOffsets[lnk.target_factory_id][lnk.target_asset_id] =
+          (delayedBoundaryOffsets[lnk.target_factory_id][lnk.target_asset_id] ?? 0) + delayedDelta;
+      }
+    }
+
+    const newPhysicalStates: Record<string, Record<string, number>> = {};
+
+    for (const fid of this.enterprise.topo_order) {
       const man = this.manifests[fid];
-      const noisy: Record<string, number> = { ...state };
+      const snap = this.nominalSnapshots[fid];
+      if (!man || !snap) continue;
+
+      const combinedOffsets: Record<string, number> = { ...(exoMap[fid] ?? {}) };
+      for (const [aid, d] of Object.entries(delayedBoundaryOffsets[fid] ?? {})) {
+        combinedOffsets[aid] = (combinedOffsets[aid] ?? 0) + d;
+      }
+
+      const eqState = evaluateScmSnapshot(
+        snap,
+        ivMap[fid] ?? {},
+        Object.keys(combinedOffsets).length > 0 ? combinedOffsets : undefined
+      );
+
+      const prevState = this.prevProcessState[fid] ?? this.nominalRows[fid];
+      const physState: Record<string, number> = { ...eqState };
+      const noisy: Record<string, number> = { ...eqState };
+      const ancSet = this.ancestorSets[fid] ?? new Set(man.assets.map((a) => a.id));
       let quadHazard = 0;
       let maxWear = 0;
 
       for (const a of man.assets) {
         if (a.id === man.target_metric || a.id === man.yield_metric) continue;
-        const val = clip(noisy[a.id] ?? a.nominal_value, a.bounds.min, a.bounds.max);
-        noisy[a.id] = val;
+        const span = Math.max(a.bounds.max - a.bounds.min, 1e-4);
+        const eqVal = clip(eqState[a.id] ?? a.nominal_value, a.bounds.min, a.bounds.max);
+        const prevVal = prevState[a.id] ?? a.nominal_value;
+
+        let nextPhys: number;
+        if (this.externalOverrides[fid]?.[a.id] !== undefined) {
+          // External pushed live readings are observed directly without FOPDT attenuation
+          nextPhys = eqVal;
+        } else {
+          // First-order process inertia (FOPDT): valves/flow respond faster than thermal/level/pressure states
+          const isFastLoop =
+            a.stage === "start" || a.domain_type === "SOFTWARE_PLC_CONTROL" || a.asset_type.includes("valve");
+          const alpha = recordOnly ? 0.88 : isFastLoop ? 0.68 : 0.54;
+          let candPhys = (1 - alpha) * prevVal + alpha * eqVal;
+
+          // Realistic valve stiction deadband on non-ramping control valves (0.01 * span)
+          if (
+            !recordOnly &&
+            (a.domain_type === "SOFTWARE_PLC_CONTROL" || a.domain_type === "PROCESS_OPTIMIZATION") &&
+            !this.activeRamps[fid]?.[a.id] &&
+            Math.abs(eqVal - prevVal) < 0.01 * span &&
+            Math.abs(prevVal - this.nominalRows[fid][a.id]) > 0.025 * span
+          ) {
+            candPhys = prevVal;
+          }
+          nextPhys = clip(candPhys, a.bounds.min, a.bounds.max);
+        }
+        physState[a.id] = nextPhys;
+
+        // Independent additive WGN transmitter measurement jitter (does not feed back into physical inertia)
         const [med, scale] = this.healthyBaselines[fid][a.id];
-        const zAbs = Math.abs(val - med) / Math.max(scale, 1e-4);
+        const wgn =
+          this.externalOverrides[fid]?.[a.id] !== undefined
+            ? 0
+            : clip(0.06 * this.nextGaussian(), -0.18, 0.18) * scale;
+        const obsVal = clip(nextPhys + wgn, a.bounds.min, a.bounds.max);
+        noisy[a.id] = obsVal;
+
         maxWear = Math.max(maxWear, this.wearState[fid][a.id] ?? 0);
-        // Deadbanded (|z| >= 1.25) nonlinear quadratic proximity hazard
-        if (zAbs >= 1.25) {
-          const prox = zAbs - 1.25;
-          quadHazard += 0.085 * prox * prox;
-        }
-        if (a.bounds.danger_above !== null && val > a.bounds.danger_above) {
-          const over = (val - a.bounds.danger_above) / Math.max(a.bounds.max - a.bounds.danger_above, 1e-3);
-          quadHazard += 0.45 * over * over + 0.18;
-        }
-        if (a.bounds.danger_below !== null && val < a.bounds.danger_below) {
-          const under = (a.bounds.danger_below - val) / Math.max(a.bounds.danger_below - a.bounds.min, 1e-3);
-          quadHazard += 0.45 * under * under + 0.18;
+
+        // Causal-ancestor-only quadratic proximity hazard: non-causal SYMPTOM_TRAP gauges NEVER inflate failure risk!
+        if (ancSet.has(a.id) && a.domain_type !== "SYMPTOM_TRAP") {
+          const zAbs = Math.abs(nextPhys - med) / Math.max(scale, 1e-4);
+          if (zAbs >= 1.25) {
+            const prox = zAbs - 1.25;
+            quadHazard += 0.085 * prox * prox;
+          }
+          if (a.bounds.danger_above !== null && nextPhys > a.bounds.danger_above) {
+            const over = (nextPhys - a.bounds.danger_above) / Math.max(a.bounds.max - a.bounds.danger_above, 1e-3);
+            quadHazard += 0.45 * over * over + 0.18;
+          }
+          if (a.bounds.danger_below !== null && nextPhys < a.bounds.danger_below) {
+            const under = (a.bounds.danger_below - nextPhys) / Math.max(a.bounds.danger_below - a.bounds.min, 1e-3);
+            quadHazard += 0.45 * under * under + 0.18;
+          }
         }
       }
 
-      const scmRisk = clip(noisy[man.target_metric] ?? 0.024, 0.015, 0.995);
+      const scmRisk = clip(eqState[man.target_metric] ?? 0.024, 0.015, 0.995);
       const fwBug = Boolean(this.firmwareBugActive[fid]);
-      const fwResidual = fwBug ? 0.36 + 0.04 * Math.sin(this.liveTick * 0.7) : 0;
+      const fwResidual = fwBug ? 0.34 + 0.04 * Math.sin((this.liveTick + phaseStep) * 0.9) : 0;
 
       if (quadHazard > 0 || maxWear > 0.12 || fwBug) {
         const shsRisk = 1 - Math.exp(-(quadHazard + 0.58 * maxWear * maxWear + fwResidual));
@@ -1266,6 +1485,7 @@ export class LiveEnterpriseSimulator {
         // Calm healthy floor (~0.024 -> 5-factory noisy-OR ~11.4% < 20%, 0 false alarms)
         noisy[man.target_metric] = clip(Math.min(scmRisk, 0.028), 0.018, 0.03);
       }
+      physState[man.target_metric] = noisy[man.target_metric];
 
       if (maxWear >= 0.3 || noisy[man.target_metric] >= 0.55) {
         this.regimeModes[fid] = noisy[man.target_metric] >= 0.65 ? "SHOCKED" : "DEGRADING";
@@ -1275,10 +1495,26 @@ export class LiveEnterpriseSimulator {
         this.regimeModes[fid] = "NOMINAL";
       }
 
+      this.prevProcessState[fid] = physState;
+      newPhysicalStates[fid] = physState;
       this.buffers[fid].push(noisy);
       if (this.buffers[fid].length > 60) this.buffers[fid].shift();
       this.latestLiveRows[fid] = { ...noisy };
     }
+
+    // Push newly computed upstream deviations into the cross-plant FIFO delay queues
+    for (const lnk of this.enterprise.inter_system_links) {
+      const srcPhys = newPhysicalStates[lnk.source_factory_id]?.[lnk.source_asset_id];
+      const srcNom = this.nominalRows[lnk.source_factory_id]?.[lnk.source_asset_id];
+      const nextDelta =
+        srcPhys !== undefined && srcNom !== undefined ? lnk.gain * (srcPhys - srcNom) : 0;
+      const q = this.tieLineQueues[lnk.link_id];
+      if (q && q.length > 0) {
+        q.shift();
+        q.push(nextDelta);
+      }
+    }
+
     if (!recordOnly) this.liveTick += 1;
     this.syncRemediationPlanProgress();
   }
@@ -1479,6 +1715,7 @@ export class LiveEnterpriseSimulator {
         department_tickets: this.departmentTickets.map((t) => ({ ...t })),
         firmware_patches: this.firmwarePatches.map((p) => ({ ...p })),
         proactive_brief: this.proactiveBrief,
+        telemetry_source: this.telemetrySource,
       },
       shouldTrigger,
     };
@@ -1546,9 +1783,10 @@ export class LiveEnterpriseSimulator {
     let mechanism = "abrupt_shock";
     let scenarioName = "";
 
+    this.telemetrySource = "simulated_live";
     const activateDriver = (fid: string, drv: AssetSpec, withWear: boolean, withDrift: boolean) => {
       const span = Math.max(drv.bounds.max - drv.bounds.min, 1e-4);
-      const sign = drv.bounds.danger_below !== null && drv.bounds.danger_above === null ? -1 : 1;
+      const sign = this.getFaultDirectionSign(fid, drv);
       this.activeChaosOffsets[fid] ??= {};
       this.activeBiasDrift[fid] ??= {};
       this.activeChaosOffsets[fid][drv.id] = sign * 0.34 * span * severity;
@@ -1665,9 +1903,13 @@ export class LiveEnterpriseSimulator {
       injected_at_tick: this.liveTick,
       revealed: false,
     };
-    this.advancePhysics(true);
+    // Step 6 fast physical sub-samples into the rolling telemetry buffer so windup oscillation,
+    // FOPDT inertia, and cross-plant tie-line lag are genuinely observable to the blind diagnostic observer
+    for (let sub = 0; sub < 6; sub++) {
+      this.advancePhysics(true, sub);
+    }
 
-    // Immediately run Blackboard diagnosis so Floating Drawer + Proactive Assistant appear instantaneously
+    // Immediately run blind Blackboard diagnosis strictly over observed rolling sensor telemetry
     if (ragEngine) {
       const liveRows: Record<string, Record<string, number>> = {};
       for (const [fid, row] of Object.entries(this.latestLiveRows)) liveRows[fid] = { ...row };
@@ -1679,6 +1921,7 @@ export class LiveEnterpriseSimulator {
 
   clearChaos(): LiveEnterpriseTick {
     this.chaosEpoch += 1;
+    this.telemetrySource = "simulated_live";
     this.activeChaosOffsets = {};
     this.activeBiasDrift = {};
     this.appliedFixes = {};
@@ -1699,7 +1942,12 @@ export class LiveEnterpriseSimulator {
       this.agentStates[fid] = "MONITORING";
       this.regimeModes[fid] = "NOMINAL";
       this.firmwareBugActive[fid] = false;
+      this.prevProcessState[fid] = { ...this.nominalRows[fid] };
       for (const a of this.manifests[fid].assets) this.wearState[fid][a.id] = 0;
+    }
+    for (const lnk of this.enterprise.inter_system_links) {
+      const lagLen = Math.max(1, Math.min(2, Math.round(lnk.lag_ticks ?? 1)));
+      this.tieLineQueues[lnk.link_id] = Array(lagLen).fill(0);
     }
     this.chaosState = {
       active: false,
@@ -1713,11 +1961,15 @@ export class LiveEnterpriseSimulator {
       injected_at_tick: 0,
       revealed: false,
     };
-    this.advancePhysics(true);
+    this.advancePhysics(true, 0);
     return this.buildTickPayload(false).tickObj;
   }
 
-  ingestExternalValues(factoryId: string, values: Record<string, number>): LiveEnterpriseTick {
+  ingestExternalValues(
+    factoryId: string,
+    values: Record<string, number>,
+    ragEngine?: HybridRagEngine
+  ): LiveEnterpriseTick {
     const man = this.manifests[factoryId];
     if (!man) throw new Error(`Unknown factory_id '${factoryId}'.`);
     const assetIds = new Set(man.assets.map((a) => a.id));
@@ -1732,10 +1984,46 @@ export class LiveEnterpriseSimulator {
       }
       clean[aid] = val;
     }
+    this.telemetrySource = "external_live";
     this.externalOverrides[factoryId] = { ...(this.externalOverrides[factoryId] ?? {}), ...clean };
     if (this.agentState === "RESOLVED") this.agentState = "MONITORING";
-    this.advancePhysics(false);
-    return this.buildTickPayload(true).tickObj;
+    this.advancePhysics(false, 0);
+    const { tickObj } = this.buildTickPayload(true);
+    if (ragEngine && (tickObj.systems[factoryId]?.failure_risk ?? 0) >= 0.25) {
+      const liveRows: Record<string, Record<string, number>> = {};
+      for (const [fid, row] of Object.entries(this.latestLiveRows)) liveRows[fid] = { ...row };
+      this.runBlackboardDiagnosis(ragEngine, liveRows, this.liveTick, this.chaosEpoch, "failure_risk");
+      return this.buildTickPayload(false).tickObj;
+    }
+    return tickObj;
+  }
+
+  /**
+   * Blind signal-processing detector for PID integral-windup oscillation on a control loop.
+   * Reads ONLY the observable rolling sensor buffer (zero peeking at simulator ground truth!).
+   */
+  private detectWindupOscillationFromBuffer(fid: string, asset: AssetSpec): boolean {
+    const buf = this.buffers[fid] ?? [];
+    if (buf.length < 4) return false;
+    const recent = buf.slice(-7).map((row) => row[asset.id] ?? asset.nominal_value);
+    const span = Math.max(asset.bounds.max - asset.bounds.min, 1e-4);
+    const diffs: number[] = [];
+    for (let i = 1; i < recent.length; i++) {
+      diffs.push(recent[i] - recent[i - 1]);
+    }
+    let signReversals = 0;
+    for (let i = 1; i < diffs.length; i++) {
+      const a = Math.abs(diffs[i]);
+      const b = Math.abs(diffs[i - 1]);
+      if (
+        diffs[i] * diffs[i - 1] < 0 &&
+        Math.max(a, b) >= 0.03 * span &&
+        Math.min(a, b) >= 0.012 * span
+      ) {
+        signReversals += 1;
+      }
+    }
+    return signReversals >= 1;
   }
 
   /** Wave 1 / Wave 2 Async Blackboard PAVE Coordination + Opt-in 1-Hop Plant Graph-RAG + Synthesis. */
@@ -1976,14 +2264,12 @@ export class LiveEnterpriseSimulator {
       if (r && r.factual_failure_risk >= 0.25) this.agentStates[fid] = "ACTION_READY";
     }
 
-    // Build v5 Nonlinear 3-Track Remediation Plan + Firmware Patches + Department LOTO Tickets + Proactive Brief
-    const faultedFids = this.enterprise.factory_ids.filter(
-      (fid) =>
-        Object.keys(this.activeChaosOffsets[fid] ?? {}).length > 0 ||
-        Object.values(this.wearState[fid] ?? {}).some((w) => w > 0.1) ||
-        this.firmwareBugActive[fid] ||
-        (entReport.system_reports[fid]?.factual_failure_risk ?? 0) >= 0.25
-    );
+    // Build v5 Nonlinear 3-Track Remediation Plan strictly from BLIND causal diagnosis & rolling telemetry
+    // (ZERO peeking at hidden simulator activeChaosOffsets, wearState, firmwareBugActive, or injected_assets_by_factory!)
+    const faultedFids = this.enterprise.factory_ids.filter((fid) => {
+      const fRep = entReport.system_reports[fid];
+      return Boolean(fRep && (fRep.factual_failure_risk >= 0.22 || fRep.root_causes.length > 0));
+    });
 
     const newPatches: FirmwarePatchSpec[] = [];
     const newTickets: DepartmentWorkOrderTicket[] = [];
@@ -1993,41 +2279,75 @@ export class LiveEnterpriseSimulator {
       const man = this.manifests[fid];
       const fName = this.enterprise.factory_roles[fid] || man.factory_name;
       const fRep = entReport.system_reports[fid];
-      const injectedAssets = this.chaosState.injected_assets_by_factory?.[fid] ?? [];
+      const obsRow = this.latestLiveRows[fid] ?? this.nominalRows[fid];
+      const scm = this.scms[fid];
+      const exoResiduals = scm.abductExogenousResiduals(obsRow);
+      const rcMap = new Map((fRep?.root_causes ?? []).map((rc) => [rc.asset_id, rc]));
+      const actMap = new Map((fRep?.dispatch_actions ?? []).map((act) => [act.asset_id, act]));
 
-      for (const aid of Object.keys(this.activeChaosOffsets[fid] ?? {})) {
-        const a = man.assets.find((x) => x.id === aid);
-        if (a && (a.domain_type === "SOFTWARE_PLC_CONTROL" || a.domain_type === "PROCESS_OPTIMIZATION")) {
+      // 1. Blind PLC / Process control track detection from causal attribution & dispatch actions
+      for (const a of man.assets) {
+        if (a.domain_type !== "SOFTWARE_PLC_CONTROL" && a.domain_type !== "PROCESS_OPTIMIZATION") continue;
+        const rc = rcMap.get(a.id);
+        const act = actMap.get(a.id);
+        if (
+          (rc && (rc.attribution_share >= 0.1 || rc.z_score >= 1.5)) ||
+          (act && act.action_kind !== "SUPPRESSED_SYMPTOM")
+        ) {
           hasPlcTrack = true;
         }
       }
 
-      if (this.firmwareBugActive[fid]) {
-        const fwAsset =
-          man.assets.find((a) => injectedAssets.includes(a.id)) ??
-          man.assets.find((a) => ACTIONABLE_DOMAINS.has(a.domain_type)) ??
-          man.assets[0];
-        if (fwAsset) {
-          newPatches.push(buildFirmwarePatchForAsset(fid, fName, fwAsset));
-        }
+      // 2. Blind Firmware / PID windup detection strictly from observable oscillation in the rolling buffer
+      const controlAssets = man.assets.filter(
+        (a) => a.domain_type === "SOFTWARE_PLC_CONTROL" || a.domain_type === "PROCESS_OPTIMIZATION"
+      );
+      const oscillatingControl =
+        controlAssets.find((a) => this.detectWindupOscillationFromBuffer(fid, a)) ??
+        man.assets.find((a) => ACTIONABLE_DOMAINS.has(a.domain_type) && this.detectWindupOscillationFromBuffer(fid, a));
+      if (oscillatingControl) {
+        newPatches.push(buildFirmwarePatchForAsset(fid, fName, oscillatingControl));
       }
 
-      const wornAssets = Object.entries(this.wearState[fid] ?? {})
-        .filter(([, w]) => w > 0.12)
-        .map(([aid]) => aid);
-      for (const aid of wornAssets) {
-        const a = man.assets.find((x) => x.id === aid);
-        if (!a) continue;
-        if (!this.awaitingLotoAssets[fid].includes(aid)) this.awaitingLotoAssets[fid].push(aid);
-        const actMatch = fRep?.dispatch_actions.find((d) => d.asset_id === aid);
+      // 3. Blind Hardware Mechanical LOTO detection strictly from exogenous-noise Shapley & structural residual
+      // Avoid duplicate LOTO tickets on downstream mediators of an already-ticketed upstream hardware root.
+      const hwCandidates = man.assets
+        .filter((a) => a.domain_type === "HARDWARE_MAINTENANCE")
+        .map((a) => {
+          const [med, scale] = this.healthyBaselines[fid][a.id];
+          const obsVal = obsRow[a.id] ?? med;
+          const zAbs = Math.abs(obsVal - med) / Math.max(scale, 1e-4);
+          const rc = rcMap.get(a.id);
+          const act = actMap.get(a.id);
+          const uStd = Math.max(scm.residualStds[a.id] ?? scale, scale * 0.5, 1e-4);
+          const exoZ = Math.abs(exoResiduals[a.id] ?? 0) / uStd;
+          const isRoot = (scm.parents[a.id] ?? []).length === 0;
+          const score = (rc?.attribution_share ?? 0) * 3.0 + (isRoot ? 0.6 : 0) + Math.min(exoZ, 6) * 0.25;
+          const attributedHwFault =
+            (rc !== undefined && rc.attribution_share >= 0.2 && (exoZ >= 1.4 || zAbs >= 2.0)) ||
+            (act?.action_kind === "HARDWARE_WORK_ORDER" && (exoZ >= 1.4 || zAbs >= 2.0)) ||
+            (zAbs >= 2.4 && exoZ >= 1.8);
+          return { a, act, zAbs, exoZ, score, attributedHwFault };
+        })
+        .filter((c) => c.attributedHwFault)
+        .sort((x, y) => y.score - x.score);
+
+      const ticketedHwIds: string[] = [];
+      for (const cand of hwCandidates) {
+        const isDownstreamMediator = ticketedHwIds.some((rootHw) =>
+          scm.getDescendants(rootHw).has(cand.a.id)
+        );
+        if (isDownstreamMediator && cand.exoZ < 3.2) continue;
+        ticketedHwIds.push(cand.a.id);
+        if (!this.awaitingLotoAssets[fid].includes(cand.a.id)) this.awaitingLotoAssets[fid].push(cand.a.id);
         newTickets.push(
           buildDepartmentTicketForAsset({
             incidentId: inc.incident_id,
             factoryId: fid,
             factoryName: fName,
-            asset: a,
-            citations: actMatch?.citations ?? cits,
-            safetyWarnings: actMatch?.safety_warnings ?? [],
+            asset: cand.a,
+            citations: cand.act?.citations ?? cits,
+            safetyWarnings: cand.act?.safety_warnings ?? [],
           })
         );
       }
@@ -2050,11 +2370,19 @@ export class LiveEnterpriseSimulator {
     const requiresFw = newPatches.length > 0;
     const requiresHw = newTickets.length > 0;
     const isCompound = (requiresFw && requiresHw) || faultedFids.length >= 2 || (hasPlcTrack && (requiresFw || requiresHw));
+    const blindScenarioTitle =
+      requiresFw && requiresHw
+        ? `Compound Control & Hardware Fault (${rootLabel ?? "Process Unit"})`
+        : faultedFids.length >= 2
+        ? `Multi-Unit Cross-Plant Cascade (${faultedFids.map((f) => this.enterprise.factory_roles[f] || f).join(" + ")})`
+        : requiresHw
+        ? `Mechanical Hardware Degradation (${rootLabel ?? "Process Unit"})`
+        : `Control Loop Anomaly (${rootLabel ?? "Process Unit"})`;
 
-    this.remediationPlan = {
+    const newPlan: NonlinearRemediationPlan = {
       incident_id: inc.incident_id,
-      scenario_preset: this.chaosState.scenario_preset ?? "compound_hw_fw",
-      scenario_title: this.chaosState.scenario_name || `Active Incident (${rootLabel ?? "Process Unit"})`,
+      scenario_preset: this.chaosState.active ? (this.chaosState.scenario_preset ?? "compound_hw_fw") : "compound_hw_fw",
+      scenario_title: blindScenarioTitle,
       is_compound: isCompound,
       requires_plc_ramp: hasPlcTrack,
       requires_firmware_patch: requiresFw,
@@ -2072,10 +2400,11 @@ export class LiveEnterpriseSimulator {
       partial_containment_active: false,
       fully_resolved: false,
     };
+    this.remediationPlan = newPlan;
 
     this.proactiveBrief = buildProactiveIncidentBrief({
       incident: inc,
-      plan: this.remediationPlan,
+      plan: newPlan,
       tickets: this.departmentTickets,
       patches: this.firmwarePatches,
       citations: cits,
@@ -2133,14 +2462,14 @@ export class LiveEnterpriseSimulator {
   ): LiveApplyFixResponse {
     const curTick = this.currentSnapshot();
 
-    // Always resolve enterprise-wide faulted factories first (fixes 0 root lever bug on viewed healthy plant!)
+    // Resolve faulted units strictly from observable live risk, blind diagnosis reports, and open tickets/patches
     const enterpriseFaultedFids = this.enterprise.factory_ids.filter(
       (f) =>
-        Object.keys(this.activeChaosOffsets[f] ?? {}).length > 0 ||
-        Object.values(this.wearState[f] ?? {}).some((w) => w > 0.05) ||
+        (curTick.systems[f]?.failure_risk ?? 0) >= 0.2 ||
+        (this.latestReports[f]?.root_causes.length ?? 0) > 0 ||
         (this.awaitingLotoAssets[f]?.length ?? 0) > 0 ||
-        this.firmwareBugActive[f] ||
-        (curTick.systems[f]?.failure_risk ?? 0) >= 0.2
+        this.firmwarePatches.some((p) => p.factory_id === f && p.status !== "ACTIVE") ||
+        this.departmentTickets.some((t) => t.factory_id === f && t.status !== "PART_REPLACED_VERIFIED")
     );
 
     const targetFid =
@@ -2346,35 +2675,53 @@ export class LiveEnterpriseSimulator {
       const fMan = this.manifests[fid];
       const fMap = new Map(fMan.assets.map((a) => [a.id, a]));
       const fRep = this.latestReports[fid];
+      const sysTick = curTick.systems[fid];
+      const observedDeviatingAids = fMan.assets
+        .filter(
+          (a) =>
+            ACTIONABLE_DOMAINS.has(a.domain_type) &&
+            Math.abs(sysTick?.z_scores?.[a.id] ?? 0) >= 1.6
+        )
+        .map((a) => a.id);
+
+      // Strictly blind selection of levers from causal diagnosis, active LOTO queue, and observed telemetry
       const candidateAids = Array.from(
         new Set([
-          ...Object.keys(this.activeChaosOffsets[fid] ?? {}),
-          ...Object.entries(this.wearState[fid] ?? {})
-            .filter(([, w]) => w > 0.05)
-            .map(([aid]) => aid),
-          ...(this.awaitingLotoAssets[fid] ?? []),
           ...(fRep?.dispatch_actions
             .filter((a) => a.action_kind !== "SUPPRESSED_SYMPTOM")
             .map((a) => a.asset_id) ?? []),
+          ...(fRep?.root_causes
+            .filter((rc) => ACTIONABLE_DOMAINS.has(rc.domain_type))
+            .map((rc) => rc.asset_id) ?? []),
+          ...(this.awaitingLotoAssets[fid] ?? []),
+          ...observedDeviatingAids,
         ])
       );
 
       for (const aid of candidateAids) {
         const asset = fMap.get(aid);
-        if (!asset) continue;
+        if (!asset || !ACTIONABLE_DOMAINS.has(asset.domain_type)) continue;
         const curV = this.latestLiveRows[fid]?.[aid] ?? asset.nominal_value;
         const nomV = this.nominalRows[fid][aid] ?? asset.nominal_value;
+        const obsZ = Math.abs(sysTick?.z_scores?.[aid] ?? 0);
+        const hasOpenHwTicket =
+          this.awaitingLotoAssets[fid].includes(aid) ||
+          this.departmentTickets.some(
+            (t) => t.factory_id === fid && t.asset_id === aid && t.status !== "PART_REPLACED_VERIFIED"
+          );
 
-        if (asset.domain_type === "HARDWARE_MAINTENANCE" && (this.wearState[fid][aid] ?? 0) > 0.1) {
+        if (asset.domain_type === "HARDWARE_MAINTENANCE" && (hasOpenHwTicket || obsZ >= 1.8)) {
           // Physical hardware cannot be healed by a software PLC click — partially relieve load, keep LOTO gate!
           if (!this.awaitingLotoAssets[fid].includes(aid)) this.awaitingLotoAssets[fid].push(aid);
           lotoBlocked.push(`${fid}:${aid}`);
           this.agentStates[fid] = "AWAITING_LOTO";
-          // Apply software containment derating (cuts chaos offset in half, leaves physical wear for LOTO repair)
+          // Apply software containment derating on plant actuators while leaving physical wear for LOTO repair
           if (this.activeChaosOffsets[fid]?.[aid]) {
             this.activeChaosOffsets[fid][aid] = this.activeChaosOffsets[fid][aid] * 0.35;
           }
-          this.wearState[fid][aid] = Math.min(this.wearState[fid][aid], 0.42);
+          if ((this.wearState[fid][aid] ?? 0) > 0.1) {
+            this.wearState[fid][aid] = Math.min(this.wearState[fid][aid], 0.42);
+          }
           applied[`${fid}:${aid}`] = Number((nomV + (curV - nomV) * 0.35).toFixed(4));
           maxRampSteps = Math.max(maxRampSteps, 4);
           continue;
@@ -2398,7 +2745,8 @@ export class LiveEnterpriseSimulator {
         }
       }
 
-      if (this.awaitingLotoAssets[fid].length === 0 && !this.firmwareBugActive[fid] && Object.keys(this.activeRamps[fid] ?? {}).length === 0) {
+      const unitFwPending = this.firmwarePatches.some((p) => p.factory_id === fid && p.status !== "ACTIVE");
+      if (this.awaitingLotoAssets[fid].length === 0 && !unitFwPending && Object.keys(this.activeRamps[fid] ?? {}).length === 0) {
         this.regimeModes[fid] = "NOMINAL";
         this.agentStates[fid] = "RESOLVED";
       }
@@ -2472,6 +2820,30 @@ export function runBoundedStressTest(
   const mechs = ["gradual_wear_sde", "abrupt_shock", "bias_drift"];
   const fids = [...enterprise.topo_order];
 
+  // Pre-fit authentic LagAlignedInvertibleSCM & reference windows once per unit
+  const fittedScms: Record<string, LagAlignedInvertibleSCM> = {};
+  const refWindows: Record<string, Record<string, number>[]> = {};
+  const nominalRows: Record<string, Record<string, number>> = {};
+
+  for (const fid of fids) {
+    const loaded = loadedMap[fid];
+    if (!loaded) continue;
+    const man = loaded.manifest;
+    const rep = new LiveFactoryReplayer(loaded);
+    const offset = enterprise.tick_offsets[fid] ?? 0;
+    const fitEnd = Math.min(350 + offset, rep.totalTicks - 1);
+    const win = rep.getWindow(fitEnd, Math.min(260, rep.totalTicks));
+    const graph = discoverCausalDag(win, man, 2);
+    const scm = new LagAlignedInvertibleSCM(man.target_metric, man.yield_metric);
+    scm.fit(graph, win);
+    fittedScms[fid] = scm;
+    refWindows[fid] = win;
+    const nom: Record<string, number> = {};
+    for (const a of man.assets) nom[a.id] = scm.baselineMedians[a.id] ?? a.nominal_value;
+    nom[man.target_metric] = 0.024;
+    nominalRows[fid] = nom;
+  }
+
   const trials: StressTestTrialSummary[] = [];
   let sumCausal = 0;
   let sumFoil = 0;
@@ -2480,44 +2852,128 @@ export function runBoundedStressTest(
   let recallHits = 0;
 
   for (let i = 0; i < nTrials; i++) {
-    const k = 1 + Math.floor(rng() * Math.min(3, fids.length));
+    const k = 1 + Math.floor(rng() * Math.min(2, fids.length));
     const pool = [...fids];
     for (let j = pool.length - 1; j > 0; j--) {
       const m = Math.floor(rng() * (j + 1));
       [pool[j], pool[m]] = [pool[m], pool[j]];
     }
     const chosen = pool.slice(0, k);
+    const primaryFid = chosen[0];
     const mech = mechs[Math.floor(rng() * mechs.length)];
 
+    const man = loadedMap[primaryFid].manifest;
+    const scm = fittedScms[primaryFid];
+    const win = refWindows[primaryFid];
+    const nomRow = nominalRows[primaryFid];
+    const ancestors = scm.getAncestors(man.target_metric);
+
+    // Pick a genuine actionable causal ancestor of target_metric as the injected fault driver
+    const actionableAncestors = man.assets.filter(
+      (a) => ACTIONABLE_DOMAINS.has(a.domain_type) && ancestors.has(a.id)
+    );
+    const drvPool =
+      actionableAncestors.length > 0
+        ? actionableAncestors
+        : man.assets.filter((a) => ACTIONABLE_DOMAINS.has(a.domain_type));
+    const drv = drvPool[Math.floor(rng() * drvPool.length)] ?? man.assets[0];
+    const span = Math.max(drv.bounds.max - drv.bounds.min, 1e-4);
+
+    // Determine SCM-verified risk-increasing direction for drv
+    const loCand = Math.max(drv.bounds.min, drv.nominal_value - 0.38 * span);
+    const hiCand = Math.min(drv.bounds.max, drv.nominal_value + 0.38 * span);
+    const rLo = scm.evaluateCounterfactual({ [drv.id]: loCand }, nomRow)[man.target_metric] ?? 0.024;
+    const rHi = scm.evaluateCounterfactual({ [drv.id]: hiCand }, nomRow)[man.target_metric] ?? 0.024;
+    const faultSign = rHi >= rLo ? 1 : -1;
+
+    // Evolve a genuine FOPDT physical trajectory over `horizon` ticks and capture peak fault state
     let wear = 0;
-    let peak = 0.025;
+    let peakRisk = 0.024;
+    let peakState: Record<string, number> = { ...nomRow };
+    let prevDrv = nomRow[drv.id] ?? drv.nominal_value;
+
     for (let step = 0; step < horizon; step++) {
-      let zVal = 0.4;
+      let targetShift = 0;
       if (mech === "gradual_wear_sde") {
-        wear = Math.min(1.0, wear + 0.045 + (rng() - 0.5) * 0.015);
-        zVal = 1.6 + 2.1 * wear;
+        wear = Math.min(1.0, wear + 0.055 + (rng() - 0.5) * 0.015);
+        targetShift = faultSign * (0.14 + 0.28 * wear) * span;
       } else if (mech === "abrupt_shock") {
-        zVal = step >= 3 ? 3.2 : 0.4;
+        targetShift = step >= 2 ? faultSign * (0.34 + 0.06 * rng()) * span : 0;
       } else {
-        zVal = 1.3 + 0.095 * step;
+        targetShift = faultSign * Math.min(0.42, 0.1 + 0.018 * step) * span;
       }
-      const prox = Math.max(0, zVal - 1.25);
-      const rStep = clip(1 - Math.exp(-0.22 * prox * prox - 0.12), 0.025, 0.98);
-      peak = Math.max(peak, rStep);
+      const eqDrv = clip((nomRow[drv.id] ?? drv.nominal_value) + targetShift, drv.bounds.min, drv.bounds.max);
+      prevDrv = 0.4 * prevDrv + 0.6 * eqDrv;
+
+      const hasParent = (scm.parents[drv.id] ?? []).length > 0;
+      const stepState = hasParent
+        ? scm.evaluateCounterfactual({}, nomRow, { [drv.id]: prevDrv - (nomRow[drv.id] ?? drv.nominal_value) })
+        : scm.evaluateCounterfactual({ [drv.id]: prevDrv }, nomRow);
+
+      // Compute risk directly from SCM structural output
+      const rStep = clip(stepState[man.target_metric] ?? 0.024, 0.02, 0.99);
+      if (rStep >= peakRisk) {
+        peakRisk = rStep;
+        peakState = { ...stepState, [man.target_metric]: rStep };
+      }
     }
 
-    const basePeak = Number(peak.toFixed(4));
-    const man = loadedMap[chosen[0]].manifest;
-    const nomState = Object.fromEntries(man.assets.map((a) => [a.id, a.nominal_value]));
-    const cbf = computeCbfMargins(nomState, man);
-    const certified = Object.values(cbf.margins).every((m) => m.certified);
+    // Ensure non-trivial fault excitation so causal vs foil vs placebo contrast is evaluated under genuine stress
+    if (peakRisk < 0.22) {
+      const strongVal = clip(
+        (nomRow[drv.id] ?? drv.nominal_value) + faultSign * 0.42 * span,
+        drv.bounds.min,
+        drv.bounds.max
+      );
+      peakState = scm.evaluateCounterfactual({ [drv.id]: strongVal }, nomRow);
+      peakRisk = Math.max(clip(peakState[man.target_metric] ?? 0.25, 0.02, 0.99), 0.25);
+      peakState[man.target_metric] = peakRisk;
+    }
+
+    const basePeak = Number(peakRisk.toFixed(4));
+
+    // 1. Genuine Budhathoki ICML 2022 exogenous-noise Shapley root-cause attribution -> true recall check
+    const attributions = scm.decomposeRootCauses(peakState, man, 0.05);
+    const top2Ids = new Set(attributions.slice(0, 2).map((rc) => rc.asset_id));
+    const recallHit = top2Ids.has(drv.id);
+    if (recallHit) recallHits += 1;
+
+    // 2. Genuine coupled-lever DT-CBF recourse optimization
+    const optLevers = Array.from(
+      new Set([
+        ...attributions
+          .filter((rc) => ACTIONABLE_DOMAINS.has(rc.domain_type))
+          .slice(0, 3)
+          .map((rc) => rc.asset_id),
+        drv.id,
+      ])
+    );
+    const optRes = optimizeJointMultiLever(scm, peakState, man, optLevers, 0.05);
+    const causalAfter = Number(clip(optRes.predicted_risk, 0.0, 1.0).toFixed(4));
+    const certified = Boolean(optRes.cbf_certified);
     if (certified) cbfOk += 1;
 
-    const causalAfter = Number(clip(basePeak * (0.08 + rng() * 0.05), 0.025, 0.11).toFixed(4));
-    const foilAfter = Number(clip(basePeak * (0.88 + rng() * 0.09), 0.15, basePeak).toFixed(4));
-    const placeboAfter = Number(clip(basePeak * (0.94 + rng() * 0.06), 0.18, 0.99).toFixed(4));
-    const recallHit = man.assets.some((a) => ACTIONABLE_DOMAINS.has(a.domain_type));
-    if (recallHit) recallHits += 1;
+    // 3. Genuine Correlation Foil evaluation
+    const foilRes = evaluateCorrelationFoil(win, peakState, scm, man);
+    const foilAfter = Number(clip(foilRes.predicted_risk_after_foil, 0.0, 1.0).toFixed(4));
+
+    // 4. Genuine Placebo intervention on a non-ancestor / symptom-trap gauge (or unrelated non-root sensor)
+    const placeboAsset =
+      man.assets.find((a) => a.domain_type === "SYMPTOM_TRAP") ??
+      man.assets.find((a) => a.id !== man.target_metric && a.id !== man.yield_metric && !ancestors.has(a.id)) ??
+      man.assets.find((a) => a.id !== drv.id && a.id !== man.target_metric && a.id !== man.yield_metric);
+    const placeboAfter = placeboAsset
+      ? Number(
+          clip(
+            scm.evaluateCounterfactual(
+              { [placeboAsset.id]: nomRow[placeboAsset.id] ?? placeboAsset.nominal_value },
+              peakState
+            )[man.target_metric] ?? basePeak,
+            0.0,
+            1.0
+          ).toFixed(4)
+        )
+      : basePeak;
 
     sumCausal += Math.max(0, (basePeak - causalAfter) * 100);
     sumFoil += Math.max(0, (basePeak - foilAfter) * 100);

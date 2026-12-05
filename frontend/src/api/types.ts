@@ -483,6 +483,11 @@ export interface GeneralizedImportResponse extends PidImportResponse {
   schematic_preview_svg?: string | null;
 }
 
+export interface CopilotConversationTurn {
+  role: "user" | "assistant";
+  content: string;
+}
+
 export interface CopilotChatRequest {
   factory_id: string;
   tick_index?: number | null;
@@ -492,6 +497,9 @@ export interface CopilotChatRequest {
   ai_tier?: AiDeploymentTier;
   mode?: "historical" | "live";
   enterprise_id?: string | null;
+  conversation_history?: CopilotConversationTurn[];
+  selected_asset_id?: string | null;
+  active_interventions?: Record<string, number> | null;
 }
 
 export interface CopilotChatResponse {
@@ -1000,6 +1008,7 @@ export interface LiveEnterpriseTick {
   department_tickets?: DepartmentWorkOrderTicket[];
   firmware_patches?: FirmwarePatchSpec[];
   proactive_brief?: CopilotChatResponse | null;
+  telemetry_source?: "simulated_live" | "external_live";
 }
 
 export interface StressTestRequest {
